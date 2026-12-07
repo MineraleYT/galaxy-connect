@@ -29,7 +29,7 @@ screen, phone camera as webcam and Galaxy Buds. Written from scratch in Swift an
 
 ## Install
 
-1. Download `Galaxy Connect.zip` from the latest release and move
+1. Download `GalaxyConnect.zip` from the [latest release](https://github.com/MineraleYT/galaxy-connect/releases) and move
    `Galaxy Connect.app` to Applications.
 2. The beta is not notarized: the first time, right-click the app and choose
    **Open**, or run `xattr -dr com.apple.quarantine "/Applications/Galaxy Connect.app"`.
