@@ -51,6 +51,12 @@ final class VirtualCamera: NSObject {
     private var poll: Timer?
     private var inUse = false
     private let fitter = FrameFitter(width: VirtualCamera.width, height: VirtualCamera.height)
+    /// The last frame sent, repeated while the decoder holds the picture for a
+    /// keyframe, so the camera shows a still instead of stalling or going black.
+    private var lastImage: CVPixelBuffer?
+    private var lastFresh = Date.distantPast
+    private var lastSent = Date.distantPast
+    private var repeater: Timer?
 
     /// Whether this build carries our extension (only team-signed builds do).
     static var isBundled: Bool {
@@ -106,12 +112,28 @@ final class VirtualCamera: NSObject {
 
     /// Hands a decoded frame to the camera (scaled to 1920x1080 if needed); dropped when the queue is full.
     func send(_ sample: CMSampleBuffer) {
-        guard let queue, CMSimpleQueueGetCount(queue) < CMSimpleQueueGetCapacity(queue),
-              let fitted = fitter.fit(sample) else { return }
-        let element = Unmanaged.passRetained(fitted).toOpaque()
+        guard queue != nil, let fitted = fitter.fit(sample) else { return }
+        lastImage = CMSampleBufferGetImageBuffer(fitted)
+        lastFresh = Date()
+        enqueue(fitted)
+    }
+
+    private func enqueue(_ sample: CMSampleBuffer) {
+        guard let queue, CMSimpleQueueGetCount(queue) < CMSimpleQueueGetCapacity(queue) else { return }
+        let element = Unmanaged.passRetained(sample).toOpaque()
         if CMSimpleQueueEnqueue(queue, element: element) != noErr {
             Unmanaged<CMSampleBuffer>.fromOpaque(element).release()
+            return
         }
+        lastSent = Date()
+    }
+
+    /// Repeats the last frame at 30 fps for up to 2 s without new ones.
+    private func repeatLastFrame() {
+        let now = Date()
+        guard let lastImage, now.timeIntervalSince(lastSent) > 0.06 else { return }
+        guard now.timeIntervalSince(lastFresh) < 2 else { self.lastImage = nil; return }
+        if let sample = fitter.restamp(lastImage) { enqueue(sample) }
     }
 
     private func startSink() {
@@ -127,10 +149,16 @@ final class VirtualCamera: NSObject {
             return
         }
         self.queue = queue
+        repeater = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.repeatLastFrame() }
+        }
     }
 
     private func stopSink() {
         guard queue != nil else { return }
+        repeater?.invalidate()
+        repeater = nil
+        lastImage = nil
         CMIODeviceStopStream(device, sink)
         queue = nil
     }
@@ -278,6 +306,11 @@ final class FrameFitter {
         guard let transfer, let pool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &output) == kCVReturnSuccess, let output,
               VTPixelTransferSessionTransferImage(transfer, from: image, to: output) == noErr else { return nil }
         return stamped(output, at: now)
+    }
+
+    /// The same picture again, stamped now.
+    func restamp(_ image: CVPixelBuffer) -> CMSampleBuffer? {
+        stamped(image, at: CMClockGetTime(CMClockGetHostTimeClock()))
     }
 
     private func stamped(_ image: CVPixelBuffer, at time: CMTime) -> CMSampleBuffer? {

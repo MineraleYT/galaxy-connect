@@ -46,7 +46,8 @@ public final class UDPSocket: @unchecked Sendable {
         let descriptor = fd
         let read = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
         read.setEventHandler {
-            var buffer = [UInt8](repeating: 0, count: 2048)
+            // Room for any datagram: a cut one would corrupt a video frame unnoticed.
+            var buffer = [UInt8](repeating: 0, count: 65_536)
             for _ in 0..<32 {
                 var from = sockaddr_in()
                 var length = socklen_t(MemoryLayout<sockaddr_in>.size)

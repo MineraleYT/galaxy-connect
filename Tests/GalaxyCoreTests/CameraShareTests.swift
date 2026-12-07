@@ -139,12 +139,56 @@ import Testing
         // Sequence 11 lost; the end fragment arrives without its middle.
         let units = d.push(rtp(12, 0, marker: true, [0x7C, 0x41, 0x03]))
         #expect(units.isEmpty)
-        let after = d.push(rtp(13, 3000, marker: true, [0x41, 0x01]))
-        #expect(after.count == 1 && !after[0].complete)
+        // The frame at 0 never came out whole: the next one is intact but follows a loss.
+        let after = d.push(rtp(13, 3000, marker: true, [0x41, 0x81]))
+        #expect(after.count == 1 && after[0].complete && after[0].afterLoss)
         // Duplicates and late packets are ignored.
         #expect(d.push(rtp(13, 3000, marker: true, [0x41, 0x01])).isEmpty)
         #expect(d.push(rtp(9, 0, marker: true, [0x41, 0x01])).isEmpty)
-        #expect(d.push(rtp(14, 6000, marker: true, [0x41, 0x02])).first?.complete == true)
+        let clean = d.push(rtp(14, 6000, marker: true, [0x41, 0x82])).first
+        #expect(clean?.complete == true && clean?.afterLoss == false)
+    }
+
+    @Test func lostFrameHeadMarksNextUnitIncomplete() {
+        var d = H264Depacketizer()
+        #expect(d.push(rtp(1, 0, marker: true, [0x65, 0x88])).first?.complete == true)
+        // Sequence 2 (first slice of the frame at 3000) lost; its second slice
+        // (first_mb_in_slice != 0, leading bit 0) arrives.
+        let units = d.push(rtp(3, 3000, marker: true, [0x41, 0x40]))
+        #expect(units.count == 1 && !units[0].complete && units[0].afterLoss)
+        #expect(d.lastDamage == "frame head lost")
+    }
+
+    @Test func lostMarkerAttributedToPendingFrame() {
+        var d = H264Depacketizer()
+        // Two-slice frame at 0: second slice (with the marker) lost.
+        #expect(d.push(rtp(1, 0, marker: false, [0x41, 0x80])).isEmpty)
+        let units = d.push(rtp(3, 3000, marker: true, [0x41, 0x80]))
+        #expect(units.count == 2)
+        #expect(!units[0].complete && units[0].timestamp == 0)
+        #expect(units[1].complete && units[1].afterLoss && units[1].timestamp == 3000)
+    }
+
+    @Test func joiningMidFrame() {
+        var d = H264Depacketizer()
+        #expect(d.push(rtp(50, 0, marker: true, [0x41, 0x40])).first?.complete == false)
+        #expect(d.push(rtp(51, 3000, marker: true, [0x41, 0x80])).first?.complete == true)
+    }
+
+    @Test func frameStartDetection() {
+        #expect(H264Depacketizer.beginsAccessUnit(Data([0x41, 0x9A])))                 // first slice
+        #expect(!H264Depacketizer.beginsAccessUnit(Data([0x41, 0x1A])))                // later slice
+        #expect(H264Depacketizer.beginsAccessUnit(Data([0x67, 0x64, 0, 0, 0, 1, 0x68])))  // SPS + PPS
+        #expect(H264Depacketizer.beginsAccessUnit(Data([0x18, 0, 2, 0x67, 0x01])))     // STAP-A with SPS
+        #expect(H264Depacketizer.beginsAccessUnit(Data([0x7C, 0x85, 0x88])))           // FU-A start, IDR first slice
+        #expect(!H264Depacketizer.beginsAccessUnit(Data([0x7C, 0x05, 0x88])))          // FU-A middle
+        #expect(!H264Depacketizer.beginsAccessUnit(Data([0x7C, 0x81, 0x08])))          // FU-A start, later slice
+    }
+
+    @Test func referenceFrames() {
+        #expect(H264Depacketizer.AccessUnit(timestamp: 0, nalUnits: [Data([0x41, 0x80])], complete: true).isReference)
+        #expect(!H264Depacketizer.AccessUnit(timestamp: 0, nalUnits: [Data([0x01, 0x80])], complete: true).isReference)
+        #expect(!H264Depacketizer.AccessUnit(timestamp: 0, nalUnits: [Data([0x06, 0x05])], complete: false).hasSlice)
     }
 
     @Test func timestampChangeClosesUnitWithoutMarker() {
@@ -154,7 +198,110 @@ import Testing
     }
 }
 
+@Suite struct H264DecodeGateTests {
+    typealias Unit = H264Depacketizer.AccessUnit
+    let idr = Unit(timestamp: 0, nalUnits: [Data([0x65, 0x88])], complete: true)
+    let p = Unit(timestamp: 0, nalUnits: [Data([0x41, 0x88])], complete: true)
+    let brokenP = Unit(timestamp: 0, nalUnits: [Data([0x41, 0x88])], complete: false)
+    let brokenB = Unit(timestamp: 0, nalUnits: [Data([0x01, 0x88])], complete: false)
+    let pAfterLoss = Unit(timestamp: 0, nalUnits: [Data([0x41, 0x88])], complete: true, afterLoss: true)
+
+    @Test func waitsForFirstKeyframe() {
+        var gate = H264DecodeGate()
+        #expect(gate.admit(p) == .wait)
+        #expect(gate.admit(Unit(timestamp: 0, nalUnits: [Data([0x65, 0x88])], complete: false)) == .wait)
+        #expect(gate.admit(idr) == .decode)
+        #expect(gate.admit(p) == .decode)
+    }
+
+    @Test func lostReferenceHoldsUntilKeyframe() {
+        var gate = H264DecodeGate()
+        _ = gate.admit(idr)
+        #expect(gate.admit(brokenP) == .freeze)
+        #expect(gate.admit(p) == .wait)   // would smear: it predicts from the lost frame
+        #expect(gate.admit(idr) == .decode)
+        #expect(gate.admit(p) == .decode)
+        #expect(gate.admit(pAfterLoss) == .freeze)
+        #expect(gate.admit(p) == .wait)
+    }
+
+    @Test func nonReferenceLossIsHarmless() {
+        var gate = H264DecodeGate()
+        _ = gate.admit(idr)
+        #expect(gate.admit(brokenB) == .drop)
+        #expect(gate.admit(p) == .decode)
+        // Something unknown was lost before it: it may have been a reference.
+        #expect(gate.admit(Unit(timestamp: 0, nalUnits: [Data([0x01, 0x88])], complete: false, afterLoss: true)) == .freeze)
+    }
+
+    @Test func intactKeyframeAfterLossRecovers() {
+        var gate = H264DecodeGate()
+        _ = gate.admit(idr)
+        #expect(gate.admit(Unit(timestamp: 0, nalUnits: [Data([0x65, 0x88])], complete: true, afterLoss: true)) == .decode)
+        gate.referenceLost()
+        #expect(gate.admit(p) == .wait)
+    }
+}
+
+@Suite struct RTPReorderTests {
+    func packet(_ seq: UInt16) -> RTPPacket { RTPPacket(payloadType: 96, sequence: seq, timestamp: 0, ssrc: 1, payload: Data([UInt8(seq & 0xFF)])) }
+    func seqs(_ packets: [RTPPacket]) -> [UInt16] { packets.map(\.sequence) }
+
+    @Test func inOrderPassesStraightThrough() {
+        var buffer = RTPReorderBuffer()
+        for seq: UInt16 in 10...14 { #expect(seqs(buffer.push(packet(seq), now: 0)) == [seq]) }
+        #expect(buffer.reordered == 0)
+    }
+
+    @Test func swappedPacketsAreRestored() {
+        var buffer = RTPReorderBuffer()
+        #expect(seqs(buffer.push(packet(1), now: 0)) == [1])
+        #expect(seqs(buffer.push(packet(3), now: 0.001)).isEmpty)
+        #expect(seqs(buffer.push(packet(4), now: 0.002)).isEmpty)
+        #expect(seqs(buffer.push(packet(2), now: 0.003)) == [2, 3, 4])
+        #expect(buffer.reordered == 1 && buffer.heldCount == 0)
+    }
+
+    @Test func lossIsSkippedAfterDelay() {
+        var buffer = RTPReorderBuffer(maxDelay: 0.03)
+        _ = buffer.push(packet(1), now: 0)
+        #expect(seqs(buffer.push(packet(3), now: 0.01)).isEmpty)
+        #expect(seqs(buffer.push(packet(4), now: 0.02)).isEmpty)
+        #expect(seqs(buffer.push(packet(5), now: 0.045)) == [3, 4, 5])
+        // Sequence 2 shows up after we gave up on it.
+        #expect(buffer.push(packet(2), now: 0.05).isEmpty)
+        #expect(buffer.tooLate == 1)
+        #expect(seqs(buffer.push(packet(6), now: 0.06)) == [6])
+    }
+
+    @Test func capacityForcesRelease() {
+        var buffer = RTPReorderBuffer(maxDelay: 10, maxHeld: 3)
+        _ = buffer.push(packet(1), now: 0)
+        for seq: UInt16 in 3...5 { #expect(buffer.push(packet(seq), now: 0).isEmpty) }
+        #expect(seqs(buffer.push(packet(6), now: 0)) == [3, 4, 5, 6])
+    }
+
+    @Test func wrapsAroundAndRestarts() {
+        var buffer = RTPReorderBuffer()
+        _ = buffer.push(packet(65534), now: 0)
+        #expect(seqs(buffer.push(packet(0), now: 0)).isEmpty)
+        #expect(seqs(buffer.push(packet(65535), now: 0)) == [65535, 0])
+        // A jump far ahead (sender restarted) is taken at once.
+        #expect(seqs(buffer.push(packet(30000), now: 0)) == [30000])
+        #expect(seqs(buffer.push(packet(30001), now: 0)) == [30001])
+    }
+}
+
 @Suite struct RTCPTests {
+    @Test func keyframeRequests() {
+        let pli = RTCPReport.pictureLossIndication(ssrc: 0x01020304, source: 0xABCD)
+        #expect(pli == Data([0x81, 206, 0, 2, 1, 2, 3, 4, 0, 0, 0xAB, 0xCD]))
+        let fir = RTCPReport.fullIntraRequest(ssrc: 0x01020304, source: 0xABCD, sequence: 7)
+        #expect(fir == Data([0x84, 206, 0, 4, 1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0xAB, 0xCD, 7, 0, 0, 0]))
+        // Length field: 32-bit words minus one.
+        #expect(Int(pli[3]) == pli.count / 4 - 1 && Int(fir[3]) == fir.count / 4 - 1)
+    }
+
     @Test func lossCounterAndReport() {
         var counter = RTPLossCounter()
         for seq: UInt16 in [65530, 65531, 65532, 65535, 0, 1, 2] { counter.record(sequence: seq, ssrc: 0xABCD) }
