@@ -260,7 +260,8 @@ public struct H264SDP: Equatable, Sendable {
         var control: String?
         var sets: [Data] = []
         var secure = false
-        for raw in sdp.components(separatedBy: "\n") {
+        // Split on newline characters: on Linux "\r\n" is one Character, so splitting on "\n" misses it.
+        for raw in sdp.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\r "))
             if line.hasPrefix("m=") {
                 inVideo = line.hasPrefix("m=video")
