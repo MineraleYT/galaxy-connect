@@ -1,0 +1,202 @@
+import Foundation
+
+/// Multi Control (SDK app 1): newline-terminated JSON control messages and
+/// big-endian binary input packets over the feature channel.
+/// Documented by galaxy-continuity-mac (MIT), see NOTICE.md.
+public enum MultiControlWire {
+    public static let appID: UInt8 = 1
+
+    /// Java `String.hashCode()` of the lower-case address, as a decimal string.
+    public static func deviceID(_ address: BluetoothAddress) -> String {
+        let hash = address.description.lowercased().utf16.reduce(Int32(0)) { ($0 &* 31) &+ Int32($1) }
+        return String(hash)
+    }
+
+    public static func message(_ name: String, _ parameters: [String: Any] = [:], from: String) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["MSG": name, "PARAM": parameters, "FROM": from], options: [.sortedKeys]) + Data([10])
+    }
+
+    /// `K` + up/down + Windows scan code (big-endian).
+    public static func key(scanCode: UInt16, down: Bool) -> Data { Data([0x4B, down ? 0 : 1, UInt8(scanCode >> 8), UInt8(scanCode & 0xFF)]) }
+
+    /// `C` + up/down + button (1 left, 2 right, 3 middle).
+    public static func click(button: UInt8, down: Bool) -> Data { Data([0x43, down ? 0 : 1, button]) }
+
+    /// `M` (move) or `W` (wheel) + Int16 dx + Int16 dy + elapsed ms.
+    public static func motion(dx: Int, dy: Int, wheel: Bool = false, elapsed: UInt8 = 0) -> Data {
+        let x = UInt16(bitPattern: Int16(clamping: dx)), y = UInt16(bitPattern: Int16(clamping: dy))
+        return Data([wheel ? 0x57 : 0x4D, UInt8(x >> 8), UInt8(x & 0xFF), UInt8(y >> 8), UInt8(y & 0xFF), elapsed])
+    }
+
+    /// (-100, -100) is a reserved "focus returned" marker on the phone; split it.
+    public static func moves(dx: Int, dy: Int, elapsed: UInt8 = 0) -> [Data] {
+        if dx == -100 && dy == -100 {
+            return [motion(dx: -50, dy: -50, elapsed: elapsed), motion(dx: -50, dy: -50)]
+        }
+        return [motion(dx: dx, dy: dy, elapsed: elapsed)]
+    }
+
+    public static var focusReleaseMarker: Data { motion(dx: -100, dy: -100) }
+}
+
+/// Control-plane state: device information exchange, layout, focus.
+public struct MultiControlSession: Sendable {
+    public enum Output: Equatable, Sendable {
+        case send(Data)
+        case phoneReady(width: Int, height: Int)
+        case focusReturned
+        case disconnected
+    }
+
+    public let ownID: String
+    let hostWidth: Int
+    let hostHeight: Int
+    public private(set) var phoneID: String?
+    public private(set) var phoneSize = (width: 1080, height: 2400)
+    /// The phone's display entry, kept as JSON so the struct stays Sendable.
+    private var phoneDisplay = Data()
+    private var buffer = Data()
+    private var sequence = 0
+    private var resends = 0
+    public private(set) var controlling = false
+
+    public init(local: BluetoothAddress, hostWidth: Int, hostHeight: Int) {
+        ownID = MultiControlWire.deviceID(local)
+        self.hostWidth = hostWidth
+        self.hostHeight = hostHeight
+    }
+
+    var ownDisplay: [String: Any] {
+        ["DEVICE_ID": ownID, "DEVICE_TYPE": 5, "DISPLAY_NUMBER": 1, "LEFT": 0, "TOP": 0, "RIGHT": hostWidth, "BOTTOM": hostHeight, "ROTATION": 0]
+    }
+
+    var information: [String: Any] {
+        let features: [String: Int] = ["FEATURE_INPUT": 1, "FEATURE_WIFI_DIRECT": 0, "FEATURE_FOLDER_DND": 0, "FEATURE_MULTI_CONNECTION": 0,
+                                        "FEATURE_ALIVE_CHECK": 1, "FEATURE_FOCUS_SEQ": 1, "FEATURE_CCP_SUPPORT": 0]
+        let version: [String: Any] = ["DEVICE_ID": ownID, "APP_VERSION": "0.5.19", "PROTOCOL_VERSION": 1.7, "MIN_PROTOCOL_VERSION": 0.0, "FEATURES": features]
+        // STATUS_LIST must contain our own entry or the phone's service stalls.
+        return ["DEVICE_LIST": [ownDisplay], "MC_VERSION_LIST": [version],
+                "STATUS_LIST": [["DEVICE_ID": ownID, "STATUS": 0, "FDS_STATUS": 1]], "CONNECTION_TYPE": 0]
+    }
+
+    /// Messages to send once the feature channel is authenticated.
+    public func opening() throws -> [Output] {
+        [.send(try MultiControlWire.message("DEVICE_INFORMATION", information, from: ownID)),
+         .send(try MultiControlWire.message("NETWORK_INFORMATION", ["NETWORK_INFO": ["DEVICE_ID": ownID, "IS_MCC": 0]], from: ownID))]
+    }
+
+    public mutating func receive(_ data: Data) throws -> [Output] {
+        guard buffer.count + data.count <= 1 << 20 else { throw GalaxyError.malformed("Messaggio Multi Control troppo grande.") }
+        buffer += data
+        var out: [Output] = []
+        // Some phones send a whole JSON object without the trailing newline.
+        if let object = (try? JSONSerialization.jsonObject(with: buffer)) as? [String: Any] {
+            buffer = Data()
+            return try handle(object)
+        }
+        while let end = buffer.firstIndex(of: 10) {
+            let line = Data(buffer[buffer.startIndex..<end])
+            buffer = Data(buffer[(end + 1)...])
+            guard !line.isEmpty, let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { continue }
+            out += try handle(object)
+        }
+        return out
+    }
+
+    mutating func handle(_ object: [String: Any]) throws -> [Output] {
+        guard let name = object["MSG"] as? String else { return [] }
+        let parameters = object["PARAM"] as? [String: Any] ?? [:]
+        var out: [Output] = []
+        switch name {
+        case "MSG_ALIVE_CHECK":
+            out.append(.send(try MultiControlWire.message("MSG_ACK_ALIVE_CHECK", from: ownID)))
+        case "DEVICE_INFORMATION", "DEVICE_LAYOUT_CHANGED":
+            if let devices = parameters["DEVICE_LIST"] as? [[String: Any]],
+               let phone = devices.first(where: { $0["DEVICE_TYPE"] as? Int == 1 }) ?? devices.first(where: { $0["DEVICE_ID"] as? String != ownID }),
+               let id = phone["DEVICE_ID"] as? String {
+                let first = phoneID == nil
+                phoneID = id
+                phoneDisplay = (try? JSONSerialization.data(withJSONObject: phone)) ?? Data()
+                phoneSize = (max(1, (phone["RIGHT"] as? Int ?? 1080) - (phone["LEFT"] as? Int ?? 0)),
+                             max(1, (phone["BOTTOM"] as? Int ?? 2400) - (phone["TOP"] as? Int ?? 0)))
+                out += try layout()
+                if first { out.append(.phoneReady(width: phoneSize.width, height: phoneSize.height)) }
+            }
+            // A tablet's service may start after our first message and keep asking.
+            if name == "DEVICE_INFORMATION", !controlling, resends < 5 {
+                resends += 1
+                out += try opening()
+            }
+        case "FOCUS_DEVICE_CHANGED":
+            // Focus changes share one sequence; the phone ignores a change whose
+            // SEQ is not newer than the last one it saw (including its own).
+            if let seq = parameters["SEQ"] as? Int { sequence = max(sequence, seq) }
+            if parameters["TARGET"] as? String == ownID, controlling {
+                controlling = false
+                out.append(.focusReturned)
+            }
+        case "REQUEST_DISCONNECTION":
+            out.append(.disconnected)
+        default:
+            break
+        }
+        return out
+    }
+
+    /// Top-left corner of the phone screen in the shared layout.
+    var phoneOrigin: (x: Int, y: Int) { (hostWidth, max(0, (hostHeight - phoneSize.height) / 2)) }
+
+    /// The phone sits to the right of the Mac screen, vertically centered.
+    func layout() throws -> [Output] {
+        var remote = ((try? JSONSerialization.jsonObject(with: phoneDisplay)) as? [String: Any]) ?? [:]
+        let top = phoneOrigin.y
+        remote["LEFT"] = hostWidth
+        remote["TOP"] = top
+        remote["RIGHT"] = hostWidth + phoneSize.width
+        remote["BOTTOM"] = top + phoneSize.height
+        return [.send(try MultiControlWire.message("DEVICE_LAYOUT_CHANGED", ["DEVICE_LIST": [ownDisplay, remote]], from: ownID))]
+    }
+
+    /// Move input focus to the phone; `entry` is the vertical position (0...1) on its left edge.
+    public mutating func takeControl(entry: Double = 0.5) throws -> [Output] {
+        guard let phoneID else { throw GalaxyError.rejected("Aspetto le informazioni sullo schermo del telefono.") }
+        sequence += 1
+        controlling = true
+        // Coordinates are in the shared layout (see `layout()`), where the phone
+        // starts at x = hostWidth. Enter 2 px inside its left edge: its left
+        // edge itself already counts as leaving the phone.
+        let origin = phoneOrigin
+        let y = origin.y + Int(Double(max(0, phoneSize.height - 1)) * min(max(entry, 0), 1))
+        let x = origin.x + min(2, max(0, phoneSize.width - 1))
+        return [.send(try MultiControlWire.message("FOCUS_DEVICE_CHANGED", ["TARGET": phoneID, "X": x, "Y": y, "SEQ": sequence], from: ownID))]
+    }
+
+    /// Give focus back to the Mac.
+    public mutating func release() throws -> [Output] {
+        guard controlling else { return [] }
+        controlling = false
+        sequence += 1
+        return [.send(MultiControlWire.focusReleaseMarker),
+                .send(try MultiControlWire.message("FOCUS_DEVICE_CHANGED", ["TARGET": ownID, "X": 0, "Y": 0, "SEQ": sequence], from: ownID))]
+    }
+}
+
+/// macOS virtual key code -> Windows "Set 1" scan code (what the phone expects).
+public enum ScanCodes {
+    public static let table: [UInt16: UInt16] = [
+        0x00: 0x1E, 0x01: 0x1F, 0x02: 0x20, 0x03: 0x21, 0x04: 0x23, 0x05: 0x22, 0x06: 0x2C, 0x07: 0x2D,  // A S D F H G Z X
+        0x08: 0x2E, 0x09: 0x2F, 0x0B: 0x30, 0x0C: 0x10, 0x0D: 0x11, 0x0E: 0x12, 0x0F: 0x13, 0x10: 0x15,  // C V B Q W E R Y
+        0x11: 0x14, 0x12: 0x02, 0x13: 0x03, 0x14: 0x04, 0x15: 0x05, 0x16: 0x07, 0x17: 0x06, 0x18: 0x0D,  // T 1 2 3 4 6 5 =
+        0x19: 0x0A, 0x1A: 0x08, 0x1B: 0x0C, 0x1C: 0x09, 0x1D: 0x0B, 0x1E: 0x1B, 0x1F: 0x18, 0x20: 0x16,  // 9 7 - 8 0 ] O U
+        0x21: 0x1A, 0x22: 0x17, 0x23: 0x19, 0x24: 0x1C, 0x25: 0x26, 0x26: 0x24, 0x27: 0x28, 0x28: 0x25,  // [ I P Ret L J ' K
+        0x29: 0x27, 0x2A: 0x2B, 0x2B: 0x33, 0x2C: 0x35, 0x2D: 0x31, 0x2E: 0x32, 0x2F: 0x34, 0x30: 0x0F,  // ; \ , / N M . Tab
+        0x31: 0x39, 0x32: 0x29, 0x33: 0x0E, 0x35: 0x01, 0x37: 0xE05B, 0x38: 0x2A, 0x39: 0x3A, 0x3A: 0x38, // Space ` Bksp Esc Cmd Shift Caps Opt
+        0x3B: 0x1D, 0x3C: 0x36, 0x3D: 0xE038, 0x3E: 0xE01D, 0x36: 0xE05C, 0x0A: 0x56,                    // Ctrl RShift ROpt RCtrl RCmd ISO
+        0x7A: 0x3B, 0x78: 0x3C, 0x63: 0x3D, 0x76: 0x3E, 0x60: 0x3F, 0x61: 0x40, 0x62: 0x41, 0x64: 0x42,  // F1-F8
+        0x65: 0x43, 0x6D: 0x44, 0x67: 0x57, 0x6F: 0x58,                                                  // F9-F12
+        0x7B: 0xE04B, 0x7C: 0xE04D, 0x7D: 0xE050, 0x7E: 0xE048,                                          // arrows
+        0x73: 0xE047, 0x77: 0xE04F, 0x74: 0xE049, 0x79: 0xE051, 0x75: 0xE053,                            // Home End PgUp PgDn Del
+    ]
+
+    public static func scanCode(forKeyCode code: UInt16) -> UInt16? { table[code] }
+}

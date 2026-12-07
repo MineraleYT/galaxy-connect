@@ -1,0 +1,257 @@
+import Foundation
+import Testing
+@testable import GalaxyCore
+
+/// Synthetic data only: documentation addresses, fake keys, a made-up caller.
+@MainActor @Suite struct CallingIncomingCallTests {
+    let offerKey = Data((0..<30).map { UInt8($0) })
+
+    func offer(direction: String = "sendrecv", key: Data? = nil) -> String {
+        "v=0\r\no=- 9 9 IN IP4 203.0.113.5\r\ns=-\r\nc=IN IP4 203.0.113.5\r\nt=0 0\r\nm=audio 30000 RTP/SAVP 116 120\r\n"
+            + "a=rtpmap:116 AMR-WB/16000/1\r\na=fmtp:116 mode-set=0,1,2\r\na=rtpmap:120 telephone-event/16000\r\n"
+            + "a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:\((key ?? offerKey).base64EncodedString())\r\n"
+            + "a=\(direction)\r\na=ptime:20\r\n"
+    }
+
+    func invite(_ id: String = "a", from: String = "\"+39 333 000 0000\" <sip:00000000000000000000000000000000000000000000000001@samsungims.com>",
+                body: String? = nil) throws -> Data {
+        try SIPMessage.encode("INVITE sip:gruu@samsungims.com SIP/2.0", headers: [
+            ("Via", "SIP/2.0/TLS pcscf.example.invalid;branch=z9hG4bK\(id)"),
+            ("Record-Route", "<sip:pcscf.example.invalid;lr>"), ("Record-Route", "<sip:scscf.example.invalid;lr>"),
+            ("From", from + ";tag=caller\(id)"), ("To", "<sip:LINE1@samsungims.com>"),
+            ("Call-ID", "call-\(id)"), ("CSeq", "10 INVITE"), ("Contact", "<sip:peer@sbc.example.invalid;transport=tls>"),
+            ("Content-Type", "application/sdp"),
+        ], body: Data((body ?? offer()).utf8))
+    }
+
+    /// An in-dialog request from the network, with the tag of our 180.
+    func request(_ method: String, id: String = "a", cseq: Int, toTag: String, branch: String, body: String? = nil) throws -> Data {
+        var headers: [(String, String)] = [
+            ("Via", "SIP/2.0/TLS pcscf.example.invalid;branch=z9hG4bK\(branch)"),
+            ("From", "<sip:caller@samsungims.com>;tag=caller\(id)"), ("To", "<sip:LINE1@samsungims.com>;tag=\(toTag)"),
+            ("Call-ID", "call-\(id)"), ("CSeq", "\(cseq) \(method)"),
+        ]
+        if body != nil { headers.append(("Content-Type", "application/sdp")) }
+        return try SIPMessage.encode("\(method) sip:gruu@samsungims.com SIP/2.0", headers: headers, body: Data((body ?? "").utf8))
+    }
+
+    func setUp() async throws -> (ScriptedSIP, SIPRegistrar, Recorder) {
+        let server = CallingRegistrarTests.friendlyServer()
+        let registrar = SIPRegistrar(context: CallingRegistrarTests.context(), wlanNodeID: "", connector: { _ in server },
+                                     timing: CallingRegistrarTests.fast, contextProvider: { CallingRegistrarTests.context() })
+        registrar.ringsIncoming = true
+        let recorder = Recorder()
+        registrar.onIncomingCall = { call in
+            if call.onMedia == nil { call.onMedia = { recorder.media.append($0) } }
+            recorder.states.append(call.state)
+        }
+        try await registrar.connectAndRegister()
+        return (server, registrar, recorder)
+    }
+
+    func waitFor(_ condition: @MainActor () -> Bool) async {
+        let end = Date().addingTimeInterval(2)
+        while !condition(), Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    func responses(_ server: ScriptedSIP, _ method: String) -> [SIPMessage] {
+        server.sent.filter { $0.status != nil && $0.cseq?.method == method }
+    }
+
+    func ringing(_ server: ScriptedSIP, _ registrar: SIPRegistrar, id: String = "a", body: String? = nil) async throws -> (IncomingCall, String) {
+        server.inject(try invite(id, body: body))
+        await waitFor { self.responses(server, "INVITE").contains { $0.status == 180 && $0.callID == "call-\(id)" } }
+        let call = try #require(registrar.incomingCalls.first { $0.callID == "call-\(id)" })
+        let tag = try #require(responses(server, "INVITE").first { $0.status == 180 }?.tag(of: "to"))
+        return (call, tag)
+    }
+
+    @Test func callerIDComesFromTheDisplayNameNotTheSubscriberToken() async throws {
+        let (server, registrar, _) = try await setUp()
+        let (call, _) = try await ringing(server, registrar)
+        #expect(call.caller.number == "+393330000000")
+        #expect(call.caller.name.isEmpty && call.caller.label == "+393330000000")
+        await registrar.stop()
+    }
+
+    @Test func callerIDCases() throws {
+        func id(_ from: String, pai: String? = nil) throws -> CallerID {
+            var headers: [(String, String)] = [("From", from), ("Call-ID", "x"), ("CSeq", "1 INVITE")]
+            if let pai { headers.append(("P-Asserted-Identity", pai)) }
+            var stream = SIPStream()
+            try stream.append(SIPMessage.encode("INVITE sip:x SIP/2.0", headers: headers))
+            return CallerID.from(invite: try #require(try stream.next()))
+        }
+        #expect(try id("\"Mario Rossi\" <sip:1@x>;tag=1", pai: "\"0612345678\" <sip:2@x>") == CallerID(number: "0612345678", name: "Mario Rossi"))
+        #expect(try id("<sip:00000000000000000000000000001@x>;tag=1", pai: "<tel:+3906123456>") == CallerID(number: "+3906123456", name: ""))
+        #expect(try id("\"unknown\" <sip:1@x>;tag=1").label.isEmpty)
+        #expect(try id("<sip:00000000000000000000000000000000000000000001@x>;tag=1").number.isEmpty) // opaque token is never a number
+    }
+
+    @Test func answerSendsSDPThenTheACKMakesTheCallActive() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        let plan = try call.accept(localIP: "192.0.2.10", port: 50000)
+        #expect(plan.remoteIP == "203.0.113.5" && plan.remotePort == 30000 && plan.inboundKey == offerKey)
+        await waitFor { self.responses(server, "INVITE").contains { $0.status == 200 } }
+        let ok = try #require(responses(server, "INVITE").first { $0.status == 200 })
+        #expect(ok.tag(of: "to") == tag)
+        #expect(ok.header("content-type") == "application/sdp" && ok.header("contact") == "<sip:gruu@samsungims.com>")
+        #expect(ok.values("record-route").count == 2)
+        let answer = try SDP.parse(try #require(ok.bodyText))
+        #expect(answer.ip == "192.0.2.10" && answer.port == 50000 && answer.cryptos.first?.key == plan.outboundKey)
+        #expect(call.state == .connecting && recorder.media == [.start(plan)])
+
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { call.state == .active }
+        #expect(call.state == .active)
+        await registrar.stop()
+    }
+
+    @Test func remoteHangupStopsTheMedia() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        _ = try call.accept(localIP: "192.0.2.10", port: 50000)
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        server.inject(try request("BYE", cseq: 11, toTag: tag, branch: "bye"))
+        await waitFor { call.isOver }
+        #expect(call.state == .ended(.remoteHangup))
+        #expect(responses(server, "BYE").map(\.status) == [200])
+        #expect(recorder.media.last == .stop)
+        #expect(registrar.incomingCalls.isEmpty)
+        await registrar.stop()
+    }
+
+    @Test func localHangupSendsAByeAlongTheRecordedRoute() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        _ = try call.accept(localIP: "192.0.2.10", port: 50000)
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { call.state == .active }
+        call.hangUp()
+        await waitFor { server.sent.contains { $0.method == "BYE" } }
+        let bye = try #require(server.sent.first { $0.method == "BYE" })
+        #expect(bye.requestURI == "sip:peer@sbc.example.invalid;transport=tls")
+        #expect(bye.values("route") == ["<sip:pcscf.example.invalid;lr>", "<sip:scscf.example.invalid;lr>"])
+        #expect(bye.tag(of: "from") == tag && bye.tag(of: "to") == "callera")
+        #expect(bye.header("from")?.hasPrefix("<sip:LINE1@samsungims.com>") == true)
+        // The friendly server answers every request with 200, so the BYE's 200 ends the call.
+        await waitFor { call.isOver }
+        #expect(call.state == .ended(.localHangup) && recorder.media.last == .stop)
+        await registrar.stop()
+    }
+
+    @Test func holdAndResumeMirrorTheDirectionWithTheSameKeys() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        let plan = try call.accept(localIP: "192.0.2.10", port: 50000)
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { call.state == .active }
+
+        server.inject(try request("INVITE", cseq: 11, toTag: tag, branch: "hold", body: offer(direction: "sendonly")))
+        await waitFor { call.onHold }
+        let held = try #require(responses(server, "INVITE").last { $0.status == 200 && $0.cseq?.number == 11 })
+        let heldSDP = try SDP.parse(try #require(held.bodyText))
+        #expect(heldSDP.direction == "recvonly" && heldSDP.cryptos.first?.key == plan.outboundKey && heldSDP.sessionVersion == 2)
+        #expect(recorder.media.last == .sending(false))
+
+        server.inject(try request("INVITE", cseq: 12, toTag: tag, branch: "resume", body: offer()))
+        await waitFor { !call.onHold }
+        #expect(recorder.media.last == .sending(true))
+
+        // A changed key cannot be honored: 488, the call goes on.
+        server.inject(try request("INVITE", cseq: 13, toTag: tag, branch: "rekey", body: offer(key: Data(repeating: 9, count: 30))))
+        await waitFor { self.responses(server, "INVITE").contains { $0.cseq?.number == 13 } }
+        #expect(responses(server, "INVITE").last { $0.cseq?.number == 13 }?.status == 488)
+        #expect(call.state == .active)
+        await registrar.stop()
+    }
+
+    @Test func updateReplacesTheMediaPlan() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        let plan = try call.accept(localIP: "192.0.2.10", port: 50000)
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        let moved = offer().replacingOccurrences(of: "203.0.113.5", with: "203.0.113.9")
+        server.inject(try request("UPDATE", cseq: 11, toTag: tag, branch: "upd", body: moved))
+        await waitFor { recorder.media.count == 2 }
+        guard case .replace(let updated) = recorder.media.last else { Issue.record("no replace"); return }
+        #expect(updated.remoteIP == "203.0.113.9" && updated.outboundKey == plan.outboundKey)
+        let ok = try #require(responses(server, "UPDATE").first)
+        let updatedSDP = try SDP.parse(try #require(ok.bodyText))
+        #expect(ok.status == 200 && updatedSDP.port == 50000)
+        await registrar.stop()
+    }
+
+    @Test func cancelWhileRingingIsAMissedCall() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        server.inject(try request("CANCEL", cseq: 10, toTag: "", branch: "a"))
+        await waitFor { call.isOver }
+        #expect(call.state == .ended(.cancelled))
+        #expect(responses(server, "CANCEL").map(\.status) == [200])
+        #expect(responses(server, "INVITE").last?.status == 487 && responses(server, "INVITE").last?.tag(of: "to") == tag)
+        #expect(recorder.media.isEmpty) // never answered: no audio
+        await registrar.stop()
+    }
+
+    @Test func declineEndsTheCallWith603() async throws {
+        let (server, registrar, _) = try await setUp()
+        let (call, _) = try await ringing(server, registrar)
+        call.decline()
+        await waitFor { self.responses(server, "INVITE").contains { $0.status == 603 } }
+        #expect(call.state == .ended(.declined))
+        #expect(responses(server, "INVITE").last?.status == 603)
+        await registrar.stop()
+    }
+
+    @Test func unusableOfferIsRefusedWith488() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, _) = try await ringing(server, registrar, body: offer().replacingOccurrences(of: "RTP/SAVP", with: "RTP/AVP"))
+        #expect(throws: GalaxyError.self) { try call.accept(localIP: "192.0.2.10", port: 50000) }
+        await waitFor { self.responses(server, "INVITE").contains { $0.status == 488 } }
+        #expect(call.isOver && recorder.media.isEmpty)
+        await registrar.stop()
+    }
+
+    @Test func secondCallWhileTalkingIsBusy() async throws {
+        let (server, registrar, _) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        _ = try call.accept(localIP: "192.0.2.10", port: 50000)
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        server.inject(try invite("b"))
+        await waitFor { self.responses(server, "INVITE").contains { $0.callID == "call-b" } }
+        #expect(responses(server, "INVITE").filter { $0.callID == "call-b" }.map(\.status) == [486])
+        await registrar.stop()
+    }
+
+    @Test func stoppingHangsUpAnAnsweredCall() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        _ = try call.accept(localIP: "192.0.2.10", port: 50000)
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { call.state == .active }
+        await registrar.stop()
+        let bye = try #require(server.sent.firstIndex { $0.method == "BYE" })
+        let unregister = try #require(server.sent.lastIndex { $0.method == "REGISTER" && $0.header("expires") == "0" })
+        #expect(bye < unregister)
+        #expect(call.state == .ended(.localHangup) && recorder.media.last == .stop)
+    }
+
+    @Test func staleCSeqIsRejected() async throws {
+        let (server, registrar, _) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        _ = try call.accept(localIP: "192.0.2.10", port: 50000)
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        server.inject(try request("INFO", cseq: 9, toTag: tag, branch: "old"))
+        await waitFor { !self.responses(server, "INFO").isEmpty }
+        #expect(responses(server, "INFO").map(\.status) == [500])
+        #expect(call.state == .active)
+        await registrar.stop()
+    }
+}
+
+@MainActor final class Recorder {
+    var media: [IncomingCall.MediaEvent] = []
+    var states: [IncomingCall.State] = []
+}

@@ -1,0 +1,326 @@
+import SwiftUI
+
+/// The menu bar window. Styled after T3 Code's dropdown menus:
+/// 28 pt rows, muted icons, shortcuts aligned right, group labels.
+struct MenuBarMenu: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(Prefs.clipboardHistory) private var history = 5
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if model.devices.isEmpty {
+                Text(model.account == .signedOut ? "Accedi per collegare il telefono" : "Nessun telefono")
+                    .menuLabel()
+            } else {
+                Text("Dispositivi").menuLabel()
+                ForEach(model.devices) { device in
+                    DeviceMenuRow(device: device)
+                }
+            }
+
+            if history > 0 && !model.recentClips.isEmpty {
+                MenuSeparator()
+                Text("Appunti recenti").menuLabel()
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    VStack(spacing: 0) {
+                        ForEach(model.recentClips.prefix(history)) { clip in
+                            ClipRow(clip: clip, now: context.date)
+                        }
+                    }
+                }
+            }
+
+            MenuSeparator()
+            OpenMainWindowButton(page: .devices, title: "Impostazioni…")
+                .buttonStyle(MenuRowButtonStyle(symbol: "macwindow", shortcut: "⌘,"))
+            MenuRow(title: "Esci da Galaxy Connect", symbol: "power", shortcut: "⌘Q") {
+                NSApp.terminate(nil)
+            }
+        }
+        .padding(4)
+        .frame(width: 300)
+    }
+}
+
+enum MenuTrailing { case none, progress, check }
+
+private extension View {
+    func menuLabel() -> some View {
+        self
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Theme.mutedForeground)
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+            .padding(.bottom, 4)
+    }
+}
+
+private struct MenuSeparator: View {
+    var body: some View {
+        Rectangle().fill(Theme.border).frame(height: 1).padding(.vertical, 4).padding(.horizontal, -4)
+    }
+}
+
+private struct MenuRow: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    var shortcut: String?
+    var trailing: MenuTrailing = .none
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                Spacer(minLength: 8)
+                switch trailing {
+                case .none: EmptyView()
+                case .progress: ProgressView().controlSize(.mini)
+                case .check: Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.success)
+                }
+            }
+        }
+        .buttonStyle(MenuRowButtonStyle(symbol: symbol, shortcut: shortcut))
+    }
+}
+
+struct MenuRowButtonStyle: ButtonStyle {
+    let symbol: String
+    var shortcut: String?
+
+    func makeBody(configuration: Configuration) -> some View {
+        MenuRowBody(symbol: symbol, shortcut: shortcut, pressed: configuration.isPressed) {
+            configuration.label
+        }
+    }
+}
+
+private struct MenuRowBody<Label: View>: View {
+    let symbol: String
+    var shortcut: String?
+    var pressed: Bool
+    @ViewBuilder var label: Label
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 13))
+                .frame(width: 16)
+                .foregroundStyle(Theme.mutedForeground)
+            label
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.foreground)
+            Spacer(minLength: 8)
+            if let shortcut {
+                Text(shortcut).font(.system(size: 11)).tracking(0.4).foregroundStyle(Theme.faint)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: Theme.rowHeight)
+        .background((hovering || pressed) && enabled ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .contentShape(Rectangle())
+        .opacity(enabled ? 1 : 0.5)
+        .onHover { hovering = $0 }
+    }
+}
+
+private struct MenuSwitchRow: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    @Binding var isOn: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            HStack {
+                Text(title)
+                Spacer()
+                Toggle(title, isOn: $isOn)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(Theme.primary)
+                    .allowsHitTesting(false)
+            }
+        }
+        .buttonStyle(MenuRowButtonStyle(symbol: symbol))
+        .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
+    }
+}
+
+/// A history entry: preview, where it was copied and how long ago. Click to copy it again.
+private struct ClipRow: View {
+    @Environment(AppModel.self) private var model
+    let clip: ClipItem
+    let now: Date
+    @State private var hovering = false
+
+    var body: some View {
+        Button { model.copyAgain(clip) } label: {
+            HStack(spacing: 8) {
+                preview
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(clip.title).lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.foreground)
+                    Text(subtitle).font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.faint).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 13))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(hovering ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Copia di nuovo")
+    }
+
+    @ViewBuilder private var preview: some View {
+        if let thumbnail = clip.thumbnail {
+            Image(nsImage: thumbnail)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: 26, height: 26)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Theme.border))
+        } else {
+            Image(systemName: clip.isImage ? "photo" : "text.alignleft")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.mutedForeground)
+                .frame(width: 26, height: 26)
+        }
+    }
+
+    private var subtitle: String {
+        let source = clip.source ?? String(localized: "Questo Mac")
+        let elapsed = now.timeIntervalSince(clip.receivedAt)
+        let when = elapsed < 60
+            ? String(localized: "adesso")
+            : clip.receivedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
+        return "\(source) · \(when)"
+    }
+}
+
+/// A device in the menu. Clicking it opens its actions in a native menu to the
+/// right of the row, like a macOS submenu (a SwiftUI `Menu` would drop down below).
+private struct DeviceMenuRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    let device: Device
+    @State private var hovering = false
+    @State private var anchor = MenuAnchor()
+
+    var body: some View {
+        Button { showMenu() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: device.symbol)
+                    .font(.system(size: 13))
+                    .frame(width: 16)
+                    .foregroundStyle(Theme.mutedForeground)
+                Text(device.name).font(.system(size: 13)).foregroundStyle(Theme.foreground).lineLimit(1)
+                Spacer(minLength: 8)
+                if let battery = device.battery { BatteryLabel(percent: battery) }
+                StatusDot(link: model.link(for: device))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Theme.faint)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: Theme.rowHeight)
+            .background(hovering ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(MenuAnchorView(anchor: anchor))
+        .onHover { hovering = $0 }
+    }
+
+    private func showMenu() {
+        guard let view = anchor.view else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if device.connected {
+            if model.storageDeviceID == device.id, case .mounted(let url) = model.storage {
+                menu.add("Apri file nel Finder", symbol: "folder") { NSWorkspace.shared.open(url) }
+                menu.add("Scollega file", symbol: "eject") { model.disconnectStorage() }
+            } else {
+                menu.add("Collega file nel Finder", symbol: "folder") { model.connectStorage(on: device) }
+            }
+            let multiOn = model.multiControlDeviceID == device.id
+                && [.ready, .controlling, .connecting].contains(model.multiControl)
+            if multiOn {
+                menu.add("Disattiva Multi Control", symbol: "cursorarrow.motionlines") { model.disconnectMultiControl() }
+            } else {
+                menu.add("Attiva Multi Control", symbol: "cursorarrow.motionlines") { model.connectMultiControl(on: device) }
+            }
+            if device.kind == .phone {
+                let joined = model.hotspot.isJoined
+                menu.add(joined ? "Collegato all'hotspot" : "Usa hotspot", symbol: "personalhotspot", enabled: !joined) {
+                    model.connectToHotspot()
+                }
+            }
+            if device.kind == .tablet, model.secondScreenSupported || model.secondScreen != .off {
+                switch model.secondScreen {
+                case .off, .failed:
+                    let cabled = model.usbCableAttached
+                    menu.add(cabled ? "Avvia secondo schermo" : "Secondo schermo: collega il cavo USB", symbol: "display.2", enabled: cabled) {
+                        model.requestSecondScreen()
+                    }
+                case .starting, .streaming: menu.add("Interrompi secondo schermo", symbol: "display.2") { model.stopSecondScreen() }
+                }
+            }
+        } else {
+            menu.add("Non raggiungibile", symbol: "antenna.radiowaves.left.and.right.slash", enabled: false) {}
+        }
+        menu.addItem(.separator())
+        menu.add("Impostazioni del dispositivo…", symbol: "gearshape") {
+            model.page = .devices
+            model.presentedDeviceID = device.id
+            openWindow(id: WindowID.main)
+            NSApp.activate()
+        }
+        // Top-left of the menu at the row's top-right corner (just past the window's padding).
+        let point = NSPoint(x: view.bounds.maxX + 6, y: view.isFlipped ? view.bounds.minY - 4 : view.bounds.maxY + 4)
+        menu.popUp(positioning: nil, at: point, in: view)
+    }
+}
+
+/// Holds the AppKit view behind a SwiftUI row, so a menu can be placed next to it.
+@MainActor
+private final class MenuAnchor {
+    weak var view: NSView?
+}
+
+private struct MenuAnchorView: NSViewRepresentable {
+    let anchor: MenuAnchor
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
+}
+
+/// Menu items that run a closure.
+private final class ClosureMenuItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(title: String, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("not used") }
+
+    @objc private func run() { handler() }
+}
+
+private extension NSMenu {
+    func add(_ title: String.LocalizationValue, symbol: String, enabled: Bool = true, action: @escaping () -> Void) {
+        let item = ClosureMenuItem(title: String(localized: title), handler: action)
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        item.isEnabled = enabled
+        addItem(item)
+    }
+}

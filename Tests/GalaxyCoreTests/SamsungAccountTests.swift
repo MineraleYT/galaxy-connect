@@ -1,0 +1,178 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import Testing
+import Crypto
+import _CryptoExtras
+@testable import GalaxyCore
+
+final class MemoryStore: CredentialStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: SamsungCredentials?
+    func load() throws -> SamsungCredentials? { lock.withLock { value } }
+    func save(_ credentials: SamsungCredentials) throws { lock.withLock { value = credentials } }
+    func delete() throws { lock.withLock { value = nil } }
+}
+
+/// Scripted Samsung servers.
+final class FakeSamsung: HTTPClient, @unchecked Sendable {
+    let lock = NSLock()
+    let rsa = try! _RSA.Encryption.PrivateKey(keySize: .bits2048)
+    var log: [String] = []
+    var hasCertificate = false
+    var macName = "Mac"
+    let mac: BluetoothAddress
+    let phone: BluetoothAddress
+    let key = Data(repeating: 0x5A, count: 32)
+
+    init(mac: BluetoothAddress, phone: BluetoothAddress) { self.mac = mac; self.phone = phone }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let url = request.url!
+        let route = (request.httpMethod ?? "GET") + " " + url.host! + url.path
+        lock.withLock { log.append(route) }
+        let (status, object): (Int, Any) = try respond(route, request)
+        let data = try JSONSerialization.data(withJSONObject: object)
+        return (data, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
+
+    func respond(_ route: String, _ request: URLRequest) throws -> (Int, Any) {
+        switch route {
+        case "GET account.samsung.com/accounts/ANDROIDSDK/getEntryPoint":
+            return (200, ["signInURI": "https://account.samsung.com/accounts/v1/signin",
+                          "pkiPublicKey": rsa.publicKey.derRepresentation.base64EncodedString(), "chkDoNum": "1000"])
+        case "POST eu-auth2.samsungosp.com/auth/oauth2/authenticate":
+            let form = String(decoding: request.httpBody!, as: UTF8.self)
+            #expect(form.contains("code=AUTHCODE"))
+            return (200, ["userauth_token": "MASTER", "userId": "user-1"])
+        case "GET eu-auth2.samsungosp.com/auth/oauth2/v2/authorize":
+            #expect(request.url!.query!.contains("userauth_token=MASTER"))
+            return (200, ["code": "SVC", "auth_data": ["userId": "user-1"]])
+        case "POST eu-auth2.samsungosp.com/auth/oauth2/token":
+            return (200, ["access_token": "ACCESS", "refresh_token": "REFRESH", "expires_in": 3600])
+        case "POST play.samsungcloud.com/identity/v2/user/register":
+            #expect(request.value(forHTTPHeaderField: "x-sc-access-token") == "ACCESS")
+            return (200, ["dvcId": "reg-42", "tokens": [["type": "user", "accessToken": "CLOUD", "expiresIn": 3600]]])
+        case "GET play.samsungcloud.com/certificate/v2/certificates":
+            if !hasCertificate { return (404, ["rcode": 40002001]) }
+            return (200, bundle())
+        case "POST play.samsungcloud.com/certificate/v2/certificates":
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer CLOUD")
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            let device = body["device"] as! [String: Any]
+            #expect(device["btAddress"] as? String == mac.description)
+            #expect(Data(base64Encoded: body["csr"] as! String)?.first == 0x30)
+            hasCertificate = true
+            macName = device["deviceName"] as? String ?? ""
+            return (200, bundle())
+        default:
+            Issue.record("unexpected \(route)")
+            return (500, [:])
+        }
+    }
+
+    func bundle() -> [String: Any] {
+        [
+            "userFingerprint": String(repeating: "ab", count: 32),
+            "userAesKeys": [["aes256Key": key.base64EncodedString(), "expireTime": 4_102_444_800_000]],
+            "revision": 3,
+            "thisDevice": ["btAddress": mac.description, "deviceType": "pc"],
+            "devices": [
+                ["btAddress": mac.description, "deviceName": macName, "deviceType": "pc", "createTime": 2],
+                ["btAddress": phone.description, "deviceName": "Galaxy S25", "deviceType": "phone", "createTime": 1],
+            ],
+        ]
+    }
+
+    /// Plays Samsung's login page: reads `state` from the encrypted envelope
+    /// and returns the encrypted callback.
+    func browser(_ url: URL) throws -> URL {
+        let svcParam = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "svcParam" }!.value!
+        let envelope = try JSONSerialization.jsonObject(with: Data(base64Encoded: svcParam)!) as! [String: String]
+        let aesKeyB64 = try rsa.decrypt(Data(base64Encoded: envelope["svcEncKY"]!)!, padding: ._WEAK_AND_INSECURE_PKCS_V1_5)
+        let aesKey = Data(base64Encoded: aesKeyB64)!
+        let iv = try SignInCrypto.hexBytes(envelope["svcEncIV"]!)
+        let json = try AES._CBC.decrypt(Data(base64Encoded: envelope["svcEncParam"]!)!, using: SymmetricKey(data: aesKey), iv: AES._CBC.IV(ivBytes: iv))
+        let payload = try JSONSerialization.jsonObject(with: json) as! [String: String]
+        #expect(payload["clientId"] == "yfrtglt53o")
+        let state = payload["state"]!
+        let responseKey = "RESPONSEKEY12345"
+        var callback = URLComponents(string: payload["redirect_uri"]!)!
+        callback.queryItems = [
+            URLQueryItem(name: "state", value: try SignInCrypto.encryptCallback(responseKey, key: state)),
+            URLQueryItem(name: "auth_server_url", value: try SignInCrypto.encryptCallback("eu-auth2.samsungosp.com", key: responseKey)),
+            URLQueryItem(name: "code", value: try SignInCrypto.encryptCallback("AUTHCODE", key: responseKey)),
+            URLQueryItem(name: "retValue", value: try SignInCrypto.encryptCallback("me@example.com", key: responseKey)),
+        ]
+        return callback.url!
+    }
+}
+
+@Suite struct SamsungAccountTests {
+    let mac = try! BluetoothAddress("A0:B1:C2:D3:E4:F5")
+    let phone = try! BluetoothAddress("10:20:30:40:50:60")
+
+    @Test func fullSignInEnrollsThisMac() async throws {
+        let fake = FakeSamsung(mac: mac, phone: phone)
+        let store = MemoryStore()
+        let account = SamsungAccount(http: fake, store: store, region: "IT")
+        let profile = try await account.signIn(bluetoothAddress: mac, browser: { try fake.browser($0) })
+
+        #expect(profile.accountKey == fake.key)
+        #expect(profile.localAddress == mac)
+        #expect(profile.peers.map(\.address) == [phone])
+        #expect(profile.peers.first?.name == "Galaxy S25")
+        #expect(profile.revision == 3)
+        #expect(profile.accountFingerprint?.count == 32)
+        let saved = try #require(try store.load())
+        #expect(saved.loginID == "me@example.com")
+        #expect(saved.registrationID == "reg-42")
+        #expect(saved.bluetoothAddress == mac.description)
+        #expect(await account.signedInLogin() == "me@example.com")
+
+        // Refresh uses stored tokens and the existing certificate: no login, no new CSR.
+        fake.lock.withLock { fake.log.removeAll() }
+        _ = try await account.refresh(bluetoothAddress: mac)
+        #expect(fake.lock.withLock { fake.log } == ["GET play.samsungcloud.com/certificate/v2/certificates"])
+    }
+
+    @Test func signInRenamesAnAlreadyEnrolledMac() async throws {
+        let fake = FakeSamsung(mac: mac, phone: phone)
+        fake.hasCertificate = true
+        fake.macName = "Galaxy Connect for Mac"
+        let account = SamsungAccount(http: fake, store: MemoryStore(), deviceName: { "MacBook di Prova" }, region: "IT")
+        _ = try await account.signIn(bluetoothAddress: mac, browser: { try fake.browser($0) })
+        #expect(fake.lock.withLock { fake.log }.contains("POST play.samsungcloud.com/certificate/v2/certificates"))
+        #expect(fake.macName == "MacBook di Prova")
+
+        // Same name again: the existing certificate is kept, nothing is posted.
+        fake.lock.withLock { fake.log.removeAll() }
+        _ = try await account.refresh(bluetoothAddress: mac)
+        #expect(!fake.lock.withLock { fake.log }.contains("POST play.samsungcloud.com/certificate/v2/certificates"))
+    }
+
+    @Test func rejectsUntrustedAccountServer() {
+        #expect(throws: GalaxyError.self) { try SamsungAccount.trustedAccountServer("evil.example.com") }
+        #expect(throws: GalaxyError.self) { try SamsungAccount.trustedAccountServer("http://eu-auth2.samsungosp.com") }
+        #expect(throws: GalaxyError.self) { try SamsungAccount.trustedAccountServer("eu-auth2.samsungosp.com.evil.io") }
+        #expect((try? SamsungAccount.trustedAccountServer("eu-auth2.samsungosp.com"))?.absoluteString == "https://eu-auth2.samsungosp.com")
+    }
+
+    @Test func callbackCryptoRoundTrip() throws {
+        let hex = try SignInCrypto.encryptCallback("ciao mondo, più di sedici byte", key: "chiave")
+        #expect(try SignInCrypto.decryptCallback(hex, key: "chiave") == "ciao mondo, più di sedici byte")
+        #expect(throws: GalaxyError.self) { try SignInCrypto.decryptCallback(hex, key: "sbagliata") }
+    }
+
+    @Test func pkceMatchesRFC7636Example() {
+        #expect(SignInCrypto.pkceChallenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+    }
+
+    @Test func certificateRequestIsDER() throws {
+        let (csr, key) = try CertificateRequest.make(commonName: "reg-42")
+        #expect(csr.first == 0x30)
+        #expect(csr.count > 600)
+        #expect(!key.isEmpty)
+    }
+}

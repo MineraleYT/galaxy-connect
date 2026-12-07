@@ -1,0 +1,730 @@
+import AppKit
+import Network
+import GalaxyCore
+
+/// One live connection to the account's phone: BLE transport, account
+/// handshake, encrypted command session and the clipboard engine. When the
+/// phone offers it, commands also flow over an authenticated Wi-Fi link.
+@MainActor
+final class PhoneConnection {
+    enum State: Equatable {
+        case searching(String)
+        case authenticating
+        case connected(peer: String)
+        case waiting(String)
+    }
+
+    /// Where a command arrived, so its answer goes back the same way.
+    private enum Route {
+        case bluetooth
+        case wifi(CommandLink)
+    }
+
+    var onState: ((State) -> Void)?
+    var onClip: ((ClipText) -> Void)?
+    var onImage: ((Data, String) -> Void)?
+    var onHotspot: ((AutoHotspot.Credentials) -> Void)?
+    var onBattery: ((Int) -> Void)?
+    /// The phone's "My devices" panel asks to switch a feature on or off; return whether it worked.
+    var onFeatureRequest: ((MyDeviceCommand.Request) async -> Bool)?
+    /// A device other than ours authenticated on our LAN announcement: hand it to its connection.
+    var onForeignLink: ((CommandLink, BluetoothAddress) -> Void)?
+    /// Only one connection announces the Mac on the LAN (all devices find the same Mac).
+    var hostsPresence = true
+    /// The connected device's Wi-Fi address, from its offers in this session.
+    private(set) var peerIP: String?
+
+    private let profile: AccountProfile
+    private let target: BluetoothAddress?
+    private var transport: BLETransport?
+    private var initiator: Handshake.Initiator?
+    private var session: CommandSession?
+    private var engine: ClipboardEngine
+    private let resources = PhoneConnection.makeResources()
+    private var pasteboardTimer: Timer?
+    private var keepAliveTimer: Timer?
+    private var statusTimer: Timer?
+    private var retryTask: Task<Void, Never>?
+    private var imageChannel: ImageChannel?
+    private var wifiLinks: [CommandLink] = []
+    private var commandListener: NWListener?
+    private var featureReply: CheckedContinuation<Bool, Never>?
+    private var featureWaiters: [UInt8: CheckedContinuation<FeatureProtocol.Reply, Never>] = [:]
+    private var uploads: [ObjectIdentifier: UploadConnection] = [:]
+    private var lastChangeCount = NSPasteboard.general.changeCount
+    private var running = false
+
+    /// The phone's network as seen in its Wi-Fi offers, used to bridge routed LANs.
+    private var phoneNetwork: ClipboardData.Network? = PhoneConnection.savedPhoneNetwork() {
+        didSet {
+            guard let phoneNetwork else { return }
+            UserDefaults.standard.set(["ip": phoneNetwork.ip, "mask": phoneNetwork.mask, "bssid": phoneNetwork.bssid, "ssid": phoneNetwork.ssid],
+                                      forKey: "experimental.lastPhoneNetwork")
+        }
+    }
+
+    /// The phone's last known network, remembered across launches so the
+    /// routed-LAN bridge works before the phone sends a new offer.
+    static func savedPhoneNetwork() -> ClipboardData.Network? {
+        guard let saved = UserDefaults.standard.dictionary(forKey: "experimental.lastPhoneNetwork") as? [String: String],
+              let ip = saved["ip"], let mask = saved["mask"] else { return nil }
+        return ClipboardData.Network(isWiFi: true, ip: ip, mask: mask, hardwareAddress: "", bssid: saved["bssid"] ?? "", ssid: saved["ssid"] ?? "")
+    }
+
+    /// Networks we tell the phone about. With the routed-LAN experiment on, and no
+    /// shared subnet, a bridge entry with the phone's identity and our address is added.
+    private func advertisedNetworks() -> [ClipboardData.Network] {
+        let local = LocalNetworks.current()
+        guard allowRouted else { return local }
+        var phone = phoneNetwork
+        if phone == nil, let text = UserDefaults.standard.string(forKey: "experimental.phoneSubnet") {
+            phone = Self.network(cidr: text)
+        }
+        let out = WifiOffer.networks(local: local, phone: phone)
+        if phone == nil { Log.link.info("Routed LAN: phone network still unknown") }
+        if out.count != local.count { Log.link.info("Routed LAN: advertising bridge entry for subnet \(phone?.subnet ?? "?", privacy: .public)") }
+        return out
+    }
+
+    /// "192.168.10.0/24" -> a Wi-Fi network description.
+    static func network(cidr: String) -> ClipboardData.Network? {
+        let parts = cidr.split(separator: "/")
+        guard parts.count == 2, let bits = Int(parts[1]), (8...30).contains(bits) else { return nil }
+        let mask = UInt32.max << UInt32(32 - bits)
+        let maskText = [24, 16, 8, 0].map { String((mask >> UInt32($0)) & 0xFF) }.joined(separator: ".")
+        return ClipboardData.Network(isWiFi: true, ip: String(parts[0]), mask: maskText, hardwareAddress: "")
+    }
+
+    /// Experiment: also connect to phone addresses on other (routed) private subnets.
+    private var allowRouted: Bool { UserDefaults.standard.object(forKey: "experimental.routedLAN") as? Bool ?? true }
+
+    /// Features (1...10) this Mac declares to the phone's "My devices" panel.
+    /// Override with `defaults write <bundle> experimental.continuityFeatures -array 2 5`.
+    static let defaultFeatures: Set<Int> = [2]
+
+    /// Our resource tree. Its sequence is bumped whenever the declared features
+    /// change, so the phone fetches them again.
+    static func makeResources() -> DeviceResources {
+        let defaults = UserDefaults.standard
+        let features = Set((defaults.array(forKey: "experimental.continuityFeatures") as? [Int]) ?? Array(defaultFeatures))
+        let bits = Int(DeviceResources.availabilityBits(features))
+        var sequence = UInt8(clamping: defaults.object(forKey: "resources.sequence") as? Int ?? 1)
+        if defaults.object(forKey: "resources.availability") as? Int != bits {
+            sequence = sequence >= 127 ? 1 : sequence + 1
+            defaults.set(Int(sequence), forKey: "resources.sequence")
+            defaults.set(bits, forKey: "resources.availability")
+        }
+        return .computer(features: features, sequence: sequence)
+    }
+
+    private static let localSequenceKey = "clipboard.localSequence"
+    private static let contextSequenceKey = "clipboard.contextSequence"
+
+    init(profile: AccountProfile, target: BluetoothAddress?) {
+        self.profile = profile
+        self.target = target
+        let defaults = UserDefaults.standard
+        engine = ClipboardEngine(
+            local: profile.localAddress,
+            localSequence: UInt8(clamping: defaults.object(forKey: Self.localSequenceKey) as? Int ?? 1),
+            contextSequence: UInt8(clamping: defaults.object(forKey: Self.contextSequenceKey) as? Int ?? 31)
+        )
+        engine.contextExtras = UserDefaults.standard.object(forKey: "experimental.continuityContext") as? Bool ?? true
+            ? resources.contextItems : [0x17, resources.sequence]
+    }
+
+    private var clipboardEnabled: Bool { UserDefaults.standard.object(forKey: Prefs.clipboard) as? Bool ?? true }
+    private var imagesEnabled: Bool { UserDefaults.standard.object(forKey: Prefs.clipboardImages) as? Bool ?? true }
+    private var readyWifi: CommandLink? { wifiLinks.first { $0.ready } }
+
+    func start() {
+        guard !running else { return }
+        running = true
+        open()
+    }
+
+    func stop() {
+        running = false
+        retryTask?.cancel()
+        retryTask = nil
+        teardown()
+        transport?.close()
+        transport = nil
+    }
+
+    // MARK: Bluetooth
+
+    private func open() {
+        guard running, let fingerprint = profile.accountFingerprint else { return }
+        let transport = BLETransport(fingerprint: fingerprint, target: target)
+        transport.onEvent = { [weak self, weak transport] event in
+            MainActor.assumeIsolated {
+                guard let self, let transport, transport === self.transport else { return }
+                self.handle(event)
+            }
+        }
+        self.transport = transport
+        onState?(.searching("Cerco il telefono…"))
+        transport.start()
+    }
+
+    private func handle(_ event: BLETransport.Event) {
+        switch event {
+        case .state(let text):
+            onState?(.searching(text))
+        case .opened:
+            do {
+                let initiator = try Handshake.Initiator(profile: profile, expectedPeer: target)
+                self.initiator = initiator
+                onState?(.authenticating)
+                transport?.send(try initiator.hello().framed)
+            } catch {
+                transport?.close(String(describing: error))
+            }
+        case .frame(let data):
+            do {
+                try receiveBluetooth(data)
+            } catch {
+                Log.link.error("Receive failed: \(String(describing: error), privacy: .public)")
+                transport?.close(String(describing: error))
+            }
+        case .advertisement(let context):
+            guard session != nil, clipboardEnabled else { return }
+            perform((try? engine.observed(advertisement: context)) ?? [], via: nil)
+        case .closed(let reason):
+            teardown()
+            transport = nil
+            guard running else { return }
+            onState?(.waiting(reason))
+            retryTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                self?.open()
+            }
+        }
+    }
+
+    private func receiveBluetooth(_ frame: Data) throws {
+        let packet = try CommandPacket(decoding: frame)
+        guard let session else {
+            guard let initiator else { return }
+            let (confirmation, result) = try initiator.finish(packet)
+            Log.link.info("Handshake complete")
+            transport?.send(confirmation.framed)
+            self.initiator = nil
+            self.session = CommandSession(result: result, revision: profile.revision)
+            onState?(.connected(peer: result.peer.name))
+            didConnect()
+            return
+        }
+        try process(packet, session.open(packet), via: .bluetooth)
+    }
+
+    // MARK: Incoming commands (any route)
+
+    private func process(_ packet: CommandPacket, _ command: Command, via route: Route) throws {
+        let routeName: String
+        switch route {
+        case .wifi: routeName = "wifi"
+        case .bluetooth: routeName = "ble"
+        }
+        Log.link.info("RX[\(routeName, privacy: .public)] handler \(packet.handler, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)")
+
+        if packet.handler == CommandPacket.Handler.communication.rawValue, command.id == 1 || command.id == 2,
+           command.kind == Command.Kind.request.rawValue, let offer = WifiOffer.parse(command.payload) {
+            let networks = offer.endpoints.map { "\($0.subnet ?? "?")/\($0.mask ?? "?") port \($0.port)" }.joined(separator: ", ")
+            Log.link.info("Phone Wi-Fi offer (command \(command.id, privacy: .public)): \(networks, privacy: .public)")
+            if let first = offer.endpoints.first(where: { $0.id?.isEmpty == false }) ?? offer.endpoints.first {
+                peerIP = first.ip
+                // Phones omit MASK in offers; home networks are /24.
+                phoneNetwork = ClipboardData.Network(isWiFi: true, ip: first.ip, mask: first.mask ?? "255.255.255.0", hardwareAddress: "",
+                                                     bssid: first.id ?? "", ssid: first.ssid ?? "")
+            }
+        }
+        if packet.handler == CommandPacket.Handler.sdkClient.rawValue,
+           let app = command.payload.first, let waiter = featureWaiters[app],
+           let reply = FeatureProtocol.reply(command, appID: app) {
+            featureWaiters[app] = nil
+            waiter.resume(returning: reply)
+            return
+        }
+        if packet.handler == CommandPacket.Handler.sdkClient.rawValue, ClipboardFeature.isPhoneRequest(command) {
+            // The phone opens the clipboard core session itself (e.g. for an image copy).
+            // Accept, so it does not stay "busy" and block every other feature.
+            Log.clipboard.info("Phone requested the clipboard session; accepting")
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let port = try await self.commandPort()
+                    self.send(.sdkClient, try ClipboardFeature.accept(local: self.profile.localAddress, networks: self.advertisedNetworks(), commandPort: port), via: route)
+                } catch {
+                    Log.clipboard.error("Clipboard session accept failed: \(String(describing: error), privacy: .public)")
+                }
+            }
+            return
+        }
+        if let accepted = ClipboardFeature.accepted(command), packet.handler == CommandPacket.Handler.sdkClient.rawValue {
+            Log.clipboard.info("Clipboard core session reply: \(accepted ? "accepted" : "refused", privacy: .public)")
+            let pending = featureReply
+            featureReply = nil
+            pending?.resume(returning: accepted)
+            return
+        }
+        if packet.handler == DeviceResources.handler {
+            if let reply = resources.reply(to: command) {
+                Log.link.info("Resources requested (command \(command.id, privacy: .public)), replying \(reply.payload.count, privacy: .public) bytes")
+                send(.resources, reply, via: route)
+            }
+            return
+        }
+        if let request = MyDeviceCommand.request(handler: packet.handler, command: command) {
+            Log.link.info("My devices: feature \(request.feature, privacy: .public) \(request.on ? "on" : "off", privacy: .public)")
+            Task { [weak self] in
+                guard let self else { return }
+                let ok = await self.onFeatureRequest?(request) ?? false
+                Log.link.info("My devices: feature \(request.feature, privacy: .public) \(ok ? "done" : "failed", privacy: .public)")
+                self.send(.myDevice, request.reply(success: ok), via: route)
+            }
+            return
+        }
+        if let reply = AutoHotspot.parse(handler: packet.handler, command: command) {
+            switch reply {
+            case .credentials(let credentials): onHotspot?(credentials)
+            case .status(let status): if let battery = status.battery { onBattery?(battery) }
+            }
+            return
+        }
+        if packet.handler == CommandPacket.Handler.clipboard.rawValue, command.id == 1, command.kind == Command.Kind.request.rawValue {
+            Log.clipboard.info("Phone requested the Mac clip (GET_CLIP)")
+        }
+        let outputs = try engine.handle(handler: packet.handler, command: command, context: packet.extendedContext)
+        perform(clipboardEnabled ? outputs : outputs.filter { if case .send(.communication, _) = $0 { return true }; return false }, via: route)
+    }
+
+    // MARK: Sending
+
+    /// Sends on `route`, or on Wi-Fi when available, else Bluetooth.
+    private func send(_ handler: CommandPacket.Handler, _ command: Command, via route: Route? = nil) {
+        let context = engine.nextContext()
+        let via: String = switch route {
+        case .some(.wifi(let link)) where link.ready: "wifi"
+        case .some(.bluetooth): "ble"
+        default: readyWifi != nil ? "wifi" : "ble"
+        }
+        Log.link.info("TX[\(via, privacy: .public)] handler \(handler.rawValue, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)")
+        switch route {
+        case .some(.wifi(let link)) where link.ready:
+            link.send(handler, command, context: context)
+        case .some(.bluetooth):
+            sendBluetooth(handler, command, context: context)
+        default:
+            if let link = readyWifi { link.send(handler, command, context: context) } else { sendBluetooth(handler, command, context: context) }
+        }
+    }
+
+    private func sendBluetooth(_ handler: CommandPacket.Handler, _ command: Command, context: Data) {
+        guard var session else { return }
+        if let data = try? session.frame(handler: handler, command: command, extendedContext: context) {
+            self.session = session
+            transport?.send(data)
+        }
+    }
+
+    /// Asks a Galaxy Tab to start (or stop) Second screen for this Mac.
+    @discardableResult
+    func requestSecondScreen(start: Bool, usb: Bool) -> Bool {
+        guard session != nil else { return false }
+        // The tablet finds us again by MCF_ID = hash of our lower-case address (as the id).
+        let id = SecondScreen.deviceID(profile.localAddress)
+        send(.sdkClient, SecondScreen.request(start: start, deviceID: id,
+                                              deviceName: MacName.current, mcfID: String(id), usb: usb))
+        return true
+    }
+
+    /// Asks the phone to turn on its hotspot. The answer arrives through `onHotspot`.
+    @discardableResult
+    func requestHotspot() -> Bool {
+        guard session != nil else { return false }
+        send(.sdkClient, AutoHotspot.activationRequest())
+        return true
+    }
+
+    /// Announces this Mac on the LAN as `_mcfds._tcp`, like a Galaxy Book, so the
+    /// phone can list it among nearby devices and connect to it over Wi-Fi.
+    private var presence: NWListener?
+
+    private func startPresence() {
+        guard hostsPresence, presence == nil, let record = try? LANRecord.make(profile: profile) else { return }
+        do {
+            let listener = try NWListener(using: .tcp, on: .any)
+            listener.service = NWListener.Service(name: record.name, type: LANRecord.serviceType, domain: "local.",
+                                                  txtRecord: NWTXTRecord(["DEVICE_ID": record.deviceID]))
+            listener.newConnectionHandler = { [weak self] connection in
+                MainActor.assumeIsolated {
+                    guard let self, self.wifiLinks.count < 4 else { connection.cancel(); return }
+                    Log.link.info("A device connected through the LAN announcement")
+                    self.adopt(CommandLink(socket: FramedSocket(connection: connection), profile: self.profile, role: .responder), label: "lan")
+                }
+            }
+            listener.serviceRegistrationUpdateHandler = { change in
+                if case .add = change { Log.link.info("LAN announcement published") }
+            }
+            listener.start(queue: .main)
+            presence = listener
+        } catch {
+            Log.link.error("LAN announcement failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    private func didConnect() {
+        startPresence()
+        perform(ClipboardEngine.opening, via: .bluetooth)
+        // Status replies carry the phone battery; refresh every few minutes.
+        send(.sdkClient, AutoHotspot.statusRequest())
+        statusTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.send(.sdkClient, AutoHotspot.statusRequest()) }
+        }
+        lastChangeCount = NSPasteboard.general.changeCount
+        pasteboardTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkPasteboard() }
+        }
+        // The phone drops a Bluetooth peer it has not heard from for 25 s
+        // ("onDeviceLost"), and with it our place in its "My devices" panel.
+        // Keep-alives (command 3) do not refresh it; a ping (command 9) goes
+        // through the normal path and updates our context.
+        keepAliveTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, var session = self.session,
+                      let data = try? session.frame(handler: .communication, command: Command(id: 9, kind: .request),
+                                                    extendedContext: self.engine.nextContext()) else { return }
+                self.session = session
+                self.transport?.send(data)
+            }
+        }
+    }
+
+    private func teardown() {
+        imageChannel?.stop()
+        imageChannel = nil
+        wifiLinks.forEach { $0.close() }
+        wifiLinks = []
+        commandListener?.cancel()
+        commandListener = nil
+        sdkListener?.cancel()
+        sdkListener = nil
+        presence?.cancel()
+        presence = nil
+        inboundFeatures.forEach { $0.close() }
+        inboundFeatures = []
+        let pending = featureReply
+        featureReply = nil
+        pending?.resume(returning: false)
+        let waiters = featureWaiters
+        featureWaiters = [:]
+        waiters.values.forEach { $0.resume(returning: .refused("connessione chiusa")) }
+        pasteboardTimer?.invalidate()
+        pasteboardTimer = nil
+        keepAliveTimer?.invalidate()
+        keepAliveTimer = nil
+        statusTimer?.invalidate()
+        statusTimer = nil
+        session = nil
+        initiator = nil
+    }
+
+    // MARK: Wi-Fi command links
+
+    private func adopt(_ link: CommandLink, label: String, start: Bool = true) {
+        link.onReady = { [weak self, weak link] in
+            Log.link.info("Wi-Fi command link up (\(label, privacy: .public))")
+            // Links accepted on our listeners may belong to another device of the account.
+            guard let self, let link, let peer = link.peer, let target = self.target, peer != target, let handoff = self.onForeignLink else { return }
+            self.wifiLinks.removeAll { $0 === link }
+            handoff(link, peer)
+        }
+        link.onCommand = { [weak self, weak link] packet, command in
+            guard let self, let link else { return }
+            do { try self.process(packet, command, via: .wifi(link)) } catch {
+                Log.link.error("Wi-Fi command failed: \(String(describing: error), privacy: .public)")
+            }
+        }
+        link.onClose = { [weak self, weak link] reason in
+            Log.link.info("Wi-Fi command link closed (\(label, privacy: .public)): \(reason, privacy: .public)")
+            self?.wifiLinks.removeAll { $0 === link }
+        }
+        wifiLinks.append(link)
+        if start { link.start() }
+    }
+
+    /// Takes over a Wi-Fi link that authenticated our device on another connection's listener.
+    func adoptHandedOver(_ link: CommandLink) {
+        Log.link.info("Wi-Fi command link handed over from another connection")
+        adopt(link, label: "lan", start: false)
+    }
+
+    /// The phone offered to move commands to Wi-Fi.
+    private func accept(offer channel: String?, endpoints: [WifiOffer.Endpoint], via route: Route) {
+        let local = LocalNetworks.current()
+        let chosen = WifiOffer.choose(endpoints, local: local, allowRouted: allowRouted)
+        Log.link.info("Handover offer: \(chosen == nil ? "declined" : "accepted", privacy: .public)")
+        send(.communication, Command(id: 1, kind: .response, payload: WifiOffer.reply(channel: channel, accepted: chosen != nil)), via: route)
+        guard let chosen, readyWifi == nil else { return }
+        adopt(CommandLink(socket: FramedSocket(host: chosen.ip, port: chosen.port), profile: profile,
+                          role: .initiator(channel: channel, expectedPeer: target)), label: "handover")
+    }
+
+    /// Listener the phone may connect to for the clipboard core session.
+    private func commandPort() async throws -> UInt16 {
+        if let port = commandListener?.port?.rawValue { return port }
+        let listener = try NWListener(using: .tcp, on: .any)
+        commandListener = listener
+        listener.newConnectionHandler = { [weak self] connection in
+            MainActor.assumeIsolated {
+                guard let self, self.wifiLinks.count < 3 else { connection.cancel(); return }
+                self.adopt(CommandLink(socket: FramedSocket(connection: connection), profile: self.profile, role: .responder), label: "inbound")
+            }
+        }
+        listener.start(queue: .main)
+        for _ in 0..<50 where listener.port == nil { try await Task.sleep(for: .milliseconds(100)) }
+        guard let port = listener.port?.rawValue else { throw GalaxyError.rejected("Nessuna porta per il canale di comando.") }
+        return port
+    }
+
+    /// Asks the phone to open an SDK feature (Storage Share = 10, Multi Control = 1).
+    /// Returns where to connect and the app key for its handshake.
+    func startFeature(appID: UInt8) async throws -> (ip: String, port: UInt16, keys: [Data]) {
+        guard let bleKey = session?.sessionKey else { throw GalaxyError.rejected("Il telefono non è collegato.") }
+        // The app key derives from a command key; try the Wi-Fi link's first, then Bluetooth's.
+        let keys = try [readyWifi?.sessionKey, bleKey].compactMap { $0 }.map { try FeatureProtocol.appKey(sessionKey: $0, appID: appID) }
+        // Samsung's own client always offers an SDK listener port; the phone refuses PT 0 for some features.
+        let sdkPort = try await sdkListenerPort(keys: keys)
+        let request = try FeatureProtocol.request(appID: appID, local: profile.localAddress, networks: advertisedNetworks(),
+                                                  sdkPort: sdkPort, commandPort: try await commandPort())
+        let reply = await withCheckedContinuation { (continuation: CheckedContinuation<FeatureProtocol.Reply, Never>) in
+            featureWaiters[appID]?.resume(returning: .refused("richiesta sostituita"))
+            featureWaiters[appID] = continuation
+            send(.sdkClient, request)
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(45))
+                guard let self, let waiter = self.featureWaiters.removeValue(forKey: appID) else { return }
+                waiter.resume(returning: .refused("il telefono non ha risposto (controlla la richiesta sul telefono)"))
+            }
+        }
+        switch reply {
+        case .endpoint(let ip, let port):
+            Log.link.info("Feature \(appID, privacy: .public) endpoint received")
+            return (ip, port, keys)
+        case .refused(let reason):
+            Log.link.info("Feature \(appID, privacy: .public) refused: \(reason, privacy: .public)")
+            throw GalaxyError.rejected(String(localized: "Il telefono ha rifiutato: \(reason)."))
+        }
+    }
+
+    private var sdkListener: NWListener?
+    private var inboundFeatures: [FeatureConnection] = []
+
+    /// Listener the phone may use for feature sockets; inbound sockets are authenticated and logged.
+    private func sdkListenerPort(keys: [Data]) async throws -> UInt16 {
+        if let port = sdkListener?.port?.rawValue { return port }
+        let listener = try NWListener(using: .tcp, on: .any)
+        sdkListener = listener
+        listener.newConnectionHandler = { [weak self] connection in
+            MainActor.assumeIsolated {
+                guard let self, self.inboundFeatures.count < 3 else { connection.cancel(); return }
+                Log.link.info("Phone opened an inbound feature socket")
+                let feature = FeatureConnection(socket: FramedSocket(connection: connection), keys: keys)
+                feature.onClose = { [weak self, weak feature] _ in self?.inboundFeatures.removeAll { $0 === feature } }
+                self.inboundFeatures.append(feature)
+                feature.start()
+            }
+        }
+        listener.start(queue: .main)
+        for _ in 0..<50 where listener.port == nil { try await Task.sleep(for: .milliseconds(100)) }
+        guard let port = listener.port?.rawValue else { throw GalaxyError.rejected("Nessuna porta per la funzione.") }
+        return port
+    }
+
+    /// The phone wants our image: open the clipboard core session (app 102) first.
+    private func prepareImageSession(sequence: UInt8, via route: Route) {
+        Task { [weak self] in
+            guard let self else { return }
+            var ready = readyWifi != nil
+            if !ready {
+                do {
+                    let networks = advertisedNetworks()
+                    let port = try await commandPort()
+                    let request = try ClipboardFeature.request(local: profile.localAddress, networks: networks, commandPort: port)
+                    let accepted = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                        self.featureReply?.resume(returning: false)
+                        self.featureReply = continuation
+                        self.send(.sdkClient, request, via: route)
+                        Task { [weak self] in
+                            try? await Task.sleep(for: .seconds(10))
+                            guard let self, let pending = self.featureReply else { return }
+                            self.featureReply = nil
+                            pending.resume(returning: false)
+                        }
+                    }
+                    // Give the phone time to open its Wi-Fi command link.
+                    for _ in 0..<150 where readyWifi == nil { try await Task.sleep(for: .milliseconds(100)) }
+                    ready = accepted
+                    Log.clipboard.info("Image session: feature \(accepted ? "ok" : "refused", privacy: .public), wifi link \(self.readyWifi == nil ? "missing" : "up", privacy: .public)")
+                } catch {
+                    Log.clipboard.error("Image session failed: \(String(describing: error), privacy: .public)")
+                }
+            }
+            perform(engine.imageSession(sequence: sequence, ready: ready), via: route)
+        }
+    }
+
+    /// The phone opened a data channel request for our image.
+    private func upload(channel: String, endpoints: [WifiOffer.Endpoint], sequence: UInt8, data: Data, via route: Route) {
+        let chosen = WifiOffer.choose(endpoints, local: LocalNetworks.current(), allowRouted: allowRouted)
+        Log.clipboard.info("Upload channel request: \(chosen == nil ? "no reachable endpoint" : "connecting", privacy: .public), \(data.count, privacy: .public) bytes")
+        send(.communication, Command(id: 2, kind: .response, payload: WifiOffer.reply(channel: channel, accepted: chosen != nil)), via: route)
+        guard let chosen else { return }
+        let connection = UploadConnection(host: chosen.ip, port: chosen.port, channel: channel, profile: profile, sequence: sequence, data: data)
+        let id = ObjectIdentifier(connection)
+        connection.onFinish = { [weak self] result in
+            self?.uploads[id] = nil
+            switch result {
+            case .success: Log.clipboard.info("Image delivered to the phone")
+            case .failure(let error): Log.clipboard.error("Image upload failed: \(String(describing: error), privacy: .public)")
+            }
+        }
+        uploads[id] = connection
+        connection.start()
+    }
+
+    // MARK: Clipboard
+
+    private func checkPasteboard() {
+        let pasteboard = NSPasteboard.general
+        guard pasteboard.changeCount != lastChangeCount else { return }
+        lastChangeCount = pasteboard.changeCount
+        // Something a device sent us (through any connection): don't echo it to the others.
+        guard !PasteboardWrites.contains(pasteboard.changeCount) else { return }
+        let types = pasteboard.types ?? []
+        guard clipboardEnabled, session != nil,
+              // Skip concealed or transient items (password managers mark them).
+              !types.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")),
+              !types.contains(NSPasteboard.PasteboardType("org.nspasteboard.TransientType")) else { return }
+        if let text = pasteboard.string(forType: .string), !text.isEmpty {
+            guard text.utf8.count <= 900_000 else { return }
+            let html = pasteboard.string(forType: .html).flatMap { $0.isEmpty || $0.utf8.count > 900_000 ? nil : $0 }
+            perform((try? engine.copied(text: text, html: html)) ?? [], via: nil)
+        } else if imagesEnabled, let (data, name) = Self.pasteboardImage(pasteboard) {
+            Log.clipboard.info("Announcing Mac image, \(data.count, privacy: .public) bytes")
+            perform((try? engine.copied(image: data, fileName: name)) ?? [], via: nil)
+        }
+    }
+
+    /// PNG or JPEG bytes of the copied image (TIFF screenshots become PNG), within 40 megapixels.
+    static func pasteboardImage(_ pasteboard: NSPasteboard) -> (Data, String)? {
+        if let jpeg = pasteboard.data(forType: NSPasteboard.PasteboardType("public.jpeg")), jpeg.count <= ClipboardData.imageLimit {
+            return (jpeg, "image.jpg")
+        }
+        if let png = pasteboard.data(forType: .png), png.count <= ClipboardData.imageLimit, fits(NSBitmapImageRep(data: png)) {
+            return (png, "image.png")
+        }
+        guard let tiff = pasteboard.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff), fits(rep),
+              let png = rep.representation(using: .png, properties: [:]), png.count <= ClipboardData.imageLimit else { return nil }
+        return (png, "image.png")
+    }
+
+    private static func fits(_ rep: NSBitmapImageRep?) -> Bool {
+        guard let rep, rep.pixelsWide > 0, rep.pixelsHigh > 0 else { return false }
+        return rep.pixelsWide <= 16_384 && rep.pixelsHigh <= 16_384 && rep.pixelsWide * rep.pixelsHigh <= 40_000_000
+    }
+
+    /// Asks the phone to connect to our image listener over Wi-Fi.
+    private func openImageChannel(sequence: UInt8, via route: Route?) {
+        let channel = imageChannel ?? ImageChannel(profile: profile)
+        if imageChannel == nil {
+            channel.onImage = { [weak self] data, name in self?.deliverImage(data, name: name) }
+            imageChannel = channel
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let port = try await channel.port()
+                let networks = self.advertisedNetworks()
+                guard !networks.isEmpty else {
+                    Log.clipboard.info("No local network for images")
+                    return
+                }
+                let summary = networks.map { "\($0.isWiFi ? "wlan" : "ethernet") \($0.subnet ?? "?")/\($0.mask)" }.joined(separator: ", ")
+                Log.clipboard.info("Asking phone for image channel; Mac networks: \(summary, privacy: .public)")
+                let name = ClipboardData.channelName()
+                channel.expect(name: name, sequence: sequence)
+                self.send(.communication, try ClipboardData.channelRequest(local: self.profile.localAddress, name: name, networks: networks, port: port), via: route)
+            } catch {
+                Log.clipboard.error("Image channel failed: \(String(describing: error), privacy: .public)")
+            }
+        }
+    }
+
+    private func deliverImage(_ data: Data, name: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        if let image = NSImage(data: data) { pasteboard.writeObjects([image]) }
+        let ext = (name as NSString).pathExtension.lowercased()
+        let type: NSPasteboard.PasteboardType? = switch ext {
+        case "png": .png
+        case "jpg", "jpeg": NSPasteboard.PasteboardType("public.jpeg")
+        case "heic": NSPasteboard.PasteboardType("public.heic")
+        default: nil
+        }
+        if let type { pasteboard.setData(data, forType: type) }
+        lastChangeCount = pasteboard.changeCount
+        PasteboardWrites.record(pasteboard.changeCount)
+        onImage?(data, name)
+    }
+
+    private func perform(_ outputs: [ClipboardEngine.Output], via route: Route?) {
+        for output in outputs {
+            switch output {
+            case .send(let handler, let command):
+                send(handler, command, via: route)
+            case .received(let clip):
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(clip.text, forType: .string)
+                if let html = clip.html { pasteboard.setString(html, forType: .html) }
+                lastChangeCount = pasteboard.changeCount
+                PasteboardWrites.record(pasteboard.changeCount)
+                Log.clipboard.info("Received \(clip.type, privacy: .public) clip, \(clip.text.count, privacy: .public) chars")
+                onClip?(clip)
+            case .unsupported(let kind):
+                Log.clipboard.info("Phone copied unsupported kind \(kind, privacy: .public)")
+            case .openImageChannel(let sequence):
+                guard imagesEnabled else { break }
+                openImageChannel(sequence: sequence, via: route)
+            case .channelRefused(let code):
+                Log.clipboard.info("Phone refused data channel, code \(code, privacy: .public)")
+            case .handoverOffer(let channel, let endpoints):
+                accept(offer: channel, endpoints: endpoints, via: route ?? .bluetooth)
+            case .prepareImageSession(let sequence):
+                prepareImageSession(sequence: sequence, via: route ?? .bluetooth)
+            case .uploadChannel(let channel, let endpoints, let sequence, let data):
+                upload(channel: channel, endpoints: endpoints, sequence: sequence, data: data, via: route ?? .bluetooth)
+            }
+        }
+        UserDefaults.standard.set(Int(engine.localSequence), forKey: Self.localSequenceKey)
+        UserDefaults.standard.set(Int(engine.contextSequence), forKey: Self.contextSequenceKey)
+    }
+}
+
+/// Pasteboard changes made by Galaxy Connect itself (received clips), shared by
+/// all device connections so a clip from one device is not re-announced to the others.
+@MainActor
+enum PasteboardWrites {
+    private static var counts: [Int] = []
+
+    static func record(_ changeCount: Int) {
+        counts.append(changeCount)
+        if counts.count > 16 { counts.removeFirst() }
+    }
+
+    static func contains(_ changeCount: Int) -> Bool { counts.contains(changeCount) }
+}

@@ -1,0 +1,198 @@
+import AVFoundation
+import GalaxyCore
+
+/// Converts the microphone signal to 16 kHz mono Int16. Channel 0 is taken explicitly before
+/// resampling: AVAudioConverter's own multichannel-to-mono path fails silently for some layouts
+/// (VoiceProcessingIO exposes extra raw microphone and reference channels).
+final class CaptureConverter {
+    private let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
+    private var converter: AVAudioConverter?
+    private var rate: Double = 0
+
+    func convert(_ input: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
+        let frames = Int(input.frameLength), inputRate = input.format.sampleRate
+        guard frames > 0, frames <= 65_536, (8_000...192_000).contains(inputRate),
+              (1...32).contains(input.format.channelCount) else {
+            throw GalaxyError.malformed("Invalid microphone capture format.")
+        }
+        guard let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: inputRate, channels: 1, interleaved: false),
+              let source = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: input.frameLength),
+              let destination = source.floatChannelData?[0] else {
+            throw GalaxyError.malformed("Could not allocate microphone conversion buffer.")
+        }
+        if converter == nil || rate != inputRate {
+            converter = AVAudioConverter(from: mono, to: target)
+            rate = inputRate
+        }
+        guard let converter else { throw GalaxyError.malformed("Could not initialize microphone conversion.") }
+        let stride = input.stride
+        if let samples = input.floatChannelData {
+            for i in 0..<frames { destination[i] = samples[0][i * stride] }
+        } else if let samples = input.int16ChannelData {
+            for i in 0..<frames { destination[i] = Float(samples[0][i * stride]) / 32_768 }
+        } else if let samples = input.int32ChannelData {
+            for i in 0..<frames { destination[i] = Float(samples[0][i * stride]) / 2_147_483_648 }
+        } else {
+            throw GalaxyError.malformed("Unsupported microphone sample representation.")
+        }
+        source.frameLength = input.frameLength
+        let capacity = AVAudioFrameCount(Double(frames) * 16_000 / inputRate) + 64
+        guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else {
+            throw GalaxyError.malformed("Could not allocate converted microphone buffer.")
+        }
+        var fed = false
+        var error: NSError?
+        let status = converter.convert(to: output, error: &error) { _, state in
+            if fed { state.pointee = .noDataNow; return nil }
+            fed = true
+            state.pointee = .haveData
+            return source
+        }
+        if let error { throw error }
+        guard status != .error else { throw GalaxyError.malformed("Microphone conversion failed.") }
+        return output
+    }
+}
+
+/// Microphone and speaker through AVAudioEngine, as 16 kHz mono Int16 rings for the media session.
+/// - Microphone permission is requested only by `requestMicrophone()`, which the call controller
+///   calls when a call starts, never at launch.
+/// - Capture converts the tapped PCM in memory; playback is an AVAudioSourceNode that only copies
+///   from a preallocated ring, so the audio thread never allocates.
+/// - Route and configuration changes restart the tap.
+final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
+    let capture = PCMRing(capacity: 8_000)   // 0.5 s
+    let playback = PCMRing(capacity: 8_000)
+    private var engine = AVAudioEngine()
+    private var source: AVAudioSourceNode?
+    private var converter = CaptureConverter()
+    private var observer: NSObjectProtocol?
+    private var running = false
+    /// Whether echo cancellation is active for the current call.
+    private(set) var voiceProcessing = false
+    private let scratch = UnsafeMutablePointer<Int16>.allocate(capacity: 8_192)
+    private let counterLock = NSLock()
+    private var tapCalls = 0, framesOut = 0, convertErrors = 0
+    private var inputDescription = "none"
+
+    deinit { scratch.deallocate() }
+
+    static func requestMicrophone() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: return true
+        case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio)
+        default: return false
+        }
+    }
+
+    var diagnostics: String {
+        counterLock.lock(); defer { counterLock.unlock() }
+        return "audio[vp=\(voiceProcessing) in=\(inputDescription) tapCalls=\(tapCalls) out16k=\(framesOut) convErr=\(convertErrors) capOverflow=\(capture.overflowed)]"
+    }
+
+    func start() throws {
+        guard !running else { return }
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            throw GalaxyError.rejected("Microphone access is not allowed for Galaxy Connect.")
+        }
+        // Voice processing gives echo cancellation, but its I/O unit fails to initialize (-10875) on
+        // some device combinations, such as a separate Bluetooth output. Then the call continues on
+        // a fresh engine without it.
+        do {
+            try startEngine(voiceProcessing: true)
+        } catch {
+            teardown()
+            engine = AVAudioEngine()
+            try startEngine(voiceProcessing: false)
+        }
+        running = true
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            self?.routeChanged()
+        }
+    }
+
+    private func startEngine(voiceProcessing: Bool) throws {
+        if voiceProcessing { try engine.inputNode.setVoiceProcessingEnabled(true) }
+        self.voiceProcessing = voiceProcessing
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+        let ring = playback, scratch = self.scratch
+        let node = AVAudioSourceNode(format: format) { _, _, frames, list in
+            let buffers = UnsafeMutableAudioBufferListPointer(list)
+            guard let out = buffers.first?.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
+            let count = min(Int(frames), 8_192)
+            let got = ring.read(into: UnsafeMutableBufferPointer(start: scratch, count: count))
+            for i in 0..<got { out[i] = Float(scratch[i]) / 32_768 }
+            for i in got..<Int(frames) { out[i] = 0 }
+            return noErr
+        }
+        source = node
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: format)
+        // VoiceProcessingIO exposes extra raw channels. Ask only for its processed mono stream and
+        // use the same client format on the output side.
+        if voiceProcessing { engine.connect(engine.mainMixerNode, to: engine.outputNode, format: captureFormat) }
+        installTap()
+        engine.prepare()
+        try engine.start()
+    }
+
+    private var captureFormat: AVAudioFormat {
+        if voiceProcessing {
+            let rate = engine.outputNode.outputFormat(forBus: 0).sampleRate
+            if rate > 0, let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false) {
+                return mono
+            }
+        }
+        return engine.inputNode.outputFormat(forBus: 0)
+    }
+
+    private func installTap() {
+        let input = engine.inputNode
+        input.removeTap(onBus: 0)
+        let format = captureFormat
+        counterLock.lock()
+        inputDescription = "\(Int(format.sampleRate))Hz/\(format.channelCount)ch"
+        counterLock.unlock()
+        guard format.sampleRate > 0, format.channelCount > 0 else { return }
+        converter = CaptureConverter()
+        let ring = capture
+        input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self] buffer, _ in
+            guard let self, buffer.frameLength > 0 else { return }
+            self.counterLock.lock(); self.tapCalls += 1; self.counterLock.unlock()
+            guard let out = try? self.converter.convert(buffer) else {
+                self.counterLock.lock(); self.convertErrors += 1; self.counterLock.unlock()
+                return
+            }
+            if let data = out.int16ChannelData?[0], out.frameLength > 0 {
+                ring.write(UnsafeBufferPointer(start: data, count: Int(out.frameLength)))
+                self.counterLock.lock(); self.framesOut += Int(out.frameLength); self.counterLock.unlock()
+            }
+        }
+    }
+
+    private func routeChanged() {
+        guard running else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        installTap()
+        engine.prepare()
+        if !engine.isRunning { try? engine.start() }
+    }
+
+    private func teardown() {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        if let source { engine.detach(source) }
+        source = nil
+        converter = CaptureConverter()
+    }
+
+    func stop() {
+        guard running else { return }
+        running = false
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        teardown()
+        capture.clear()
+        playback.clear()
+    }
+}

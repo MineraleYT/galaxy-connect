@@ -1,0 +1,55 @@
+#!/bin/bash
+# Builds dist/Galaxy Connect.app (macOS only). Ad-hoc signed; not notarized.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+CONFIG="${CONFIG:-release}"
+# Call audio libraries (pinned, checksum-verified). Skip with GALAXY_SKIP_CALLING=1: the app then builds without calls.
+if [ "${GALAXY_SKIP_CALLING:-0}" != "1" ]; then
+    python3 -I scripts/build-calling-libs.py
+fi
+swift build -c "$CONFIG" --product GalaxyConnect
+BIN="$(swift build -c "$CONFIG" --show-bin-path)/GalaxyConnect"
+APP="dist/Galaxy Connect.app"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN" "$APP/Contents/MacOS/GalaxyConnect"
+cp Resources/Info.plist "$APP/Contents/Info.plist"
+cp LICENSE NOTICE.md Resources/AppIcon.icns "$APP/Contents/Resources/"
+# Development helper for Second screen: UDP relay pushed to the tablet with adb.
+if command -v go >/dev/null 2>&1; then
+  (cd tools/udprelay && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o udprelay-arm64 .)
+fi
+if [ -f tools/udprelay/udprelay-arm64 ]; then cp tools/udprelay/udprelay-arm64 "$APP/Contents/Resources/"; fi
+# Signing. With an Apple Development (or Developer ID) certificate the
+# Keychain trusts every rebuild; ad-hoc signatures are tied to each build's
+# hash, so macOS asks for the login password after every update.
+IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application|Apple Development/ { print $2; exit }')}"
+# Camera share webcam: a CoreMediaIO system extension. macOS installs it only
+# from an app signed by a team allowed to install system extensions, so it is
+# bundled only with TEAM_ID set (and APP_PROFILE, a provisioning profile with
+# the System Extension capability; EXT_PROFILE optional). No SIP changes.
+APP_ENTITLEMENTS=()
+if [ -n "${TEAM_ID:-}" ] && [ -n "$IDENTITY" ]; then
+  swift build -c "$CONFIG" --product GalaxyCamera
+  EXT="$APP/Contents/Library/SystemExtensions/io.github.mineraleyt.galaxyconnect.camera.systemextension"
+  mkdir -p "$EXT/Contents/MacOS"
+  cp "$(swift build -c "$CONFIG" --show-bin-path)/GalaxyCamera" "$EXT/Contents/MacOS/GalaxyCamera"
+  sed "s/__TEAM_ID__/$TEAM_ID/g" Resources/CameraExtension/Info.plist > "$EXT/Contents/Info.plist"
+  if [ -n "${EXT_PROFILE:-}" ]; then cp "$EXT_PROFILE" "$EXT/Contents/embedded.provisionprofile"; fi
+  if [ -n "${APP_PROFILE:-}" ]; then cp "$APP_PROFILE" "$APP/Contents/embedded.provisionprofile"; fi
+  ENT_DIR="$(mktemp -d)"
+  sed "s/__TEAM_ID__/$TEAM_ID/g" Resources/CameraExtension/GalaxyCamera.entitlements > "$ENT_DIR/camera.entitlements"
+  sed "s/__TEAM_ID__/$TEAM_ID/g" Resources/CameraExtension/GalaxyConnect.entitlements > "$ENT_DIR/app.entitlements"
+  codesign --force --options runtime --sign "$IDENTITY" --entitlements "$ENT_DIR/camera.entitlements" "$EXT"
+  APP_ENTITLEMENTS=(--entitlements "$ENT_DIR/app.entitlements")
+  echo "Bundled the camera extension for team $TEAM_ID"
+fi
+if [ -n "$IDENTITY" ]; then
+  echo "Signing with: $IDENTITY"
+  codesign --force --sign "$IDENTITY" ${APP_ENTITLEMENTS[@]+"${APP_ENTITLEMENTS[@]}"} "$APP"
+else
+  echo "No signing certificate found; signing ad-hoc (Keychain will ask again after each rebuild)."
+  codesign --force --sign - --requirements '=designated => identifier "io.github.mineraleyt.galaxyconnect"' "$APP"
+fi
+codesign --verify --strict "$APP"
+echo "Built $APP"

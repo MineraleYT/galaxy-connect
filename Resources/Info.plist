@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key><string>GalaxyConnect</string>
+	<key>CFBundleIdentifier</key><string>io.github.mineraleyt.galaxyconnect</string>
+	<key>CFBundleName</key><string>Galaxy Connect</string>
+	<key>CFBundleDisplayName</key><string>Galaxy Connect</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>0.1.0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>CFBundleDevelopmentRegion</key><string>it</string>
+	<key>LSMinimumSystemVersion</key><string>15.0</string>
+	<key>LSUIElement</key><true/>
+	<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+	<key>NSBluetoothAlwaysUsageDescription</key><string>Galaxy Connect usa il Bluetooth per trovare e collegare il tuo telefono Galaxy.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Galaxy Connect usa il microfono per le chiamate fatte e ricevute con il tuo telefono Galaxy.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>Galaxy Connect usa la rete locale per trasferire immagini e file con il tuo telefono Galaxy.</string>
+	<key>NSLocationUsageDescription</key><string>macOS richiede la posizione per cercare la rete Wi‑Fi dell'hotspot del telefono.</string>
+	<key>NSLocationWhenInUseUsageDescription</key><string>macOS richiede la posizione per cercare la rete Wi‑Fi dell'hotspot del telefono.</string>
+	<key>NSBonjourServices</key><array><string>_mcfds._tcp</string></array>
+</dict>
+</plist>

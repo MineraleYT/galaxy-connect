@@ -1,0 +1,77 @@
+import Foundation
+import Network
+import GalaxyCore
+
+/// TLS to a Samsung P-CSCF. Certificates are validated by the system: there is no insecure fallback.
+final class SIPTLSTransport: SIPTransport, @unchecked Sendable {
+    private let connection: NWConnection
+    private let queue = DispatchQueue(label: "sip.tls")
+    private var stream = SIPStream()
+
+    /// `server` is `host:port` as Samsung returns it. Anything else is refused.
+    private init(server: String) throws {
+        guard let endpoint = URLComponents(string: "tls://" + server), let host = endpoint.host, !host.isEmpty,
+              let raw = endpoint.port, let port = UInt16(exactly: raw), port > 0,
+              endpoint.user == nil, endpoint.password == nil, endpoint.path.isEmpty,
+              endpoint.query == nil, endpoint.fragment == nil, let nwPort = NWEndpoint.Port(rawValue: port) else {
+            throw GalaxyError.malformed("Indirizzo del server chiamate non valido.")
+        }
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: NWParameters(tls: NWProtocolTLS.Options(), tcp: tcp))
+    }
+
+    /// Connects and returns once TLS is established. Use as the registrar's `SIPConnector`.
+    static func connect(_ server: String) async throws -> SIPTransport {
+        let transport = try SIPTLSTransport(server: server)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (pending: CheckedContinuation<Void, Error>) in
+                let finished = Flag()
+                transport.connection.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready: if finished.set() { pending.resume() }
+                    case .failed(let error): if finished.set() { pending.resume(throwing: error) }
+                    case .cancelled: if finished.set() { pending.resume(throwing: GalaxyError.rejected("Connessione alle chiamate chiusa.")) }
+                    default: break
+                    }
+                }
+                transport.connection.start(queue: transport.queue)
+            }
+        } onCancel: {
+            transport.connection.cancel()
+        }
+        transport.connection.stateUpdateHandler = nil
+        return transport
+    }
+
+    func send(_ data: Data) async throws {
+        try await withCheckedThrowingContinuation { (pending: CheckedContinuation<Void, Error>) in
+            connection.send(content: data, completion: .contentProcessed { error in
+                if let error { pending.resume(throwing: error) } else { pending.resume() }
+            })
+        }
+    }
+
+    func receive() async throws -> SIPMessage {
+        while true {
+            if let message = try stream.next() { return message }
+            let data: Data = try await withCheckedThrowingContinuation { pending in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, error in
+                    if let error { pending.resume(throwing: error) }
+                    else if let data, !data.isEmpty { pending.resume(returning: data) }
+                    else { pending.resume(throwing: GalaxyError.rejected("Il server delle chiamate ha chiuso la connessione.")) }
+                }
+            }
+            try stream.append(data)
+        }
+    }
+
+    func close() { connection.cancel() }
+
+    /// One-shot flag so a continuation is resumed exactly once.
+    private final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        func set() -> Bool { lock.withLock { if done { return false }; done = true; return true } }
+    }
+}

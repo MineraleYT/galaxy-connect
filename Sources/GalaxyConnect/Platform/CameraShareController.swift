@@ -1,0 +1,507 @@
+import AppKit
+import CoreMedia
+import Network
+import os
+import VideoToolbox
+import GalaxyCore
+
+/// Camera Share: the phone's camera streamed to this Mac (SDK app 6, then
+/// RTSP + H.264 over RTP/UDP). Decoded frames go to `onFrame` (preview window
+/// and, when installed, the system camera extension).
+@MainActor
+final class CameraShareController {
+    enum State: Equatable {
+        case off
+        case connecting
+        /// Session up, camera idle.
+        case ready
+        case starting
+        case streaming
+        case failed(String)
+    }
+
+    var onState: ((State) -> Void)?
+    private(set) var state: State = .off { didSet { if state != oldValue { onState?(state) } } }
+    /// Decoded frames, delivered on the main queue.
+    var onFrame: ((CMSampleBuffer) -> Void)?
+    var video = CameraShare.VideoConfig()
+
+    private var connection: FeatureConnection?
+    private var phoneIP: String?
+    private var wantsStream = false
+    private var stream: CameraStream?
+    private var rtsp: RTSPClient?
+
+    func connect(using phone: PhoneConnection) {
+        guard connection == nil else { return }
+        state = .connecting
+        Task {
+            do {
+                let (ip, port, keys) = try await phone.startFeature(appID: CameraShare.appID)
+                let connection = FeatureConnection(ip: ip, port: port, keys: keys)
+                phoneIP = ip
+                connection.onReady = { [weak self] in
+                    guard let self else { return }
+                    Log.camera.info("Camera share session ready")
+                    self.state = .ready
+                    if self.wantsStream { self.requestStream() }
+                }
+                connection.onData = { [weak self] data in self?.receive(data) }
+                connection.onStreamCommand = { [weak self] data in self?.receiveStreamCommand(data) }
+                connection.onClose = { [weak self] reason in
+                    guard let self else { return }
+                    Log.camera.info("Camera share session closed: \(reason, privacy: .public)")
+                    self.teardownStream()
+                    self.connection = nil
+                    self.state = self.state == .off ? .off : .failed(reason)
+                }
+                self.connection = connection
+                connection.start()
+            } catch {
+                state = .failed(String(describing: error))
+            }
+        }
+    }
+
+    /// Ask the phone to start its camera (an app opened the webcam, or the preview).
+    func startStreaming() {
+        wantsStream = true
+        if state == .ready || state.isFailedWithSession(connection) { requestStream() }
+    }
+
+    func stopStreaming() {
+        wantsStream = false
+        guard stream != nil || state == .starting || state == .streaming else { return }
+        connection?.send(CameraShare.stopStreaming)
+        teardownStream()
+        if connection != nil { state = .ready }
+    }
+
+    func disconnect() {
+        wantsStream = false
+        if stream != nil { connection?.send(CameraShare.stopStreaming) }
+        teardownStream()
+        state = .off
+        connection?.close()
+        connection = nil
+    }
+
+    var isConnected: Bool { connection != nil }
+
+    private func requestStream() {
+        guard let connection else { return }
+        state = .starting
+        Log.camera.info("Camera share: MediaConfig \(self.video.resolution, privacy: .public) \(self.video.lens.rawValue, privacy: .public)")
+        connection.send(CameraShare.mediaConfig(video))
+    }
+
+    private func receive(_ data: Data) {
+        guard let message = CameraShare.message(data) else {
+            Log.camera.info("Camera share RX: unreadable \(data.count, privacy: .public) bytes")
+            return
+        }
+        if case .battery = message {} else { Log.camera.info("Camera share RX: \(String(describing: message), privacy: .public)") }
+        switch message {
+        case .mediaConfig(let error):
+            guard state == .starting else { return }
+            guard error == 0 else { state = .failed(String(localized: "Il telefono ha rifiutato la configurazione video.")); return }
+            connection?.send(CameraShare.startStreaming(name: MacName.current, lens: video.lens))
+        case .disconnect:
+            teardownStream()
+            state = .ready
+            if wantsStream {
+                // The phone gave its camera to something else; ask again later.
+                wantsStream = false
+            }
+        case .unable(let reason):
+            teardownStream()
+            state = .failed(reason == "Flip_Closed" ? String(localized: "Apri il telefono per usarne la fotocamera.")
+                                                    : String(localized: "La fotocamera del telefono non è disponibile."))
+        default:
+            break
+        }
+    }
+
+    private func receiveStreamCommand(_ data: Data) {
+        let text = String(decoding: data.prefix(400), as: UTF8.self)
+        Log.camera.info("Camera share stream command: \(text, privacy: .public)")
+        switch CameraShare.streamCommand(data) {
+        case .streamInfo(let info):
+            guard wantsStream, let phoneIP else { return }
+            guard info.secure == 0 else {
+                state = .failed(String(localized: "Il telefono chiede un flusso cifrato (SRTP), non ancora supportato."))
+                return
+            }
+            play(host: phoneIP, port: info.port)
+        case .clientInfoRequest:
+            connection?.send(CameraShare.clientInfo(), type: FeatureProtocol.streamCommandType)
+        case .serverStopped:
+            teardownStream()
+            if connection != nil { state = .ready }
+        default:
+            break
+        }
+    }
+
+    private func play(host: String, port: UInt16) {
+        teardownStream()
+        do {
+            let stream = try CameraStream { [weak self] sample in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if self.state == .starting { self.state = .streaming }
+                    self.onFrame?(sample)
+                }
+            }
+            self.stream = stream
+            let client = RTSPClient(host: host, port: port)
+            rtsp = client
+            Task {
+                do {
+                    let sdp = try await client.describe()
+                    stream.configure(sdp: sdp)
+                    if let rtcp = try await client.setup(rtpPort: stream.rtpPort, rtcpPort: stream.rtcpPort), rtcp > 0 {
+                        stream.sendReports(to: host, port: rtcp)
+                    }
+                    try await client.play()
+                    Log.camera.info("Camera share: RTSP playing")
+                } catch {
+                    Log.camera.error("Camera share RTSP: \(String(describing: error), privacy: .public)")
+                    self.teardownStream()
+                    self.state = .failed(String(describing: error))
+                }
+            }
+        } catch {
+            state = .failed(String(describing: error))
+        }
+    }
+
+    private func teardownStream() {
+        rtsp?.close()
+        rtsp = nil
+        stream?.close()
+        stream = nil
+    }
+}
+
+private extension CameraShareController.State {
+    func isFailedWithSession(_ connection: FeatureConnection?) -> Bool {
+        if case .failed = self { return connection != nil }
+        return false
+    }
+}
+
+extension Log {
+    static let camera = Logger(subsystem: "io.github.mineraleyt.galaxyconnect", category: "camera")
+}
+
+// MARK: - RTSP client
+
+/// Sequential RTSP over TCP to the phone's "MCF RTSP SERVER".
+@MainActor
+final class RTSPClient {
+    private let connection: NWConnection
+    private let base: String
+    private var cseq = 1
+    private var session: String?
+    private var buffer = Data()
+    private var waiter: CheckedContinuation<RTSPResponse, Error>?
+    private var ready: CheckedContinuation<Void, Error>?
+    private var started = false
+
+    init(host: String, port: UInt16) {
+        connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+        base = RTSPRequest.base(host: host, port: port)
+    }
+
+    func describe() async throws -> H264SDP {
+        try await open()
+        _ = try await send("OPTIONS", base)
+        let response = try await send("DESCRIBE", base, [("Accept", "application/sdp")])
+        guard let sdp = H264SDP(response.body) else { throw GalaxyError.malformed("Il telefono non ha descritto il video.") }
+        if sdp.secure { throw GalaxyError.rejected("Flusso cifrato (SRTP) non supportato.") }
+        return sdp
+    }
+
+    /// Returns the phone's RTCP port, where it reads our receiver reports.
+    func setup(rtpPort: UInt16, rtcpPort: UInt16) async throws -> UInt16? {
+        let response = try await send("SETUP", base + "trackID=1", [("Transport", "RTP/AVP;unicast;client_port=\(rtpPort)-\(rtcpPort)")])
+        session = response.session
+        return response.serverPorts?.rtcp
+    }
+
+    func play() async throws {
+        _ = try await send("PLAY", base, session.map { [("Session", $0)] } ?? [])
+    }
+
+    func close() {
+        if started, let session {
+            let request = RTSPRequest(method: "TEARDOWN", url: base, cseq: cseq, headers: [("Session", session)])
+            connection.send(content: request.encoded, completion: .contentProcessed { [connection] _ in connection.cancel() })
+        } else {
+            connection.cancel()
+        }
+        fail(GalaxyError.rejected("RTSP chiuso."))
+    }
+
+    private func open() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            ready = continuation
+            connection.stateUpdateHandler = { [weak self] state in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    switch state {
+                    case .ready:
+                        self.started = true
+                        self.ready?.resume()
+                        self.ready = nil
+                        self.receive()
+                    case .failed(let error), .waiting(let error):
+                        self.fail(GalaxyError.rejected("RTSP: \(error)"))
+                    default: break
+                    }
+                }
+            }
+            connection.start(queue: .main)
+        }
+    }
+
+    private func send(_ method: String, _ url: String, _ headers: [(String, String)] = []) async throws -> RTSPResponse {
+        let request = RTSPRequest(method: method, url: url, cseq: cseq, headers: headers)
+        cseq += 1
+        let response = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RTSPResponse, Error>) in
+            waiter = continuation
+            connection.send(content: request.encoded, completion: .contentProcessed { _ in })
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(10))
+                self?.fail(GalaxyError.rejected("Il telefono non risponde a \(method)."))
+            }
+        }
+        Log.camera.info("RTSP \(method, privacy: .public): \(response.status, privacy: .public)")
+        guard response.status == 200 else { throw GalaxyError.rejected("RTSP \(method): \(response.status)") }
+        return response
+    }
+
+    private func receive() {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, done, error in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let data { self.buffer += data }
+                do {
+                    while let response = try RTSPResponse.take(from: &self.buffer) {
+                        self.waiter?.resume(returning: response)
+                        self.waiter = nil
+                    }
+                } catch {
+                    self.fail(error)
+                    return
+                }
+                if done || error != nil { self.fail(GalaxyError.rejected("Il telefono ha chiuso RTSP.")) } else { self.receive() }
+            }
+        }
+    }
+
+    private func fail(_ error: Error) {
+        ready?.resume(throwing: error)
+        ready = nil
+        waiter?.resume(throwing: error)
+        waiter = nil
+    }
+}
+
+// MARK: - RTP receive and decode
+
+/// UDP ports for RTP/RTCP, H.264 reassembly and VideoToolbox decoding, all on one queue.
+final class CameraStream: @unchecked Sendable {
+    let rtpPort: UInt16
+    let rtcpPort: UInt16
+    private let queue = DispatchQueue(label: "io.github.mineraleyt.galaxyconnect.camera", qos: .userInteractive)
+    /// Decoding runs apart from the socket so keyframe bursts are not dropped meanwhile.
+    private let decodeQueue = DispatchQueue(label: "io.github.mineraleyt.galaxyconnect.camera.decode", qos: .userInteractive)
+    private let rtp: UDPSocket
+    private let rtcp: UDPSocket
+    private let decoder: H264Decoder
+    private var depacketizer = H264Depacketizer()
+    private var payloadType: UInt8 = 96
+    private var packets = 0
+    private var units = 0, incomplete = 0, keyframes = 0
+    private var lastStats = Date()
+    private var loss = RTPLossCounter()
+    private var reportTimer: DispatchSourceTimer?
+    private let ssrc = UInt32.random(in: 1...UInt32.max)
+
+    init(onFrame: @escaping @Sendable (CMSampleBuffer) -> Void) throws {
+        rtp = try UDPSocket(queue: queue)
+        rtcp = try UDPSocket(queue: queue)
+        let granted = rtp.setReceiveBuffer(6 << 20)
+        Log.camera.info("Camera share: UDP receive buffer \(granted, privacy: .public) bytes")
+        rtpPort = rtp.port
+        rtcpPort = rtcp.port
+        decoder = H264Decoder(onFrame: onFrame)
+        rtp.startReceiving { [weak self] data, _, _ in self?.receive(data) }
+        rtcp.startReceiving { _, _, _ in }
+    }
+
+    func configure(sdp: H264SDP) {
+        queue.async { [self] in
+            payloadType = sdp.payloadType
+            let sets = sdp.parameterSets, decoder = decoder
+            decodeQueue.async { decoder.fallbackParameterSets = sets }
+        }
+    }
+
+    private func receive(_ data: Data) {
+        guard let packet = try? RTPPacket(packet: data), packet.payloadType == payloadType else { return }
+        packets += 1
+        if packets == 1 { Log.camera.info("Camera share: first RTP packet") }
+        loss.record(sequence: packet.sequence, ssrc: packet.ssrc)
+        for unit in depacketizer.push(packet) {
+            units += 1
+            if !unit.complete { incomplete += 1 }
+            if unit.isKeyframe { keyframes += 1 }
+            let sps = depacketizer.sps, pps = depacketizer.pps, decoder = decoder
+            decodeQueue.async { decoder.decode(unit, sps: sps, pps: pps) }
+        }
+        if Date().timeIntervalSince(lastStats) > 30 {
+            lastStats = Date()
+            Log.camera.info("Camera share RX stats: \(self.packets, privacy: .public) packets, \(self.units, privacy: .public) frames, \(self.incomplete, privacy: .public) incomplete, \(self.keyframes, privacy: .public) keyframes, \(self.decoder.decoded, privacy: .public) decoded; last drop: \(self.depacketizer.lastDamage ?? "-", privacy: .public)")
+        }
+    }
+
+    /// Receiver reports once a second, so the phone adapts its bitrate to our losses.
+    func sendReports(to host: String, port: UInt16) {
+        queue.async { [self] in
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + 1, repeating: 1)
+            timer.setEventHandler { [weak self] in
+                guard let self, let source = self.loss.sourceSSRC else { return }
+                let interval = self.loss.interval()
+                self.rtcp.send(RTCPReport.receiver(ssrc: self.ssrc, source: source, fraction: interval.fraction,
+                                                   cumulative: interval.cumulative, highest: interval.highest), to: host, port: port)
+                if interval.fraction > 0 { Log.camera.info("Camera share: reported \(Int(interval.fraction) * 100 / 256, privacy: .public)% loss") }
+            }
+            timer.resume()
+            reportTimer = timer
+        }
+    }
+
+    func close() {
+        queue.async { [self] in
+            reportTimer?.cancel()
+            reportTimer = nil
+            rtp.close()
+            rtcp.close()
+            decodeQueue.async { [decoder] in decoder.invalidate() }
+        }
+    }
+}
+
+final class H264Decoder {
+    var fallbackParameterSets: [Data] = []
+    private let onFrame: @Sendable (CMSampleBuffer) -> Void
+    private var format: CMVideoFormatDescription?
+    private var session: VTDecompressionSession?
+    private var parameterSets: [Data] = []
+    private var needsKeyframe = true
+    private(set) var decoded = 0
+
+    init(onFrame: @escaping @Sendable (CMSampleBuffer) -> Void) { self.onFrame = onFrame }
+
+    func decode(_ unit: H264Depacketizer.AccessUnit, sps: Data?, pps: Data?) {
+        // After the first keyframe a damaged frame is skipped, not waited out:
+        // a moment of artifacts (the phone sends a keyframe every second) beats a frozen picture.
+        guard unit.complete else { return }
+        if needsKeyframe && !unit.isKeyframe { return }
+        let sets = (sps.flatMap { s in pps.map { [s, $0] } }) ?? fallbackParameterSets
+        guard sets.count == 2 else { return }
+        if sets != parameterSets || session == nil {
+            guard makeSession(sets) else { return }
+        }
+        needsKeyframe = false
+        let sample = H264Depacketizer.avcc(unit.nalUnits)
+        guard !sample.isEmpty, let format, let session else { return }
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: sample.count, blockAllocator: nil,
+                                                 customBlockSource: nil, offsetToData: 0, dataLength: sample.count, flags: 0,
+                                                 blockBufferOut: &block) == noErr, let block else { return }
+        sample.withUnsafeBytes { _ = CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: sample.count) }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(value: CMTimeValue(unit.timestamp), timescale: 90_000),
+                                        decodeTimeStamp: .invalid)
+        var size = sample.count
+        var buffer: CMSampleBuffer?
+        guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1,
+                                        sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1,
+                                        sampleSizeArray: &size, sampleBufferOut: &buffer) == noErr, let buffer else { return }
+        let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: buffer, flags: [._EnableAsynchronousDecompression], infoFlagsOut: nil) { [weak self] status, _, image, pts, _ in
+            if status != noErr { Log.camera.error("Camera share: frame decode failed \(status, privacy: .public)") }
+            guard let self, status == noErr, let image else { return }
+            self.deliver(image, pts: pts)
+        }
+        if status != noErr {
+            Log.camera.error("Camera share decode error \(status, privacy: .public)")
+            needsKeyframe = true
+        }
+    }
+
+    private func makeSession(_ sets: [Data]) -> Bool {
+        invalidate()
+        var description: CMVideoFormatDescription?
+        let status = sets[0].withUnsafeBytes { spsBytes in
+            sets[1].withUnsafeBytes { ppsBytes in
+                let pointers = [spsBytes.bindMemory(to: UInt8.self).baseAddress!, ppsBytes.bindMemory(to: UInt8.self).baseAddress!]
+                let sizes = [sets[0].count, sets[1].count]
+                return CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: nil, parameterSetCount: 2, parameterSetPointers: pointers,
+                                                                           parameterSetSizes: sizes, nalUnitHeaderLength: 4, formatDescriptionOut: &description)
+            }
+        }
+        guard status == noErr, let description else {
+            Log.camera.error("Camera share: bad parameter sets (\(status, privacy: .public))")
+            return false
+        }
+        let attributes: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+        ]
+        var created: VTDecompressionSession?
+        let made = VTDecompressionSessionCreate(allocator: nil, formatDescription: description, decoderSpecification: nil,
+                                                imageBufferAttributes: attributes as CFDictionary, outputCallback: nil,
+                                                decompressionSessionOut: &created)
+        guard made == noErr, let created else { return false }
+        let dimensions = CMVideoFormatDescriptionGetDimensions(description)
+        Log.camera.info("Camera share: decoding \(dimensions.width, privacy: .public)x\(dimensions.height, privacy: .public)")
+        VTSessionSetProperty(created, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
+        format = description
+        session = created
+        parameterSets = sets
+        return true
+    }
+
+    private func deliver(_ image: CVImageBuffer, pts: CMTime) {
+        var description: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: image, formatDescriptionOut: &description) == noErr,
+              let description else { return }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: image, formatDescription: description,
+                                                       sampleTiming: &timing, sampleBufferOut: &sample) == noErr, let sample else { return }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true), CFArrayGetCount(attachments) > 0 {
+            let dictionary = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+            CFDictionarySetValue(dictionary, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                                 Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+        }
+        decoded += 1
+        if decoded == 1 { Log.camera.info("Camera share: first frame decoded") }
+        onFrame(sample)
+    }
+
+    func invalidate() {
+        if let session {
+            VTDecompressionSessionWaitForAsynchronousFrames(session)
+            VTDecompressionSessionInvalidate(session)
+        }
+        session = nil
+        format = nil
+        parameterSets = []
+        needsKeyframe = true
+    }
+}

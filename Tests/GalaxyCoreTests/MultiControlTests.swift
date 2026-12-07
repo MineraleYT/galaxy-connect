@@ -1,0 +1,56 @@
+import Foundation
+import Testing
+@testable import GalaxyCore
+
+@Suite struct MultiControlTests {
+    let mac = try! BluetoothAddress("02:00:00:00:00:01")
+
+    @Test func deviceIDIsJavaHashCode() throws {
+        // "02:00:00:00:00:01".hashCode() in Java.
+        var h: Int32 = 0
+        for c in "02:00:00:00:00:01".utf16 { h = h &* 31 &+ Int32(c) }
+        #expect(MultiControlWire.deviceID(mac) == String(h))
+    }
+
+    @Test func binaryPackets() {
+        #expect(MultiControlWire.key(scanCode: 0xE04B, down: true) == Data([0x4B, 0, 0xE0, 0x4B]))
+        #expect(MultiControlWire.click(button: 2, down: false) == Data([0x43, 1, 2]))
+        #expect(MultiControlWire.motion(dx: -1, dy: 300, elapsed: 7) == Data([0x4D, 0xFF, 0xFF, 0x01, 0x2C, 7]))
+        #expect(MultiControlWire.motion(dx: 0, dy: -3, wheel: true)[0] == 0x57)
+        #expect(MultiControlWire.moves(dx: -100, dy: -100).count == 2)
+        #expect(MultiControlWire.moves(dx: -100, dy: -99).count == 1)
+    }
+
+    @Test func sessionFlow() throws {
+        var session = MultiControlSession(local: mac, hostWidth: 1440, hostHeight: 900)
+        #expect(try session.opening().count == 2)
+        let info = #"{"MSG":"DEVICE_INFORMATION","PARAM":{"DEVICE_LIST":[{"DEVICE_ID":"phone1","DEVICE_TYPE":1,"LEFT":0,"TOP":0,"RIGHT":1080,"BOTTOM":2340}]}}"# + "\n"
+        let out = try session.receive(Data(info.utf8))
+        #expect(out.contains(.phoneReady(width: 1080, height: 2340)))
+        #expect(session.phoneID == "phone1")
+        // Alive check, split across reads.
+        let alive = Data((#"{"MSG":"MSG_ALIVE_CHECK"}"# + "\n").utf8)
+        #expect(try session.receive(alive.prefix(5)).isEmpty)
+        guard case .send(let ack) = try session.receive(alive.dropFirst(5)).first else { Issue.record("no ack"); return }
+        #expect(String(decoding: ack, as: UTF8.self).contains("MSG_ACK_ALIVE_CHECK"))
+        // Focus.
+        guard case .send(let focus) = try session.takeControl().first else { Issue.record("no focus"); return }
+        let text = String(decoding: focus, as: UTF8.self)
+        #expect(text.contains("\"TARGET\":\"phone1\""))
+        // Shared layout: the phone starts at the Mac's right edge (x = 1440).
+        #expect(text.contains("\"X\":1442"))
+        #expect(text.contains("\"Y\":1169"))
+        let back = #"{"MSG":"FOCUS_DEVICE_CHANGED","PARAM":{"TARGET":"\#(session.ownID)","SEQ":2}}"# + "\n"
+        #expect(try session.receive(Data(back.utf8)) == [.focusReturned])
+        #expect(!session.controlling)
+        // The next hand-over continues after the phone's sequence.
+        guard case .send(let again) = try session.takeControl().first else { Issue.record("no focus"); return }
+        #expect(String(decoding: again, as: UTF8.self).contains("\"SEQ\":3"))
+    }
+
+    @Test func scanCodes() {
+        #expect(ScanCodes.scanCode(forKeyCode: 0x00) == 0x1E)   // A
+        #expect(ScanCodes.scanCode(forKeyCode: 0x24) == 0x1C)   // Return
+        #expect(ScanCodes.scanCode(forKeyCode: 0x7E) == 0xE048) // Up
+    }
+}

@@ -1,0 +1,732 @@
+import AppKit
+import CoreMedia
+import CVirtualDisplay
+import GalaxyCore
+import Network
+import ScreenCaptureKit
+import VideoToolbox
+
+/// Galaxy Tab as a second display: a virtual display on the Mac, captured,
+/// encoded to H.264 and sent as a Miracast stream to the tablet's Second
+/// screen app.
+///
+/// Everything goes over the USB cable, for now through adb: MS-MICE on the
+/// tablet's 127.0.0.1:7250, RTSP and touch back to us (`adb reverse`), and the
+/// video through a small relay on the tablet that turns it back into the UDP
+/// the player expects. Without the relay, video falls back to Wi-Fi.
+@MainActor
+final class SecondScreenController {
+    enum State: Equatable {
+        case off
+        case starting(String)
+        case streaming
+        case failed(String)
+    }
+
+    var onState: ((State) -> Void)?
+    private(set) var state: State = .off { didSet { onState?(state) } }
+
+    /// Size of the virtual display and stream. Overridable while we look for
+    /// the tablet's native 16:10 mode: `experimental.secondScreen.size` = "2560x1600".
+    static var size: (width: Int, height: Int) {
+        let parts = (UserDefaults.standard.string(forKey: "experimental.secondScreen.size") ?? "").split(separator: "x").compactMap { Int($0) }
+        return parts.count == 2 ? (parts[0], parts[1]) : (1920, 1080)
+    }
+    static var width: Int { size.width }
+    static var height: Int { size.height }
+    static let rtspPort: UInt16 = 7236
+    static let micePort: UInt16 = 7250
+    static let uibcPort: UInt16 = 7239
+    static let relayPort: UInt16 = 19002
+
+    private var display: CGVirtualDisplay?
+    private var listener: NWListener?
+    private var uibcListener: NWListener?
+    private var uibc: NWConnection?
+    private var uibcParser = UIBCParser()
+    private var touching = false
+    private var rtsp: NWConnection?
+    private var mice: NWConnection?
+    private var source = WFDSource()
+    private var streamer: SecondScreenStreamer?
+    private var keepAlive: Timer?
+    private var videoTarget: SecondScreenStreamer.Target?
+    private var sourceID = UUID()
+    /// Set while the virtual display is coming online; cleared by `stop()`.
+    private var displayRequest: UUID?
+
+    /// Call right after asking the tablet to start Second screen (USB mode).
+    func start(tabletIP: String?) {
+        stop()
+        source = WFDSource()
+        let defaults = UserDefaults.standard
+        if let format = defaults.string(forKey: "experimental.secondScreen.videoFormat") { source.videoFormat = format }
+        source.extraParameters = defaults.stringArray(forKey: "experimental.secondScreen.m4") ?? []
+        source.uibcPort = Int(Self.uibcPort)
+        sourceID = UUID()
+        state = .starting(String(localized: "Aspetto il tablet…"))
+        do {
+            try startRTSPListener()
+            try startUIBCListener()
+        } catch {
+            fail(String(describing: error))
+            return
+        }
+        Task {
+            // The tablet re-enumerates on USB when it switches to its Second
+            // screen mode: wait until adb sees it again.
+            await ADBBridge.waitForDevice()
+            // A single failed push/shell right after re-enumeration used to
+            // drop us silently onto Wi-Fi, where 10 Mbps of video cannot work.
+            var relayReady = false
+            for attempt in 0..<3 {
+                if await ADBBridge.startRelay(port: Self.relayPort) { relayReady = true; break }
+                if attempt < 2 { try? await Task.sleep(for: .milliseconds(700)) }
+            }
+            if relayReady {
+                videoTarget = .relay(port: Self.relayPort)
+                Log.link.notice("Second screen: video over USB (relay)")
+            } else {
+                var address = tabletIP
+                if address == nil { address = await ADBBridge.wifiAddress() }
+                guard let address else {
+                    fail(String(localized: "Indirizzo Wi‑Fi del tablet sconosciuto."))
+                    return
+                }
+                videoTarget = .udp(host: address)
+                Log.link.error("Second screen: USB relay unavailable, video over the network to \(address, privacy: .public)")
+            }
+            await connectMICE()
+        }
+    }
+
+    func stop() {
+        keepAlive?.invalidate()
+        keepAlive = nil
+        if let rtsp, case .streaming = state {
+            for case .send(let data) in source.stop() { rtsp.send(content: data, completion: .idempotent) }
+        }
+        streamer?.stop()
+        streamer = nil
+        rtsp?.cancel()
+        rtsp = nil
+        if let mice {
+            mice.send(content: MICE.stopProjection(sourceID: sourceID), completion: .contentProcessed { _ in mice.cancel() })
+        }
+        mice = nil
+        listener?.cancel()
+        listener = nil
+        uibc?.cancel()
+        uibc = nil
+        uibcListener?.cancel()
+        uibcListener = nil
+        releaseTouch()
+        ADBBridge.stopRelay()
+        displayRequest = nil
+        display = nil
+        if state != .off { state = .off }
+    }
+
+    // MARK: MS-MICE
+
+    /// The tablet opens its MICE server a moment after the user's confirmation; retry.
+    private func connectMICE() async {
+        await ADBBridge.prepare(micePort: Self.micePort, reverse: [Self.rtspPort, Self.uibcPort])
+        for attempt in 0..<40 {
+            guard case .starting = state else { return }
+            // adb accepts the forwarded connection even when nothing listens on
+            // the tablet, so first check that its MICE server is really up.
+            if await ADBBridge.isListening(port: Self.micePort), await sendSourceReady() {
+                Log.link.info("Second screen: SOURCE_READY sent (attempt \(attempt, privacy: .public))")
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(750))
+        }
+        if case .starting = state { state = .failed(String(localized: "Il tablet non ha aperto il secondo schermo. Conferma sul tablet e riprova.")) }
+    }
+
+    private func sendSourceReady() async -> Bool {
+        let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.micePort)!, using: .tcp)
+        let name = MacName.current
+        let message = MICE.sourceReady(name: name, rtspPort: Self.rtspPort, sourceID: sourceID)
+        let ok: Bool = await withCheckedContinuation { continuation in
+            var resumed = false
+            let finish: @Sendable (Bool) -> Void = { value in
+                DispatchQueue.main.async {
+                    guard !resumed else { return }
+                    resumed = true
+                    continuation.resume(returning: value)
+                }
+            }
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    connection.send(content: message, completion: .contentProcessed { error in finish(error == nil) })
+                case .failed, .waiting:
+                    finish(false)
+                default: break
+                }
+            }
+            connection.start(queue: .main)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { finish(false) }
+        }
+        // adb accepts the forwarded connection even when nothing listens on the tablet;
+        // a real server keeps it open, a dead end closes it at once.
+        if ok { try? await Task.sleep(for: .milliseconds(300)) }
+        if ok, connection.state == .ready {
+            mice?.cancel()
+            mice = connection
+            return true
+        }
+        connection.cancel()
+        return false
+    }
+
+    // MARK: RTSP
+
+    private func startRTSPListener() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.rtspPort)!)
+        parameters.allowLocalEndpointReuse = true
+        let listener = try NWListener(using: parameters)
+        listener.newConnectionHandler = { [weak self] connection in
+            MainActor.assumeIsolated { self?.accept(connection) }
+        }
+        listener.start(queue: .main)
+        self.listener = listener
+    }
+
+    private func accept(_ connection: NWConnection) {
+        guard rtsp == nil else { connection.cancel(); return }
+        Log.link.info("Second screen: tablet connected for RTSP")
+        rtsp = connection
+        connection.stateUpdateHandler = { [weak self] state in
+            MainActor.assumeIsolated {
+                guard let self, connection === self.rtsp else { return }
+                if case .ready = state { self.perform(self.source.start()) }
+                if case .failed(let error) = state { self.fail("RTSP: \(error)") }
+            }
+        }
+        connection.start(queue: .main)
+        receive(on: connection)
+    }
+
+    private func receive(on connection: NWConnection) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, complete, error in
+            MainActor.assumeIsolated {
+                guard let self, connection === self.rtsp else { return }
+                if let data, !data.isEmpty {
+                    do { self.perform(try self.source.receive(data)) } catch { self.fail(String(describing: error)); return }
+                }
+                if complete || error != nil {
+                    Log.link.info("Second screen: RTSP closed by the tablet")
+                    self.stop()
+                    return
+                }
+                self.receive(on: connection)
+            }
+        }
+    }
+
+    private func perform(_ outputs: [WFDSource.Output]) {
+        for output in outputs {
+            switch output {
+            case .send(let data):
+                let line = String(decoding: data.prefix(60), as: UTF8.self).components(separatedBy: "\r\n").first ?? ""
+                Log.link.info("Second screen RTSP TX: \(line, privacy: .public)")
+                rtsp?.send(content: data, completion: .idempotent)
+            case .play(let port):
+                startStreaming(port: port)
+            case .keyFrameRequested:
+                streamer?.requestKeyFrame()
+            case .teardown:
+                stop()
+            }
+        }
+    }
+
+    private func fail(_ reason: String) {
+        Log.link.error("Second screen failed: \(reason, privacy: .public)")
+        stop()
+        state = .failed(reason)
+    }
+
+    // MARK: Touch (UIBC)
+
+    private func startUIBCListener() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.uibcPort)!)
+        parameters.allowLocalEndpointReuse = true
+        let listener = try NWListener(using: parameters)
+        listener.newConnectionHandler = { [weak self] connection in
+            MainActor.assumeIsolated {
+                // Any local process can reach this port and its events become
+                // real clicks: only one input connection, and only once the
+                // tablet's RTSP session is up.
+                guard let self, self.rtsp != nil, self.uibc == nil else {
+                    Log.link.error("Second screen: input connection refused")
+                    connection.cancel()
+                    return
+                }
+                Log.link.info("Second screen: tablet connected for touch input")
+                self.uibc = connection
+                self.uibcParser = UIBCParser()
+                connection.start(queue: .main)
+                self.receiveInput(on: connection)
+            }
+        }
+        listener.start(queue: .main)
+        uibcListener = listener
+    }
+
+    private func receiveInput(on connection: NWConnection) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, complete, error in
+            MainActor.assumeIsolated {
+                guard let self, connection === self.uibc else { return }
+                if let data, !data.isEmpty {
+                    for event in self.uibcParser.receive(data) { self.inject(event) }
+                }
+                if complete || error != nil {
+                    self.releaseTouch()
+                    self.uibc = nil
+                    connection.cancel()
+                    return
+                }
+                self.receiveInput(on: connection)
+            }
+        }
+    }
+
+    /// One finger drives the Mac pointer: down/move/up become click and drag on the virtual display.
+    private func inject(_ event: UIBCEvent) {
+        guard let display else { return }
+        let bounds = CGDisplayBounds(display.displayID)
+        func point(_ x: Int, _ y: Int) -> CGPoint {
+            CGPoint(x: bounds.minX + CGFloat(x) * bounds.width / CGFloat(Self.width),
+                    y: bounds.minY + CGFloat(y) * bounds.height / CGFloat(Self.height))
+        }
+        switch event {
+        case .down(0, let x, let y):
+            touching = true
+            post(.leftMouseDown, at: point(x, y))
+        case .move(0, let x, let y):
+            post(touching ? .leftMouseDragged : .mouseMoved, at: point(x, y))
+        case .up(0, let x, let y):
+            touching = false
+            post(.leftMouseUp, at: point(x, y))
+        case .scroll(let vertical, let horizontal):
+            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(vertical * 10), wheel2: Int32(horizontal * 10), wheel3: 0)?
+                .post(tap: .cghidEventTap)
+        default:
+            break
+        }
+    }
+
+    private func post(_ type: CGEventType, at point: CGPoint) {
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+    }
+
+    private func releaseTouch() {
+        guard touching else { return }
+        touching = false
+        post(.leftMouseUp, at: CGEvent(source: nil)?.location ?? .zero)
+    }
+
+    // MARK: Display and stream
+
+    private func startStreaming(port: Int) {
+        guard streamer == nil, displayRequest == nil, videoTarget != nil else { return }
+        let request = UUID()
+        displayRequest = request
+        Task {
+            let display = await Self.makeDisplay()
+            // Stopped (or restarted) while macOS was bringing the display up.
+            guard displayRequest == request, let videoTarget else { return }
+            displayRequest = nil
+            guard let display else {
+                fail(String(localized: "macOS non ha creato lo schermo virtuale."))
+                return
+            }
+            startStreaming(on: display, target: videoTarget, port: port)
+        }
+    }
+
+    private func startStreaming(on display: CGVirtualDisplay, target videoTarget: SecondScreenStreamer.Target, port: Int) {
+        self.display = display
+        let streamer = SecondScreenStreamer(displayID: display.displayID, width: Self.width, height: Self.height,
+                                            target: videoTarget, port: UInt16(port))
+        self.streamer = streamer
+        streamer.onError = { [weak self] message in
+            DispatchQueue.main.async { self?.fail(message) }
+        }
+        Task {
+            do {
+                try await streamer.start()
+                Log.link.info("Second screen: streaming display \(display.displayID, privacy: .public) (\(String(describing: videoTarget), privacy: .public), port \(port, privacy: .public))")
+                self.state = .streaming
+            } catch {
+                self.fail(String(describing: error))
+            }
+        }
+        keepAlive = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.perform(self.source.keepAlive())
+            }
+        }
+    }
+
+    private static func makeDisplay() async -> CGVirtualDisplay? {
+        let descriptor = CGVirtualDisplayDescriptor()
+        descriptor.queue = DispatchQueue.main
+        descriptor.name = "Galaxy Tab"
+        descriptor.maxPixelsWide = UInt32(width)
+        descriptor.maxPixelsHigh = UInt32(height)
+        // An 11-inch panel, physical size in the requested aspect ratio.
+        descriptor.sizeInMillimeters = CGSize(width: 244, height: 244 * CGFloat(height) / CGFloat(width))
+        descriptor.vendorID = 0x4C2D   // Samsung's EDID manufacturer id
+        descriptor.productID = 0x5EC0
+        descriptor.serialNum = 1
+        guard let display = CGVirtualDisplay(descriptor: descriptor) else { return nil }
+        let settings = CGVirtualDisplaySettings()
+        settings.hiDPI = 0
+        settings.modes = [CGVirtualDisplayMode(width: UInt32(width), height: UInt32(height), refreshRate: 60)]
+        guard display.apply(settings) else { return nil }
+        // macOS brings the display online asynchronously: until then it
+        // reports 0x0 and has no modes to select. Wait for it (up to ~3 s).
+        for _ in 0..<30 {
+            if CGDisplayPixelsWide(display.displayID) > 0 { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        // `apply` only publishes the modes: macOS keeps its default mode (half
+        // the requested size) as the current one. ScreenCaptureKit would then
+        // capture 1280x800 and scale it up to 2560x1600, wasting four times the
+        // bandwidth for no extra detail. Select the mode we actually asked for.
+        if let modes = CGDisplayCopyAllDisplayModes(display.displayID, nil) as? [CGDisplayMode],
+           let mode = modes.first(where: { $0.width == width && $0.height == height }) {
+            CGDisplaySetDisplayMode(display.displayID, mode, nil)
+        }
+        let actual = (CGDisplayPixelsWide(display.displayID), CGDisplayPixelsHigh(display.displayID))
+        guard actual == (width, height) else {
+            Log.link.error("Second screen: virtual display is \(actual.0, privacy: .public)x\(actual.1, privacy: .public), wanted \(width, privacy: .public)x\(height, privacy: .public)")
+            return nil
+        }
+        return display
+    }
+}
+
+/// Captures one display and sends it as H.264/MPEG-TS/RTP. Runs on its own queue.
+final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    var onError: ((String) -> Void)?
+
+    private let displayID: CGDirectDisplayID
+    private let width: Int
+    private let height: Int
+    private let queue = DispatchQueue(label: "galaxyconnect.secondscreen", qos: .userInteractive)
+    enum Target {
+        /// Length-framed over TCP to our relay on the tablet (adb forward), which sends UDP locally.
+        case relay(port: UInt16)
+        /// Straight UDP over the network.
+        case udp(host: String)
+    }
+
+    private let udp: NWConnection
+    private let framed: Bool
+    private var stream: SCStream?
+    private var encoder: VTCompressionSession?
+    private var packetizer = MPEGTSPacketizer()
+    private var forceKeyFrame = true
+    private var lastPixelBuffer: CVPixelBuffer?
+    private var lastFrameAt = Date.distantPast
+    private var refresh: DispatchSourceTimer?
+    private var start = CACurrentMediaTime()
+    private var frames = 0
+
+    init(displayID: CGDirectDisplayID, width: Int, height: Int, target: Target, port: UInt16) {
+        self.displayID = displayID
+        self.width = width
+        self.height = height
+        switch target {
+        case .relay(let relayPort):
+            let options = NWProtocolTCP.Options()
+            options.noDelay = true
+            udp = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: relayPort)!, using: NWParameters(tls: nil, tcp: options))
+            framed = true
+        case .udp(let host):
+            let parameters = NWParameters.udp
+            parameters.serviceClass = .interactiveVideo
+            udp = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: parameters)
+            framed = false
+        }
+    }
+
+    func start() async throws {
+        // If the USB relay (or the Wi-Fi path) goes away, stop pretending to
+        // stream: the caller shows the error instead of a frozen picture.
+        udp.stateUpdateHandler = { [weak self] state in
+            if case .failed(let error) = state { self?.onError?("Video: \(error.localizedDescription)") }
+        }
+        udp.start(queue: queue)
+        try makeEncoder()
+        // The display needs a moment before ScreenCaptureKit lists it.
+        var target: SCDisplay?
+        for _ in 0..<20 {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            target = content.displays.first { $0.displayID == displayID }
+            if target != nil { break }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        guard let target else { throw GalaxyError.rejected("Schermo virtuale non trovato da ScreenCaptureKit.") }
+        let configuration = SCStreamConfiguration()
+        configuration.width = width
+        configuration.height = height
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+        configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        configuration.showsCursor = true
+        configuration.queueDepth = 4
+        let stream = SCStream(filter: SCContentFilter(display: target, excludingWindows: []), configuration: configuration, delegate: self)
+        try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+        try await stream.startCapture()
+        self.stream = stream
+        // ScreenCaptureKit sends nothing while the screen is still: repeat the last frame.
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 0.5, repeating: 0.25)
+        timer.setEventHandler { [weak self] in
+            guard let self, let buffer = self.lastPixelBuffer, Date().timeIntervalSince(self.lastFrameAt) > 0.25 else { return }
+            self.encode(buffer)
+        }
+        timer.resume()
+        refresh = timer
+    }
+
+    func stop() {
+        refresh?.cancel()
+        refresh = nil
+        stream?.stopCapture { _ in }
+        stream = nil
+        queue.async { [self] in
+            if let encoder { VTCompressionSessionInvalidate(encoder) }
+            encoder = nil
+            udp.cancel()
+        }
+    }
+
+    func requestKeyFrame() {
+        queue.async { [self] in
+            forceKeyFrame = true
+            if let lastPixelBuffer { encode(lastPixelBuffer) }
+        }
+    }
+
+    // MARK: Capture
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sampleBuffer.isValid,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let status = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: status) == .complete,
+              let buffer = sampleBuffer.imageBuffer else { return }
+        lastPixelBuffer = buffer
+        encode(buffer)
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        onError?("Cattura dello schermo interrotta: \(error.localizedDescription)")
+    }
+
+    // MARK: Encode
+
+    private func makeEncoder() throws {
+        var session: VTCompressionSession?
+        let status = VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height), codecType: kCMVideoCodecType_H264,
+                                                encoderSpecification: [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true] as CFDictionary,
+                                                imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil,
+                                                compressionSessionOut: &session)
+        guard status == noErr, let session else { throw GalaxyError.rejected("Encoder H.264 non disponibile (\(status)).") }
+        // 0.18 bit per pixel at 30 fps: 12 Mbps at 1080p, ~22 Mbps at 2560x1600.
+        // The old fixed 10 Mbps is below what a 2560x1600 desktop needs, and the
+        // tablet compensates by smearing chroma ("colours change").
+        let bitrate = min(40_000_000, max(12_000_000, Int(Double(width * height) * 30 * 0.18)))
+        let properties: [CFString: Any] = [
+            kVTCompressionPropertyKey_RealTime: true,
+            kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_ConstrainedHigh_AutoLevel,
+            kVTCompressionPropertyKey_AllowFrameReordering: false,
+            kVTCompressionPropertyKey_MaxKeyFrameInterval: 60,
+            kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: 1,
+            kVTCompressionPropertyKey_AverageBitRate: bitrate,
+            kVTCompressionPropertyKey_ExpectedFrameRate: 60,
+            // ScreenCaptureKit hands us BT.709 video-range 4:2:0. Without
+            // these the SPS leaves the colour space unspecified and the sink
+            // guesses (green/magenta casts).
+            kVTCompressionPropertyKey_ColorPrimaries: kCMFormatDescriptionColorPrimaries_ITU_R_709_2,
+            kVTCompressionPropertyKey_TransferFunction: kCMFormatDescriptionTransferFunction_ITU_R_709_2,
+            kVTCompressionPropertyKey_YCbCrMatrix: kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2,
+        ]
+        for (key, value) in properties { VTSessionSetProperty(session, key: key, value: value as CFTypeRef) }
+        VTCompressionSessionPrepareToEncodeFrames(session)
+        encoder = session
+    }
+
+    private func encode(_ buffer: CVPixelBuffer) {
+        guard let encoder else { return }
+        lastFrameAt = Date()
+        let now = CACurrentMediaTime() - start
+        let pts = CMTime(seconds: now, preferredTimescale: 90_000)
+        var options: CFDictionary?
+        if forceKeyFrame {
+            options = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary
+            forceKeyFrame = false
+        }
+        VTCompressionSessionEncodeFrame(encoder, imageBuffer: buffer, presentationTimeStamp: pts, duration: .invalid,
+                                        frameProperties: options, infoFlagsOut: nil) { [weak self] status, _, sample in
+            guard status == noErr, let sample, let self else { return }
+            self.queue.async { self.send(sample) }
+        }
+    }
+
+    private func send(_ sample: CMSampleBuffer) {
+        guard let block = sample.dataBuffer, let format = sample.formatDescription else { return }
+        let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]]
+        let keyFrame = !(attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false)
+
+        var annexB = Data()
+        let startCode: [UInt8] = [0, 0, 0, 1]
+        if keyFrame {
+            var count = 0
+            CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, parameterSetIndex: 0, parameterSetPointerOut: nil,
+                                                               parameterSetSizeOut: nil, parameterSetCountOut: &count, nalUnitHeaderLengthOut: nil)
+            for index in 0..<count {
+                var pointer: UnsafePointer<UInt8>?
+                var size = 0
+                if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, parameterSetIndex: index, parameterSetPointerOut: &pointer,
+                                                                      parameterSetSizeOut: &size, parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil) == noErr,
+                   let pointer {
+                    annexB += startCode
+                    annexB += Data(bytes: pointer, count: size)
+                }
+            }
+        }
+        // AVCC (4-byte big-endian lengths) -> Annex B.
+        var length = 0
+        var pointer: UnsafeMutablePointer<CChar>?
+        guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &pointer) == noErr,
+              let pointer else { return }
+        let bytes = UnsafeRawPointer(pointer).assumingMemoryBound(to: UInt8.self)
+        var offset = 0
+        while offset + 4 <= length {
+            let size = Int(bytes[offset]) << 24 | Int(bytes[offset + 1]) << 16 | Int(bytes[offset + 2]) << 8 | Int(bytes[offset + 3])
+            offset += 4
+            guard size > 0, offset + size <= length else { break }
+            annexB += startCode
+            annexB += Data(bytes: bytes + offset, count: size)
+            offset += size
+        }
+
+        let pts = UInt64(max(0, sample.presentationTimeStamp.seconds) * 90_000)
+        for datagram in packetizer.packetize(accessUnit: annexB, pts90k: pts, keyFrame: keyFrame) {
+            udp.send(content: framed ? Data([UInt8(datagram.count >> 8), UInt8(datagram.count & 0xFF)]) + datagram : datagram,
+                     completion: .idempotent)
+        }
+        frames += 1
+        if frames % 600 == 1 { Log.link.info("Second screen: \(self.frames, privacy: .public) frames sent") }
+    }
+}
+
+/// Development transport: forwards the tablet's MICE port and our RTSP port
+/// over the USB cable with adb. To be replaced by Samsung's USB channel.
+enum ADBBridge {
+    static var adb: String? {
+        ["/opt/homebrew/bin/adb", "/usr/local/bin/adb", "\(NSHomeDirectory())/Library/Android/sdk/platform-tools/adb"]
+            .first(where: { FileManager.default.isExecutableFile(atPath: $0) })
+    }
+
+    static func prepare(micePort: UInt16, reverse ports: [UInt16]) async {
+        guard let adb else {
+            Log.link.error("Second screen: adb not found")
+            return
+        }
+        for arguments in [["-d", "forward", "tcp:\(micePort)", "tcp:\(micePort)"]] + ports.map({ ["-d", "reverse", "tcp:\($0)", "tcp:\($0)"] }) {
+            let (status, _) = await run(adb, arguments)
+            Log.link.info("Second screen: adb \(arguments.joined(separator: " "), privacy: .public) -> \(status, privacy: .public)")
+        }
+    }
+
+    nonisolated(unsafe) private static var relay: Process?
+
+    /// Waits (up to ~10 s) until the tablet is visible to adb over USB.
+    static func waitForDevice() async {
+        guard let adb else { return }
+        for _ in 0..<20 {
+            let (status, output) = await run(adb, ["-d", "get-state"])
+            if status == 0, output.contains("device") { return }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
+    /// Pushes our UDP relay to the tablet, starts it (kept alive by this adb
+    /// process) and forwards `port` to it. Returns false if anything is missing.
+    static func startRelay(port: UInt16) async -> Bool {
+        guard let adb, let binary = Bundle.main.url(forResource: "udprelay-arm64", withExtension: nil) else { return false }
+        stopRelay()
+        let remote = "/data/local/tmp/galaxyconnect-udprelay"
+        guard await run(adb, ["-d", "push", binary.path, remote]).0 == 0,
+              await run(adb, ["-d", "shell", "chmod 755 \(remote); pkill -f \(remote)"]).0 != -1 else { return false }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: adb)
+        process.arguments = ["-d", "shell", remote, "-listen", "127.0.0.1:\(port)"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return false }
+        relay = process
+        for _ in 0..<10 {
+            if await isListening(port: port) {
+                return await run(adb, ["-d", "forward", "tcp:\(port)", "tcp:\(port)"]).0 == 0
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        stopRelay()
+        return false
+    }
+
+    static func stopRelay() {
+        relay?.terminate()
+        relay = nil
+    }
+
+    /// Whether something on the tablet listens on 127.0.0.1:`port`.
+    static func isListening(port: UInt16) async -> Bool {
+        guard let adb else { return true }
+        let (_, output) = await run(adb, ["-d", "shell", "cat", "/proc/net/tcp", "/proc/net/tcp6"])
+        let needle = String(format: "0100007F:%04X", port)
+        return output.split(separator: "\n").contains { $0.contains(needle) && $0.contains(" 0A ") }
+    }
+
+    /// The tablet's Wi-Fi IPv4 address, read over the cable.
+    static func wifiAddress() async -> String? {
+        guard let adb else { return nil }
+        let (status, output) = await run(adb, ["-d", "shell", "ip", "-4", "-o", "addr", "show", "wlan0"])
+        guard status == 0, let range = output.range(of: #"inet (\d+\.\d+\.\d+\.\d+)"#, options: .regularExpression) else { return nil }
+        return String(output[range].dropFirst(5))
+    }
+
+    private static func run(_ path: String, _ arguments: [String]) async -> (Int32, String) {
+        await withCheckedContinuation { continuation in
+            let process = Process()
+            let pipe = Pipe()
+            process.executableURL = URL(fileURLWithPath: path)
+            process.arguments = arguments
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            do { try process.run() } catch {
+                continuation.resume(returning: (-1, ""))
+                return
+            }
+            // Drain stdout while the process runs: reading only after it exits
+            // deadlocks once the output fills the pipe buffer (64 KB).
+            DispatchQueue.global(qos: .userInitiated).async {
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                continuation.resume(returning: (process.terminationStatus, String(decoding: data, as: UTF8.self)))
+            }
+        }
+    }
+}

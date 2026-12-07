@@ -1,0 +1,12 @@
+import os
+
+/// Diagnostics. Never log tokens, keys, clipboard contents or full addresses.
+/// Read with: log show --last 10m --predicate 'subsystem == "io.github.mineraleyt.galaxyconnect"' --info
+enum Log {
+    static let account = Logger(subsystem: "io.github.mineraleyt.galaxyconnect", category: "account")
+    static let link = Logger(subsystem: "io.github.mineraleyt.galaxyconnect", category: "link")
+    static let clipboard = Logger(subsystem: "io.github.mineraleyt.galaxyconnect", category: "clipboard")
+    static let storage = Logger(subsystem: "io.github.mineraleyt.galaxyconnect", category: "storage")
+    static let calls = Logger(subsystem: "io.github.mineraleyt.galaxyconnect", category: "calls")
+    static let hotspot = Logger(subsystem: "io.github.mineraleyt.galaxyconnect", category: "hotspot")
+}

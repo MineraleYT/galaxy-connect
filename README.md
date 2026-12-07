@@ -1,0 +1,90 @@
+<p align="center"><img src="Resources/AppIcon.png" width="160" alt="Galaxy Connect icon"></p>
+
+# Galaxy Connect
+
+Native macOS app that connects your Mac to your Samsung Galaxy phone and tablet:
+shared clipboard, calls, phone files in Finder, Multi Control, hotspot, second
+screen, phone camera as webcam and Galaxy Buds. Written from scratch in Swift and SwiftUI.
+
+> Status: public beta. Expect rough edges; features marked "untested" have not
+> yet been tried on every device. Bug reports are welcome in Issues.
+
+## Features
+
+| Feature | Status |
+|---|---|
+| Samsung account sign-in | working |
+| Phone battery | implemented, untested |
+| Shared clipboard (text) | working (tested with a Galaxy S26 Ultra) |
+| Shared clipboard (images, phone → Mac) | working, also across routed LANs (Mac on Ethernet, phone on another Wi-Fi subnet) |
+| Shared clipboard (images, Mac → phone) | working, also across routed LANs |
+| Devices hub (drag a device onto the Mac to start Multi Control) | beta |
+| Calls | beta: incoming calls ring on the Mac and can be answered there |
+| Phone files in Finder | implemented, untested |
+| Multi Control | implemented, untested |
+| Auto Hotspot (without disabling SIP) | implemented, untested on a real phone |
+| Galaxy Buds auto switch | beta |
+| Second screen (Galaxy Tab) | beta, over a USB cable; for now needs `adb` and USB debugging (see below) |
+| Camera share (phone camera as webcam) | working (tested with a Galaxy S26 Ultra): as "OBS Virtual Camera" when OBS is installed, else in a preview window; own system webcam needs a paid Apple Developer signature, untested |
+
+## Install
+
+1. Download `Galaxy Connect.zip` from the latest release and move
+   `Galaxy Connect.app` to Applications.
+2. The beta is not notarized: the first time, right-click the app and choose
+   **Open**, or run `xattr -dr com.apple.quarantine "/Applications/Galaxy Connect.app"`.
+3. Sign in with your Samsung account under **General**. Phones and tablets on the
+   same account connect by themselves over Bluetooth when they are nearby.
+
+Requires macOS 15 or later.
+
+### Second screen (beta)
+
+For now Second screen talks to the tablet through Android's `adb`:
+
+1. Install the platform-tools on the Mac: `brew install android-platform-tools`.
+2. On the tablet, enable Developer options and turn on **USB debugging**.
+3. Connect the tablet with a USB cable and accept the debugging prompt.
+
+The switch in the tablet's panel becomes available once both are in place.
+
+## Build
+
+Requires macOS 15 and Xcode 16 or later.
+
+```sh
+swift test                 # protocol tests (also run on Linux)
+bash scripts/build-app.sh  # creates dist/Galaxy Connect.app
+```
+
+Camera share shows the phone's camera as a system webcam ("Fotocamera Galaxy")
+through a CoreMediaIO camera extension. macOS installs it only from an app in
+/Applications signed by a team allowed to install system extensions (SIP stays
+on). Build it in with:
+
+```sh
+TEAM_ID=XXXXXXXXXX APP_PROFILE=path/to/app.provisionprofile bash scripts/build-app.sh
+```
+
+Without it, Camera share feeds OBS Studio's free virtual camera (install OBS
+and press "Start Virtual Camera" once), or shows a preview window.
+
+## Principles
+
+- No feature requires disabling System Integrity Protection or injecting code
+  into system processes.
+- Credentials are stored in the macOS Keychain.
+- Network traffic goes only to Samsung (sign-in) and to your own devices.
+
+## Credits
+
+The protocol knowledge comes from the reverse engineering in
+[galaxy-continuity-mac](https://github.com/Clascheurduturfu/galaxy-continuity-mac)
+by Barnabé Jouanard (MIT). The design follows
+[T3 Code](https://github.com/pingdotgg/t3code). See [NOTICE.md](NOTICE.md).
+
+Not affiliated with Samsung. Galaxy is a trademark of Samsung Electronics.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

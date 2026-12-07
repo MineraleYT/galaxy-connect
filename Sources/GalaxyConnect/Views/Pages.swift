@@ -1,0 +1,423 @@
+import SwiftUI
+import ServiceManagement
+import GalaxyCore
+
+struct GeneralPage: View {
+    @Environment(AppModel.self) private var model
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var loginError: String?
+    @State private var confirmSignOut = false
+    @State private var confirmReset = false
+    @AppStorage(Prefs.openWindowAtLaunch) private var openWindow = true
+    @AppStorage(Prefs.appearance) private var appearance = Appearance.system
+    @AppStorage(Prefs.notifyConnections) private var notifyConnections = false
+    @AppStorage(Prefs.notifyImages) private var notifyImages = false
+    @AppStorage(Prefs.deviceName) private var deviceName = ""
+
+    var body: some View {
+        SettingsSection(title: "Account Samsung") {
+            SettingsGroup {
+                switch model.account {
+                case .signedOut:
+                    SettingsRow("Accedi con Samsung",
+                                detail: "Serve per riconoscere i tuoi dispositivi Galaxy. La password la inserisci solo sulla pagina di Samsung.") {
+                        Button("Accedi…") { model.signIn() }
+                            .buttonStyle(PrimaryButtonStyle())
+                    }
+                case .signingIn(let step):
+                    SettingsRow("Accesso in corso", detail: LocalizedStringKey(step)) {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Button("Annulla") { model.cancelSignIn() }
+                                .buttonStyle(OutlineButtonStyle())
+                        }
+                    }
+                case .signedIn(let login):
+                    SettingsRow(LocalizedStringKey(login), detail: "Account Samsung collegato") {
+                        Button("Esci…") { confirmSignOut = true }
+                            .buttonStyle(OutlineButtonStyle())
+                    }
+                }
+            }
+            if let error = model.accountError {
+                Text(error).font(.rowDetail).foregroundStyle(Theme.destructive).padding(.horizontal, 12)
+            }
+        }
+        .confirmationDialog("Uscire dall'account Samsung?", isPresented: $confirmSignOut) {
+            Button("Esci", role: .destructive) { model.signOut() }
+        } message: {
+            Text("Galaxy Connect rimuove chiavi e token da questo Mac. Gli altri dispositivi non cambiano.")
+        }
+
+        SettingsSection(title: "Questo Mac") {
+            SettingsGroup {
+                SettingsRow("Nome del dispositivo",
+                            detail: "Come appare sui tuoi telefoni e tablet. Se lo lasci vuoto si usa il nome del Mac. Nell'elenco dispositivi dell'account Samsung si aggiorna al prossimo accesso.") {
+                    TextField("Nome", text: $deviceName, prompt: Text(MacName.system))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 200)
+                        .onSubmit { deviceName = deviceName.trimmingCharacters(in: .whitespacesAndNewlines) }
+                }
+            }
+        }
+
+        SettingsSection(title: "Avvio") {
+            SettingsGroup {
+                SettingsToggleRow("Apri all'accesso", detail: "Galaxy Connect parte quando accedi al Mac.", isOn: $launchAtLogin)
+                    .onChange(of: launchAtLogin) { _, enabled in setLaunchAtLogin(enabled) }
+                SettingsToggleRow("Mostra la finestra all'avvio",
+                                  detail: "Se è spento, Galaxy Connect parte solo nella barra dei menu.", isOn: $openWindow)
+            }
+            if let loginError {
+                Text(loginError).font(.rowDetail).foregroundStyle(Theme.destructive).padding(.horizontal, 12)
+            }
+        }
+
+        SettingsSection(title: "Aspetto") {
+            SettingsGroup {
+                SettingsRow("Tema", detail: "Colori della finestra di Galaxy Connect.") {
+                    Picker("Tema", selection: $appearance) {
+                        ForEach(Appearance.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                }
+            }
+        }
+
+        SettingsSection(title: "Notifiche") {
+            SettingsGroup {
+                SettingsToggleRow("Dispositivo collegato o scollegato",
+                                  detail: "Avvisa quando un telefono o un tablet si collega a questo Mac o si allontana.",
+                                  isOn: $notifyConnections)
+                    .onChange(of: notifyConnections) { _, enabled in if enabled { Notifier.requestPermission() } }
+                SettingsToggleRow("Immagine ricevuta",
+                                  detail: "Avvisa quando un'immagine copiata su un dispositivo arriva negli appunti del Mac.",
+                                  isOn: $notifyImages)
+                    .onChange(of: notifyImages) { _, enabled in if enabled { Notifier.requestPermission() } }
+            }
+        }
+
+        SettingsSection(title: "Avanzate") {
+            SettingsGroup {
+                SettingsRow("Ripristina le impostazioni",
+                            detail: "Riporta interruttori e preferenze ai valori iniziali. Account e dispositivi restano.") {
+                    Button("Ripristina…") { confirmReset = true }
+                        .buttonStyle(OutlineButtonStyle(destructive: true))
+                }
+            }
+        }
+        .confirmationDialog("Ripristinare le impostazioni?", isPresented: $confirmReset) {
+            Button("Ripristina", role: .destructive) { Prefs.reset() }
+        } message: {
+            Text("Appunti, Buds, notifiche, tema e cronologia tornano ai valori iniziali.")
+        }
+    }
+
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            loginError = nil
+        } catch {
+            loginError = String(localized: "macOS non ha permesso di cambiare l'avvio automatico. Controlla Impostazioni di Sistema > Generali > Elementi login.")
+        }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+}
+
+struct ClipboardPage: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(Prefs.clipboard) private var clipboard = true
+    @AppStorage(Prefs.clipboardImages) private var images = true
+    @AppStorage(Prefs.clipboardHistory) private var history = 5
+
+    var body: some View {
+        SettingsSection {
+            SettingsGroup {
+                SettingsToggleRow("Appunti condivisi", detail: "Copia sul telefono, incolla sul Mac. E viceversa.", isOn: $clipboard)
+                SettingsToggleRow("Includi immagini", detail: "Le immagini passano via Wi‑Fi e usano più batteria sul telefono.", isOn: $images)
+                    .disabled(!clipboard)
+                SettingsRow("Cronologia", detail: "Elementi mostrati nel menu della barra dei menu.") {
+                    Picker("Cronologia", selection: $history) {
+                        Text("Nessuno").tag(0)
+                        Text("3 elementi").tag(3)
+                        Text("5 elementi").tag(5)
+                        Text("10 elementi").tag(10)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 130)
+                }
+            }
+        }
+    }
+}
+
+struct BudsPage: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        if model.pairedBuds.isEmpty {
+            ContentUnavailableView {
+                Label("Nessuna Buds abbinata", systemImage: "earbuds")
+            } description: {
+                Text("Abbina le Galaxy Buds al Mac in Impostazioni di Sistema > Bluetooth, poi torna qui.")
+            } actions: {
+                Button("Aggiorna") { model.refreshBuds() }
+                    .buttonStyle(OutlineButtonStyle())
+            }
+            .frame(maxWidth: .infinity, minHeight: 320)
+        } else {
+            SettingsSection {
+                SettingsGroup {
+                    if model.pairedBuds.count > 1 {
+                        SettingsRow("Cuffie") {
+                            Picker("Cuffie", selection: Binding(get: { model.selectedBuds?.id ?? "" }, set: { model.budsID = $0 })) {
+                                ForEach(model.pairedBuds) { Text($0.name).tag($0.id) }
+                            }
+                            .labelsHidden().pickerStyle(.menu).fixedSize()
+                        }
+                    }
+                    SettingsToggleRow("Cambio automatico",
+                                      detail: "Quando il Mac inizia a riprodurre audio, le Buds passano al Mac. Il telefono le riprende quando riparte lì.",
+                                      isOn: $model.budsAutoSwitch)
+                    SettingsRow(LocalizedStringKey(model.selectedBuds?.name ?? ""), detail: budsDetail) {
+                        switch model.budsState {
+                        case .switching:
+                            ProgressView().controlSize(.small)
+                        default:
+                            Button("Usa sul Mac") { model.moveAudioToMac() }
+                                .buttonStyle(OutlineButtonStyle())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var budsDetail: LocalizedStringKey? {
+        switch model.budsState {
+        case .idle: nil
+        case .switching: "Sposto l'audio sul Mac…"
+        case .onMac: "Audio sul Mac"
+        case .failed(let reason): LocalizedStringKey(reason)
+        }
+    }
+}
+
+/// Calls are still being built. Everything here starts from an explicit click, and this Mac never dials.
+struct CallsPage: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let calls = model.callsController
+        VStack(alignment: .leading, spacing: 20) {
+            if let call = calls.call {
+                CallCard(call: call, revision: calls.callRevision)
+            }
+
+            SettingsSection(title: "Chiamate") {
+                SettingsGroup {
+                    SettingsRow("Ricevi le chiamate su questo Mac",
+                                detail: "Resta collegato a Samsung: le chiamate in arrivo sul telefono squillano anche qui e puoi rispondere dal Mac. Il Mac non chiama mai da solo.") {
+                        if calls.isOn {
+                            HStack(spacing: 10) {
+                                Text("Attive").font(.rowDetail).foregroundStyle(Theme.mutedForeground)
+                                Button("Disattiva") { calls.cancel() }.buttonStyle(OutlineButtonStyle())
+                            }
+                        } else if calls.isRunning {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Button("Attiva") { calls.turnOn() }
+                                .buttonStyle(PrimaryButtonStyle())
+                                .disabled(model.account == .signedOut)
+                        }
+                    }
+                }
+                if model.account == .signedOut {
+                    Text("Accedi con Samsung in Generale per usare le chiamate.")
+                        .font(.rowDetail).foregroundStyle(Theme.mutedForeground).padding(.horizontal, 12)
+                }
+            }
+
+            if calls.isOn && !calls.lineCalls.isEmpty {
+                SettingsSection(title: "Sulla linea adesso") {
+                    SettingsGroup {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            VStack(spacing: 0) {
+                                ForEach(calls.lineCalls) { call in
+                                    LineCallRow(call: call, now: context.date)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if case .failed(let message) = calls.phase {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.rowDetail)
+                    .foregroundStyle(Theme.destructive)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 12)
+            }
+        }
+        .task { calls.recoverLeftover() }
+    }
+}
+
+/// The call on this Mac: answer or decline while it rings, then mute and hang up.
+private struct CallCard: View {
+    @Environment(AppModel.self) private var model
+    let call: IncomingCall
+    /// Changes whenever the call does, so the card redraws.
+    let revision: Int
+
+    private var title: String {
+        call.caller.label.isEmpty ? String(localized: "Numero sconosciuto") : call.caller.label
+    }
+
+    var body: some View {
+        let calls = model.callsController
+        SettingsSection(title: call.isRinging ? "Chiamata in arrivo" : "Chiamata") {
+            SettingsGroup {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    SettingsRow(title: LocalizedStringKey(title), detail: LocalizedStringKey(status(at: context.date))) {
+                        IconTile(systemName: call.isRinging ? "phone.arrow.down.left" : "phone.fill")
+                    } accessory: {
+                        controls(calls)
+                    }
+                }
+                if let error = calls.callError {
+                    Text(error).font(.rowDetail).foregroundStyle(Theme.destructive)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 10)
+                }
+            }
+        }
+        .id(revision)
+    }
+
+    @ViewBuilder private func controls(_ calls: CallsController) -> some View {
+        switch call.state {
+        case .ringing:
+            HStack(spacing: 10) {
+                Button("Rifiuta") { calls.decline() }.buttonStyle(OutlineButtonStyle(destructive: true))
+                Button("Rispondi") { calls.answer() }.buttonStyle(PrimaryButtonStyle())
+            }
+        case .connecting, .active:
+            HStack(spacing: 10) {
+                Button(calls.muted ? "Riattiva microfono" : "Muto") { calls.toggleMute() }.buttonStyle(OutlineButtonStyle())
+                Button("Riaggancia") { calls.hangUp() }.buttonStyle(OutlineButtonStyle(destructive: true))
+            }
+        case .ending:
+            ProgressView().controlSize(.small)
+        case .ended:
+            EmptyView()
+        }
+    }
+
+    private func status(at now: Date) -> String {
+        switch call.state {
+        case .ringing:
+            return String(localized: "Squilla anche sul telefono")
+        case .connecting:
+            return String(localized: "Collegamento…")
+        case .active:
+            let seconds = max(0, Int(now.timeIntervalSince(call.connectedAt ?? now)))
+            let time = String(format: "%d:%02d", seconds / 60, seconds % 60)
+            return call.onHold ? String(localized: "In attesa · \(time)") : (calls(muted: true) ? String(localized: "Microfono disattivato · \(time)") : time)
+        case .ending:
+            return String(localized: "Chiusura…")
+        case .ended:
+            return ""
+        }
+    }
+
+    private func calls(muted: Bool) -> Bool { model.callsController.muted == muted }
+}
+
+/// One call on the line: direction, state, and how long this Mac has seen it.
+private struct LineCallRow: View {
+    let call: LineCall
+    let now: Date
+
+    private var symbol: String {
+        switch call.direction {
+        case .incoming: "phone.arrow.down.left"
+        case .outgoing: "phone.arrow.up.right"
+        case .unknown: "phone"
+        }
+    }
+
+    private var title: LocalizedStringKey {
+        switch (call.direction, call.isRinging) {
+        case (.incoming, true): "Chiamata in arrivo"
+        case (.outgoing, true): "Chiamata in uscita"
+        case (_, true): "Chiamata in corso di avvio"
+        default: "Chiamata in corso"
+        }
+    }
+
+    private var detail: LocalizedStringKey {
+        if call.reachedThisMac { return "Squilla anche qui: rispondi sul telefono" }
+        return call.isRinging ? "Sta squillando" : "In conversazione"
+    }
+
+    private var elapsed: String {
+        let seconds = max(0, Int(now.timeIntervalSince(call.since)))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    var body: some View {
+        SettingsRow(title: title, detail: detail) {
+            IconTile(systemName: symbol)
+        } accessory: {
+            Text(elapsed).font(.rowDetail).monospacedDigit().foregroundStyle(Theme.mutedForeground)
+        }
+    }
+}
+
+struct NoDeviceView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Nessun telefono", systemImage: "iphone.slash")
+        } description: {
+            if model.account == .signedOut {
+                Text("Accedi con il tuo account Samsung in Generale per trovare i tuoi dispositivi Galaxy.")
+            } else {
+                Text("Nessun dispositivo Galaxy è registrato su questo account.")
+            }
+        } actions: {
+            if model.account == .signedOut {
+                Button("Vai a Generale") { model.page = .general }
+                    .buttonStyle(OutlineButtonStyle())
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 320)
+    }
+}
+
+struct AboutPage: View {
+    private var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    }
+
+    var body: some View {
+        SettingsGroup {
+            SettingsRow("Galaxy Connect", detail: LocalizedStringKey("Versione \(version)")) { EmptyView() }
+            SettingsRow("Codice sorgente", detail: "Licenza MIT") {
+                Link("GitHub", destination: URL(string: "https://github.com/MineraleYT/galaxy-connect")!)
+                    .font(.system(size: 12.5))
+            }
+        }
+        Text("Galaxy Connect non è affiliato a Samsung. Galaxy è un marchio di Samsung Electronics.")
+            .font(.rowDetail)
+            .foregroundStyle(Theme.faint)
+            .padding(.horizontal, 12)
+    }
+}

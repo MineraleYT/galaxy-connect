@@ -1,0 +1,141 @@
+import Foundation
+import Testing
+@testable import GalaxyCore
+
+@Suite struct CallingBufferTests {
+    @Test func ringKeepsOrderAndDropsOldestOnOverflow() {
+        let ring = PCMRing(capacity: 4)
+        ring.write([1, 2, 3])
+        #expect(ring.read(2) == [1, 2])
+        ring.write([4, 5, 6, 7]) // 1 left + 4 new > capacity: drops the oldest one
+        #expect(ring.available == 4 && ring.overflowed == 1)
+        #expect(ring.read(10) == [4, 5, 6, 7])
+        #expect(ring.read(1).isEmpty && ring.underflowed >= 1)
+        ring.write([9, 8, 7, 6, 5, 4]) // longer than capacity: only the tail is kept
+        #expect(ring.read(4) == [7, 6, 5, 4])
+    }
+
+    @Test func jitterReordersAndWaitsForPrefill() {
+        var jitter = JitterBuffer(capacity: 10, prefill: 3)
+        func frame(_ v: Int16) -> [Int16] { [v] }
+        jitter.push(sequence: 10, frame: frame(10))
+        jitter.push(sequence: 12, frame: frame(12))
+        #expect(jitter.pop().frame == nil) // below prefill
+        jitter.push(sequence: 11, frame: frame(11))
+        #expect(jitter.pop().frame == frame(10))
+        #expect(jitter.pop().frame == frame(11))
+        #expect(jitter.pop().frame == frame(12))
+        jitter.push(sequence: 11, frame: frame(11))
+        #expect(jitter.late == 1)
+    }
+
+    @Test func jitterConcealsLossAndCountsDuplicates() {
+        var jitter = JitterBuffer(capacity: 10, prefill: 2)
+        jitter.push(sequence: 1, frame: [1])
+        jitter.push(sequence: 3, frame: [3])
+        jitter.push(sequence: 3, frame: [3])
+        #expect(jitter.duplicates == 1)
+        #expect(jitter.pop().frame == [1])
+        let lost = jitter.pop()
+        #expect(lost.frame == nil && lost.concealing && jitter.lost == 1)
+        #expect(jitter.pop().frame == [3])
+    }
+
+    @Test func jitterHandlesSequenceWrap() {
+        var jitter = JitterBuffer(capacity: 10, prefill: 2)
+        jitter.push(sequence: 65_535, frame: [1])
+        jitter.push(sequence: 0, frame: [2])
+        #expect(jitter.pop().frame == [1])
+        #expect(jitter.pop().frame == [2])
+        #expect(jitter.late == 0)
+    }
+
+    @Test func jitterIsBoundedAndResyncsAfterBigGap() {
+        var jitter = JitterBuffer(capacity: 4, prefill: 1)
+        for i in 0..<20 { jitter.push(sequence: UInt16(i), frame: [Int16(i)]) }
+        #expect(jitter.depth <= 4)
+        jitter.push(sequence: 5_000, frame: [1])
+        #expect(jitter.depth == 1)
+    }
+}
+
+#if canImport(CallingMediaC) && canImport(Darwin)
+@Suite struct CallingSessionTests {
+    func tone(frame: Int) -> [Int16] {
+        (0..<320).map { Int16(8000 * sin(2 * Double.pi * 440 * Double($0 + frame * 320) / 16000)) }
+    }
+
+    func plan(remotePort: UInt16, out: Data, in input: Data, direction: String = "sendrecv") -> CallMediaPlan {
+        CallMediaPlan(remoteIP: "127.0.0.1", remotePort: Int(remotePort), payloadType: 116, dtmfPayloadType: 120,
+                      modeSet: Array(0...8), encoderMode: 8, octetAligned: false, suite: "AES_CM_128_HMAC_SHA1_80",
+                      tagBytes: 10, outboundKey: out, inboundKey: input, direction: direction)
+    }
+
+    @Test func audioTravelsEncryptedBetweenTwoSessions() async throws {
+        let keyA = SDP.randomKey(), keyB = SDP.randomKey()
+        let socketA = try UDPSocket(queue: DispatchQueue(label: "a.socket"), bindAddress: "127.0.0.1")
+        let socketB = try UDPSocket(queue: DispatchQueue(label: "b.socket"), bindAddress: "127.0.0.1")
+        let audioA = MemoryAudio(), audioB = MemoryAudio()
+        let a = try CallMediaSession(plan: plan(remotePort: socketB.port, out: keyA, in: keyB), socket: socketA,
+                                     audio: audioA, queue: DispatchQueue(label: "a"))
+        let b = try CallMediaSession(plan: plan(remotePort: socketA.port, out: keyB, in: keyA), socket: socketB,
+                                     audio: audioB, queue: DispatchQueue(label: "b"))
+        try a.start()
+        try b.start()
+        a.setSendEnabled(true)
+        for frame in 0..<40 { audioA.capture.write(tone(frame: frame)) } // 800 ms, capacity is 1 s
+        try await Task.sleep(for: .milliseconds(1_200))
+        a.stop()
+        b.stop()
+
+        #expect(a.snapshot().sent > 20)
+        let stats = b.snapshot()
+        #expect(stats.received > 20 && stats.rejected == 0 && stats.decodeErrors == 0)
+        let played = audioB.playback.read(16_000)
+        #expect(played.count >= 320 * 10)
+        let energy = played.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(max(played.count, 1))
+        #expect(energy > 1_000_000) // a tone at amplitude 8000 has mean square 32M; silence would be ~0
+    }
+
+    @Test func packetsWithTheWrongKeyAreRejected() async throws {
+        let socketA = try UDPSocket(queue: DispatchQueue(label: "a.socket"), bindAddress: "127.0.0.1")
+        let socketB = try UDPSocket(queue: DispatchQueue(label: "b.socket"), bindAddress: "127.0.0.1")
+        let audioA = MemoryAudio(), audioB = MemoryAudio()
+        let a = try CallMediaSession(plan: plan(remotePort: socketB.port, out: SDP.randomKey(), in: SDP.randomKey()),
+                                     socket: socketA, audio: audioA, queue: DispatchQueue(label: "a"))
+        let b = try CallMediaSession(plan: plan(remotePort: socketA.port, out: SDP.randomKey(), in: SDP.randomKey()),
+                                     socket: socketB, audio: audioB, queue: DispatchQueue(label: "b"))
+        try a.start()
+        try b.start()
+        a.setEarlyKeepalive(true) // silence only
+        try await Task.sleep(for: .milliseconds(400))
+        a.stop()
+        b.stop()
+        let stats = b.snapshot()
+        #expect(stats.received == 0 && stats.rejected > 5)
+        #expect(audioB.playback.available == 0)
+    }
+
+    @Test func earlyKeepaliveSendsSilenceNotMicrophone() async throws {
+        let keyA = SDP.randomKey(), keyB = SDP.randomKey()
+        let socketA = try UDPSocket(queue: DispatchQueue(label: "a.socket"), bindAddress: "127.0.0.1")
+        let socketB = try UDPSocket(queue: DispatchQueue(label: "b.socket"), bindAddress: "127.0.0.1")
+        let audioA = MemoryAudio(), audioB = MemoryAudio()
+        let a = try CallMediaSession(plan: plan(remotePort: socketB.port, out: keyA, in: keyB), socket: socketA,
+                                     audio: audioA, queue: DispatchQueue(label: "a"))
+        let b = try CallMediaSession(plan: plan(remotePort: socketA.port, out: keyB, in: keyA), socket: socketB,
+                                     audio: audioB, queue: DispatchQueue(label: "b"))
+        try a.start()
+        try b.start()
+        a.setEarlyKeepalive(true) // sendEnabled stays false
+        for frame in 0..<20 { audioA.capture.write(tone(frame: frame)) }
+        try await Task.sleep(for: .milliseconds(600))
+        a.stop()
+        b.stop()
+        #expect(b.snapshot().received > 10)
+        let played = audioB.playback.read(16_000)
+        let peak = played.map { abs(Int($0)) }.max() ?? 0
+        #expect(peak < 200) // codec noise floor, nothing like the 8000-amplitude tone
+    }
+}
+#endif

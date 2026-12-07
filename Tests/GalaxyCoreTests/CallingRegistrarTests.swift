@@ -1,0 +1,357 @@
+import Foundation
+import Testing
+@testable import GalaxyCore
+
+/// A scripted P-CSCF. Everything the client sends is recorded and parsed; `reply` decides the answers.
+final class ScriptedSIP: SIPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var parser = SIPStream()
+    private var sentMessages: [SIPMessage] = []
+    private var keepalives = 0
+    private var closedFlag = false
+    private let incoming: AsyncStream<SIPMessage>
+    private let feed: AsyncStream<SIPMessage>.Continuation
+    private var iterator: AsyncStream<SIPMessage>.Iterator
+    var reply: @Sendable (SIPMessage) -> [Data] = { _ in [] }
+
+    init() {
+        (incoming, feed) = AsyncStream<SIPMessage>.makeStream()
+        iterator = incoming.makeAsyncIterator()
+    }
+
+    var sent: [SIPMessage] { lock.withLock { sentMessages } }
+    var keepaliveCount: Int { lock.withLock { keepalives } }
+    var closed: Bool { lock.withLock { closedFlag } }
+
+    func send(_ data: Data) async throws {
+        if lock.withLock({ closedFlag }) { throw GalaxyError.rejected("closed") }
+        var answers: [Data] = []
+        lock.withLock {
+            if data == Data("\r\n\r\n".utf8) { keepalives += 1 }
+            try? parser.append(data)
+            while let message = try? parser.next() {
+                sentMessages.append(message)
+                answers += reply(message)
+            }
+        }
+        for raw in answers { inject(raw) }
+    }
+
+    /// Delivers a message from the server to the client.
+    func inject(_ raw: Data) {
+        var stream = SIPStream()
+        try? stream.append(raw)
+        if let message = try? stream.next() { feed.yield(message) }
+    }
+
+    func receive() async throws -> SIPMessage {
+        guard let message = await iterator.next() else { throw GalaxyError.rejected("closed") }
+        return message
+    }
+
+    func close() {
+        lock.withLock { closedFlag = true }
+        feed.finish()
+    }
+}
+
+@MainActor @Suite struct CallingRegistrarTests {
+    nonisolated static func context(servers: [String] = ["ims1.example.invalid:5061"]) -> CallingAccountContext {
+        CallingAccountContext(userID: "user1", installationID: "install-1", lineID: "LINE1", primaryID: "PRIMARY",
+                              servers: servers, headers: ["Access-Token": "TOKEN", "Auth-Server-Url": "eu-auth2.samsungosp.com"],
+                              entitlement: URL(string: "https://es.samsungmdec.com")!, deviceIDs: [])
+    }
+
+    nonisolated static var fast: RegistrarTiming {
+        var timing = RegistrarTiming()
+        timing.afterUnregister = 0.01
+        timing.keepAlive = 0.1
+        timing.refreshFraction = 0.001
+        timing.minimumRefresh = 0.1
+        timing.subscribeRetry = 0.2
+        timing.requestTimeout = 2
+        return timing
+    }
+
+    /// A P-CSCF that accepts everything like Samsung's does.
+    static func friendlyServer(registerStatus: Int = 200, grantedExpires: Int = 1800) -> ScriptedSIP {
+        let server = ScriptedSIP()
+        let deviceID = context().deviceID
+        server.reply = { message in
+            guard let method = message.method else { return [] }
+            var extra: [(String, String)] = []
+            var status = 200
+            switch method {
+            case "REGISTER":
+                status = registerStatus
+                if message.header("expires") != "0" {
+                    extra = [("Contact", "<sip:x@y.invalid;transport=ws>;+sip.instance=\"<urn:duid:\(deviceID)>\";expires=\(grantedExpires);pub-gruu=\"sip:gruu@samsungims.com\""),
+                             ("Service-Route", "<sip:orig@scscf.example.invalid;lr>")]
+                }
+            case "SUBSCRIBE":
+                extra = [("Expires", "3600")]
+            default:
+                break
+            }
+            return [try! SIPBuild.response(to: message, code: status, reason: status == 200 ? "OK" : "No", toTag: "srv", extra: extra)]
+        }
+        return server
+    }
+
+    func registrar(_ server: ScriptedSIP, servers: [String] = ["ims1.example.invalid:5061"]) -> SIPRegistrar {
+        SIPRegistrar(context: Self.context(servers: servers), wlanNodeID: "aa:bb:cc:dd:ee:ff",
+                     connector: { _ in server }, timing: Self.fast, contextProvider: { Self.context(servers: servers) })
+    }
+
+    func waitFor(_ condition: @MainActor () -> Bool, seconds: Double = 2) async {
+        let end = Date().addingTimeInterval(seconds)
+        while !condition(), Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    @Test func unregistersThenRegistersThenSubscribes() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        await waitFor { registrar.subscribeStatus["reg"] != nil && registrar.subscribeStatus["dialog"] != nil }
+
+        let registers = server.sent.filter { $0.method == "REGISTER" }
+        #expect(registers.prefix(2).map { $0.header("expires") } == ["0", "3600"])
+        #expect(registers[0].callID == registers[1].callID)
+        #expect(registers[0].cseq?.number == 1 && registers[1].cseq?.number == 2)
+        #expect(registers[1].header("access_token") == "TOKEN")
+        #expect(registers[1].header("auth-server-url") == "https://eu-auth2.samsungosp.com")
+        let contact = try #require(registers[1].header("contact"))
+        #expect(contact.contains("pc-client=1") && contact.contains("cmc-version=2.0") && contact.contains("urn:duid:\(Self.context().deviceID)"))
+        #expect(contact.contains("i-wlan-node-id=aabbccddeeff"))
+        #expect(registers[1].header("p-access-network-info") == "IEEE-802.11;i-wlan-node-id=aabbccddeeff")
+
+        #expect(registrar.registered && registrar.registerCount == 1)
+        #expect(registrar.expires == 1800)
+        #expect(registrar.publicGruu == "sip:gruu@samsungims.com")
+        #expect(registrar.serviceRoute == ["<sip:orig@scscf.example.invalid;lr>"])
+
+        let subs = server.sent.filter { $0.method == "SUBSCRIBE" }
+        #expect(Set(subs.compactMap { $0.header("event") }) == ["reg", "dialog"])
+        #expect(subs.allSatisfy { $0.header("route") == "<sip:orig@scscf.example.invalid;lr>" })
+        #expect(subs.allSatisfy { $0.header("contact") == "<sip:gruu@samsungims.com>" })
+        #expect(registrar.subscribeStatus["reg"] == 200 && registrar.subscribeStatus["dialog"] == 200)
+        await registrar.stop()
+    }
+
+    @Test func tokenRejectedIsReportedAndConnectionClosed() async throws {
+        let server = Self.friendlyServer(registerStatus: 403)
+        let registrar = registrar(server)
+        // The initial unregister also gets 403 but is ignored; the real REGISTER must fail with tokenRejected.
+        await #expect(throws: SIPRegistrar.RegistrarError.tokenRejected) { try await registrar.connectAndRegister() }
+        #expect(server.closed && !registrar.registered)
+    }
+
+    @Test func otherRefusalIsReportedWithItsCode() async throws {
+        let server = Self.friendlyServer(registerStatus: 500)
+        await #expect(throws: SIPRegistrar.RegistrarError.rejected(500)) { try await registrar(server).connectAndRegister() }
+    }
+
+    @Test func fallsBackToTheNextServer() async throws {
+        let good = Self.friendlyServer()
+        let attempts = Attempts()
+        let registrar = SIPRegistrar(context: Self.context(servers: ["a.example.invalid:1", "b.example.invalid:2"]),
+                                     wlanNodeID: "", connector: { server in
+            attempts.record(server)
+            if server.hasPrefix("a.") { throw GalaxyError.rejected("unreachable") }
+            return good
+        }, timing: Self.fast, contextProvider: { Self.context() })
+        try await registrar.connectAndRegister()
+        #expect(attempts.servers == ["a.example.invalid:1", "b.example.invalid:2"])
+        #expect(registrar.registered)
+        await registrar.stop()
+    }
+
+    @Test func acknowledgesNotifyAndExposesDialogStates() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        let notified = Notified()
+        registrar.onNotify = { notified.record($0) }
+        let body = "<dialog-info><dialog id=\"1\"><state>early</state></dialog></dialog-info>"
+        server.inject(try SIPMessage.encode("NOTIFY sip:gruu@samsungims.com SIP/2.0", headers: [
+            ("Via", "SIP/2.0/TLS pcscf.example.invalid;branch=z9hG4bKn1"), ("From", "<sip:server@samsungims.com>;tag=s"),
+            ("To", "<sip:LINE1@samsungims.com>;tag=t"), ("Call-ID", "sub-call"), ("CSeq", "1 NOTIFY"),
+            ("Event", "dialog"), ("Subscription-State", "active"), ("Content-Type", "application/dialog-info+xml"),
+        ], body: Data(body.utf8)))
+        await waitFor { registrar.notifyCounts["dialog"] == 1 }
+        #expect(registrar.dialogInfoStates == ["early"])
+        #expect(notified.events == ["dialog"])
+        await waitFor { server.sent.contains { $0.status == 200 && $0.cseq?.method == "NOTIFY" } }
+        #expect(server.sent.contains { $0.status == 200 && $0.cseq?.method == "NOTIFY" })
+        await registrar.stop()
+    }
+
+    @Test func invitesReachTheControllerAndOptionsAreAnswered() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        let seen = Notified()
+        registrar.onRequest = { seen.record($0.method ?? "?") }
+        func request(_ method: String, id: String) throws -> Data {
+            try SIPMessage.encode("\(method) sip:gruu@samsungims.com SIP/2.0", headers: [
+                ("Via", "SIP/2.0/TLS pcscf.example.invalid;branch=z9hG4bK\(id)"), ("From", "<sip:caller@samsungims.com>;tag=c"),
+                ("To", "<sip:LINE1@samsungims.com>"), ("Call-ID", "call-\(id)"), ("CSeq", "1 \(method)"),
+            ])
+        }
+        server.inject(try request("OPTIONS", id: "o"))
+        server.inject(try request("INVITE", id: "i"))
+        await waitFor { seen.events == ["INVITE"] && server.sent.contains { $0.status == 200 && $0.cseq?.method == "OPTIONS" } }
+        #expect(seen.events == ["INVITE"])
+        #expect(server.sent.contains { $0.status == 200 && $0.cseq?.method == "OPTIONS" && $0.header("allow") != nil })
+        await registrar.stop()
+    }
+
+    @Test func unhandledInviteIsDeclinedOnThisLegOnly() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        server.inject(try SIPMessage.encode("INVITE sip:gruu@samsungims.com SIP/2.0", headers: [
+            ("Via", "SIP/2.0/TLS pcscf.example.invalid;branch=z9hG4bKinv"), ("From", "<sip:caller@samsungims.com>;tag=c"),
+            ("To", "<sip:LINE1@samsungims.com>"), ("Call-ID", "call-x"), ("CSeq", "1 INVITE"),
+        ]))
+        await waitFor { server.sent.contains { $0.cseq?.method == "INVITE" } }
+        let answer = try #require(server.sent.first { $0.cseq?.method == "INVITE" })
+        #expect(answer.status == 480) // never a 6xx, which would end the call on the phone too
+        await registrar.stop()
+    }
+
+    @Test func refreshesRegistrationAndSendsKeepalives() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        await waitFor { registrar.registerCount >= 2 && server.keepaliveCount >= 1 }
+        #expect(registrar.registerCount >= 2)
+        #expect(server.keepaliveCount >= 1)
+        // Re-REGISTER keeps the same Call-ID with a higher CSeq.
+        let registers = server.sent.filter { $0.method == "REGISTER" && $0.header("expires") != "0" }
+        #expect(Set(registers.compactMap(\.callID)).count == 1)
+        #expect(registers.compactMap { $0.cseq?.number } == registers.compactMap { $0.cseq?.number }.sorted())
+        await registrar.stop()
+    }
+
+    @Test func stopUnregistersAndClosesWithoutCallingBack() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        let code = await registrar.stop()
+        #expect(code == 200)
+        #expect(server.sent.last { $0.method == "REGISTER" }?.header("expires") == "0")
+        #expect(server.closed && !registrar.registered && closed.events.isEmpty)
+    }
+
+    @Test func serverDroppingTheConnectionIsReported() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        server.close()
+        await waitFor { closed.events.count == 1 }
+        #expect(closed.events == ["closed"] && !registrar.registered)
+    }
+}
+
+@MainActor @Suite struct SIPDispatcherTests {
+    final class Dialog: SIPDialogHandling {
+        let callID: String
+        var received: [String] = []
+        var lost = false
+        init(_ id: String) { callID = id }
+        func handle(_ message: SIPMessage) { received.append(message.startLine) }
+        func transportLost() { lost = true }
+    }
+
+    func message(_ start: String, callID: String, cseq: String = "1 BYE", branch: String = "z9hG4bKx") throws -> SIPMessage {
+        var stream = SIPStream()
+        try stream.append(SIPMessage.encode(start, headers: [
+            ("Via", "SIP/2.0/WS a.invalid;branch=\(branch)"), ("Call-ID", callID), ("CSeq", cseq),
+        ]))
+        return try #require(try stream.next())
+    }
+
+    @Test func dialogMessagesAreNeverDropped() throws {
+        let dispatcher = SIPDispatcher { _ in }
+        let dialog = Dialog("c1")
+        dispatcher.register(dialog: dialog)
+        dispatcher.handle(try message("BYE sip:a SIP/2.0", callID: "c1"))
+        dispatcher.handle(try message("SIP/2.0 200 OK", callID: "c1", cseq: "2 INVITE"))
+        #expect(dialog.received == ["BYE sip:a SIP/2.0", "SIP/2.0 200 OK"])
+        dispatcher.unregister(dialog: dialog)
+        dispatcher.handle(try message("SIP/2.0 200 OK", callID: "c1", cseq: "2 INVITE"))
+        #expect(dispatcher.stats.unmatched == 1)
+    }
+
+    @Test func strayByeGets481() async throws {
+        let sent = Notified()
+        let dispatcher = SIPDispatcher { sent.record(String(decoding: $0.prefix(20), as: UTF8.self)) }
+        dispatcher.handle(try message("BYE sip:a SIP/2.0", callID: "nobody"))
+        await Task.yield()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(sent.events.first?.hasPrefix("SIP/2.0 481") == true)
+    }
+
+    @Test func shutdownFailsPendingRequestsAndNotifiesDialogs() async throws {
+        let dispatcher = SIPDispatcher { _ in }
+        let dialog = Dialog("c2")
+        dispatcher.register(dialog: dialog)
+        let task = Task { @MainActor in
+            try await dispatcher.request("OPTIONS sip:x SIP/2.0", headers: [("Via", "SIP/2.0/WS a;branch=b1"), ("Call-ID", "r"), ("CSeq", "1 OPTIONS")],
+                                         branch: "b1", method: "OPTIONS", timeout: 5)
+        }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        dispatcher.shutdown()
+        await #expect(throws: GalaxyError.self) { try await task.value }
+        #expect(dialog.lost && dispatcher.closed)
+    }
+
+    @Test func requestTimesOut() async throws {
+        let dispatcher = SIPDispatcher { _ in }
+        await #expect(throws: GalaxyError.self) {
+            try await dispatcher.request("OPTIONS sip:x SIP/2.0", headers: [("Via", "SIP/2.0/WS a;branch=b2"), ("Call-ID", "r"), ("CSeq", "1 OPTIONS")],
+                                         branch: "b2", method: "OPTIONS", timeout: 0.05)
+        }
+    }
+}
+
+@Suite struct SIPSupportTests {
+    @Test func headerParsingHelpers() {
+        #expect(SIPMessage.splitList("<sip:a;x=1,2>, \"b,c\" <sip:d>, e") == ["<sip:a;x=1,2>", "\"b,c\" <sip:d>", "e"])
+        #expect(SIPMessage.parameter("tag", in: "<sip:a@b>;tag=abc;x=1") == "abc")
+        #expect(SIPMessage.parameter("branch", in: "SIP/2.0/WS h;branch=z9hG4bK1") == "z9hG4bK1")
+        #expect(SIPMessage.parameter("tag", in: "<sip:a@b;tag=inside>") == nil) // URI parameters are not header parameters
+        #expect(SIPMessage.uri(of: "\"Bob\" <sip:bob@x>;tag=1") == "sip:bob@x")
+        #expect(SIPMessage.uri(of: "sip:bob@x;tag=1") == "sip:bob@x")
+        #expect(SIPBuild.stripTag("<sip:a>;tag=zz;x=1") == "<sip:a>;x=1")
+        #expect(SIPBuild.quoted("a\"b\r\nc") == "\"a\\\"bc\"")
+        #expect(SIPBuild.newBranch().hasPrefix("z9hG4bK"))
+    }
+
+    @Test @MainActor func dialogStatesParseWithAndWithoutAttributes() {
+        #expect(SIPRegistrar.dialogStates(in: "<d><state>early</state></d>") == ["early"])
+        #expect(SIPRegistrar.dialogStates(in: "<d><state reason=\"x\">confirmed</state><state>terminated</state></d>") == ["confirmed", "terminated"])
+        #expect(SIPRegistrar.dialogStates(in: "<state-other>no</state-other><state>trying</state>") == ["trying"])
+        #expect(SIPRegistrar.dialogStates(in: "<state>unterminated").isEmpty)
+        #expect(SIPRegistrar.dialogStates(in: "").isEmpty)
+    }
+}
+
+final class Attempts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [String] = []
+    func record(_ value: String) { lock.withLock { list.append(value) } }
+    var servers: [String] { lock.withLock { list } }
+}
+
+final class Notified: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [String] = []
+    func record(_ value: String) { lock.withLock { list.append(value) } }
+    var events: [String] { lock.withLock { list } }
+}

@@ -1,0 +1,32 @@
+name: Release
+
+# Push a tag like v0.1.0-beta to build the app and publish it as a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      # Builds the Second screen USB relay bundled in the app.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/udprelay/go.mod
+          cache: false
+      - run: swift test
+      - run: bash scripts/build-app.sh
+      - name: Zip app
+        run: cd dist && ditto -c -k --keepParent "Galaxy Connect.app" "Galaxy Connect.zip"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          flags=(--generate-notes --title "Galaxy Connect $TAG")
+          case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$TAG" "dist/Galaxy Connect.zip" "${flags[@]}"

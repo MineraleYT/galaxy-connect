@@ -1,0 +1,380 @@
+import AppKit
+import ApplicationServices
+import GalaxyCore
+
+/// Multi Control: push the pointer past the right edge of the Mac screen and
+/// mouse and keyboard drive the phone until the pointer comes back (the phone
+/// hands focus back) or you press Esc three times.
+///
+/// Needs Accessibility permission (to capture and hold back input while the phone has it).
+@MainActor
+final class MultiControlController {
+    enum State: Equatable {
+        case off
+        case connecting
+        case ready          // waiting at the screen edge
+        case controlling
+        case failed(String)
+    }
+
+    var onState: ((State) -> Void)?
+    private(set) var state: State = .off { didSet { onState?(state) } }
+
+    private var connection: FeatureConnection?
+    private var session: MultiControlSession?
+    private var edgeMonitor: Any?
+    private var tap: CFMachPort?
+    private var tapSource: CFRunLoopSource?
+    private var escapes: [Date] = []
+    private var lastMove = Date()
+    /// Where the Mac pointer is held while the phone has the input (global display coordinates).
+    private var anchor: CGPoint?
+    private var heldKeys: Set<UInt16> = []
+    private var heldButtons: Set<UInt8> = []
+    private var sentMoves = 0
+    private var armedAt = Date.distantPast
+    private var hint: NSPanel?
+
+    /// Message names inside a control payload, for the log (no other content).
+    private static func names(_ data: Data) -> String {
+        let text = String(decoding: data, as: UTF8.self)
+        guard let regex = try? NSRegularExpression(pattern: #""MSG"\s*:\s*"([A-Z_]+)""#) else { return "?" }
+        let found = regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range(at: 1), in: text).map { String(text[$0]) } }
+        return found.isEmpty ? "binary \(data.count) bytes" : found.joined(separator: ",")
+    }
+
+    static var hasAccessibility: Bool { AXIsProcessTrusted() }
+
+    static func requestAccessibility() {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+    }
+
+    func connect(using phone: PhoneConnection, local: BluetoothAddress) {
+        guard connection == nil else { return }
+        guard Self.hasAccessibility else {
+            Self.requestAccessibility()
+            state = .failed(String(localized: "Consenti Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Accessibilità, poi riprova."))
+            return
+        }
+        let screen = NSScreen.main?.frame.size ?? CGSize(width: 1440, height: 900)
+        state = .connecting
+        Task {
+            do {
+                let (ip, port, keys) = try await phone.startFeature(appID: MultiControlWire.appID)
+                let connection = FeatureConnection(ip: ip, port: port, keys: keys)
+                session = MultiControlSession(local: local, hostWidth: Int(screen.width), hostHeight: Int(screen.height))
+                connection.onReady = { [weak self] in
+                    guard let self, let session = self.session else { return }
+                    self.perform((try? session.opening()) ?? [])
+                }
+                connection.onData = { [weak self] data in
+                    // Control messages carry only screen geometry and device ids.
+                    let text = String(decoding: data.prefix(600), as: UTF8.self)
+                    Log.link.info("Multi Control RX: \(text.contains("MSG") ? text : Self.names(data), privacy: .public)")
+                    guard let self, var session = self.session else { return }
+                    do {
+                        let out = try session.receive(data)
+                        self.session = session
+                        self.perform(out)
+                    } catch {
+                        self.state = .failed(String(describing: error))
+                    }
+                }
+                connection.onClose = { [weak self] reason in
+                    guard let self else { return }
+                    self.stopCapture()
+                    self.removeEdgeMonitor()
+                    self.connection = nil
+                    self.session = nil
+                    self.state = .failed(reason)
+                }
+                self.connection = connection
+                connection.start()
+            } catch {
+                state = .failed(String(describing: error))
+            }
+        }
+    }
+
+    func disconnect() {
+        if var session, let out = try? session.release() {
+            self.session = session
+            perform(out)
+        }
+        stopCapture()
+        removeEdgeMonitor()
+        connection?.close()
+        connection = nil
+        session = nil
+        state = .off
+    }
+
+    private func perform(_ outputs: [MultiControlSession.Output]) {
+        for output in outputs {
+            switch output {
+            case .send(let data):
+                let text = String(decoding: data.prefix(600), as: UTF8.self)
+                Log.link.info("Multi Control TX: \(text.contains("MSG") ? text : Self.names(data), privacy: .public)")
+                connection?.send(data)
+            case .phoneReady(let width, let height):
+                Log.link.info("Multi Control: phone screen \(width, privacy: .public)x\(height, privacy: .public)")
+                state = .ready
+                installEdgeMonitor()
+            case .focusReturned:
+                stopCapture()
+                // Don't grab focus again until the pointer has left the edge.
+                armedAt = Date().addingTimeInterval(1.5)
+                state = .ready
+            case .disconnected:
+                disconnect()
+            }
+        }
+    }
+
+    // MARK: Edge detection
+
+    private func installEdgeMonitor() {
+        guard edgeMonitor == nil else { return }
+        edgeMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
+            MainActor.assumeIsolated { self?.checkEdge(event) }
+        }
+    }
+
+    private func removeEdgeMonitor() {
+        if let edgeMonitor { NSEvent.removeMonitor(edgeMonitor) }
+        edgeMonitor = nil
+    }
+
+    private func checkEdge(_ event: NSEvent) {
+        guard state == .ready, Date() >= armedAt, event.deltaX > 0 else { return }
+        let location = NSEvent.mouseLocation
+        // The screen under the pointer, and nothing else to its right at this height:
+        // that edge is where the phone sits.
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(location, $0.frame, false) }),
+              location.x >= screen.frame.maxX - 2,
+              !NSScreen.screens.contains(where: { $0 != screen && NSMouseInRect(NSPoint(x: screen.frame.maxX + 2, y: location.y), $0.frame, false) }) else { return }
+        let entry = 1 - (location.y - screen.frame.minY) / screen.frame.height
+        takeControl(entry: entry)
+    }
+
+    private func takeControl(entry: Double) {
+        guard var session, let out = try? session.takeControl(entry: entry) else { return }
+        self.session = session
+        guard startCapture() else { return }
+        Log.link.info("Multi Control: taking control at \(entry, privacy: .public)")
+        perform(out)
+        state = .controlling
+        showHint()
+    }
+
+    // MARK: Capture
+
+    private func startCapture() -> Bool {
+        let mask: CGEventMask = [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+                                 .otherMouseDown, .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+                                 .scrollWheel, .keyDown, .keyUp, .flagsChanged]
+            .reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+                                          eventsOfInterest: mask, callback: { _, type, event, refcon in
+            guard let refcon else { return Unmanaged.passUnretained(event) }
+            let controller = Unmanaged<MultiControlController>.fromOpaque(refcon).takeUnretainedValue()
+            let swallow = MainActor.assumeIsolated { controller.handle(type: type, event: event) }
+            return swallow ? nil : Unmanaged.passUnretained(event)
+        }, userInfo: refcon) else {
+            state = .failed(String(localized: "macOS non ha permesso di catturare mouse e tastiera (Accessibilità)."))
+            return false
+        }
+        let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        self.tap = tap
+        tapSource = source
+        // Control is taken at a screen edge while another app is in front; macOS only
+        // hides the pointer for the frontmost app unless we ask to do it in background.
+        CursorVisibility.allowHidingInBackground()
+        // Putting the pointer back must not pause the mouse (macOS suppresses
+        // local events for 0.25 s after a warp by default).
+        CGEventSource(stateID: .combinedSessionState)?.localEventsSuppressionInterval = 0
+        anchor = CGEvent(source: nil)?.location
+        CGDisplayHideCursor(CGMainDisplayID())
+        CGAssociateMouseAndMouseCursorPosition(0)   // the Mac pointer stays put
+        lastMove = Date()
+        escapes = []
+        return true
+    }
+
+    private func stopCapture() {
+        flushTimer?.invalidate()
+        flushTimer = nil
+        pendingDX = 0
+        pendingDY = 0
+        hint?.orderOut(nil)
+        hint = nil
+        guard let tap else { return }
+        // Release anything still held on the phone.
+        for key in heldKeys { connection?.send(MultiControlWire.key(scanCode: key, down: false)) }
+        for button in heldButtons { connection?.send(MultiControlWire.click(button: button, down: false)) }
+        heldKeys = []
+        heldButtons = []
+        CGEvent.tapEnable(tap: tap, enable: false)
+        if let tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), tapSource, .commonModes) }
+        self.tap = nil
+        tapSource = nil
+        anchor = nil
+        CGAssociateMouseAndMouseCursorPosition(1)
+        CGDisplayShowCursor(CGMainDisplayID())
+        // Put the Mac pointer just inside the right edge.
+        if let screen = NSScreen.screens.max(by: { $0.frame.maxX < $1.frame.maxX }) {
+            let point = CGPoint(x: screen.frame.maxX - 20, y: NSScreen.screens[0].frame.maxY - NSEvent.mouseLocation.y)
+            CGWarpMouseCursorPosition(point)
+        }
+    }
+
+    /// Samsung's PC client sends at most one movement every 6 ms, summing the
+    /// deltas in between; the phone's pointer speed assumes that rate.
+    private static let pace: TimeInterval = 0.006
+    private var pendingDX = 0
+    private var pendingDY = 0
+    private var flushTimer: Timer?
+
+    private func flushMoves() {
+        flushTimer?.invalidate()
+        flushTimer = nil
+        guard pendingDX != 0 || pendingDY != 0, let connection else { return }
+        let interval = Date().timeIntervalSince(lastMove) * 1000
+        let elapsed: UInt8 = interval > 255 ? 0 : UInt8(max(0, interval))
+        lastMove = Date()
+        for packet in MultiControlWire.moves(dx: pendingDX, dy: pendingDY, elapsed: elapsed) { connection.send(packet) }
+        pendingDX = 0
+        pendingDY = 0
+        sentMoves += 1
+        if sentMoves % 200 == 1 { Log.link.info("Multi Control: \(self.sentMoves, privacy: .public) moves sent") }
+    }
+
+    /// Returns true when the event goes to the phone (and is held back from the Mac).
+    private func handle(type: CGEventType, event: CGEvent) -> Bool {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return false
+        }
+        guard state == .controlling, let connection else { return false }
+        if type != .mouseMoved && type != .leftMouseDragged && type != .rightMouseDragged && type != .otherMouseDragged {
+            flushMoves()   // keep order: pending movement before clicks and keys
+        }
+        switch type {
+        case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            holdPointer(event)
+            pendingDX += Int(event.getIntegerValueField(.mouseEventDeltaX))
+            pendingDY += Int(event.getIntegerValueField(.mouseEventDeltaY))
+            if Date().timeIntervalSince(lastMove) >= Self.pace {
+                flushMoves()
+            } else if flushTimer == nil {
+                flushTimer = Timer.scheduledTimer(withTimeInterval: Self.pace, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.flushMoves() }
+                }
+            }
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+            let button: UInt8 = switch type {
+            case .leftMouseDown, .leftMouseUp: 1
+            case .rightMouseDown, .rightMouseUp: 2
+            default: 3
+            }
+            let down = type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown
+            if down { heldButtons.insert(button) } else { heldButtons.remove(button) }
+            connection.send(MultiControlWire.click(button: button, down: down))
+        case .scrollWheel:
+            let dy = Int(event.getIntegerValueField(.scrollWheelEventDeltaAxis1))
+            let dx = Int(event.getIntegerValueField(.scrollWheelEventDeltaAxis2))
+            connection.send(MultiControlWire.motion(dx: dx, dy: dy, wheel: true))
+        case .keyDown, .keyUp:
+            let code = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+            let down = type == .keyDown
+            if code == 0x35, down, escapeTriple() { return true }
+            guard let scan = ScanCodes.scanCode(forKeyCode: code) else { return true }
+            if down { heldKeys.insert(scan) } else { heldKeys.remove(scan) }
+            connection.send(MultiControlWire.key(scanCode: scan, down: down))
+        case .flagsChanged:
+            let code = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+            guard let scan = ScanCodes.scanCode(forKeyCode: code) else { return true }
+            let down = !heldKeys.contains(scan)
+            if down { heldKeys.insert(scan) } else { heldKeys.remove(scan) }
+            connection.send(MultiControlWire.key(scanCode: scan, down: down))
+        default:
+            return false
+        }
+        return true
+    }
+
+    /// Keeps the Mac pointer frozen and hidden at the edge it left from. Other apps
+    /// (and clicks) can re-associate the pointer with the mouse, so this is
+    /// re-asserted on every movement and the pointer is put back if it drifted.
+    private func holdPointer(_ event: CGEvent) {
+        guard let anchor else { return }
+        CGAssociateMouseAndMouseCursorPosition(0)
+        let location = event.location
+        if abs(location.x - anchor.x) > 1 || abs(location.y - anchor.y) > 1 {
+            CGWarpMouseCursorPosition(anchor)
+            CGDisplayHideCursor(CGMainDisplayID())
+        }
+    }
+
+    /// A small banner so it is obvious where the keyboard and mouse are going.
+    private func showHint() {
+        let label = NSTextField(labelWithString: String(localized: "Mouse e tastiera sul telefono · Esc 3 volte per tornare"))
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.textColor = .white
+        label.sizeToFit()
+        let size = NSSize(width: label.frame.width + 32, height: 34)
+        guard let screen = NSScreen.main else { return }
+        let panel = NSPanel(contentRect: NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - 80, width: size.width, height: size.height),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .statusBar
+        panel.isOpaque = false
+        panel.backgroundColor = NSColor.black.withAlphaComponent(0.82)
+        panel.ignoresMouseEvents = true
+        panel.contentView?.wantsLayer = true
+        panel.contentView?.layer?.cornerRadius = 10
+        label.frame.origin = NSPoint(x: 16, y: (size.height - label.frame.height) / 2)
+        panel.contentView?.addSubview(label)
+        panel.orderFrontRegardless()
+        hint = panel
+    }
+
+    /// Esc pressed three times within a second takes control back.
+    private func escapeTriple() -> Bool {
+        let now = Date()
+        escapes = escapes.filter { now.timeIntervalSince($0) < 1 } + [now]
+        guard escapes.count >= 3 else { return false }
+        escapes = []
+        if var session, let out = try? session.release() {
+            self.session = session
+            perform(out)
+        }
+        stopCapture()
+        state = .ready
+        return true
+    }
+}
+
+
+/// Lets this app hide the pointer while another app is frontmost. Uses the window
+/// server connection property that tools sharing mouse and keyboard (Barrier,
+/// Synergy) set; looked up at run time, and skipped if it is not there.
+enum CursorVisibility {
+    private typealias DefaultConnection = @convention(c) () -> Int32
+    private typealias SetProperty = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
+    private static var done = false
+
+    @MainActor static func allowHidingInBackground() {
+        guard !done else { return }
+        done = true
+        let handle = dlopen(nil, RTLD_NOW)
+        guard let connectionSymbol = dlsym(handle, "_CGSDefaultConnection"),
+              let setSymbol = dlsym(handle, "CGSSetConnectionProperty") else { return }
+        let connection = unsafeBitCast(connectionSymbol, to: DefaultConnection.self)()
+        let set = unsafeBitCast(setSymbol, to: SetProperty.self)
+        _ = set(connection, connection, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+    }
+}

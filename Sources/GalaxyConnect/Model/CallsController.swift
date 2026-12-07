@@ -1,0 +1,325 @@
+import AppKit
+import CoreWLAN
+import GalaxyCore
+
+/// Calls on this Mac. Nothing happens without an explicit click: calls are turned on from the Calls page,
+/// a call is answered only with the Answer button, and this Mac never dials.
+/// - On: registers this Mac as a calling device and stays registered. Incoming calls ring here too.
+/// - Check: registers for a few seconds, reports what Samsung grants, then cleans up.
+/// Turning calls off (or stopping the check) hangs up, unregisters and removes this Mac from the line.
+@MainActor @Observable
+final class CallsController {
+    enum Phase: Equatable {
+        case idle
+        case running
+        case succeeded
+        case failed(String)
+    }
+
+    private(set) var phase: Phase = .idle
+    /// True while calls are on (registered and waiting for calls).
+    private(set) var isOn = false
+    /// Short progress and result lines. Statuses and counts only: never tokens, numbers or URIs.
+    private(set) var lines: [String] = []
+    /// Calls the network announces on the phone line (direction and state only).
+    private(set) var lineCalls: [LineCall] = []
+    /// The call on this Mac: ringing, being answered, or in progress.
+    private(set) var call: IncomingCall?
+    /// Bumped on every change of `call`, which is not itself observable.
+    private(set) var callRevision = 0
+    private(set) var muted = false
+    private(set) var callError: String?
+    /// What the server has sent while calls are on, as counts (for example "INVITE 1 · NOTIFY dialog 2").
+    private(set) var activity = ""
+
+    /// Called when a call starts ringing, so the window can come forward.
+    @ObservationIgnored var onRing: (() -> Void)?
+
+    @ObservationIgnored private let account: SamsungAccount
+    @ObservationIgnored private let journal: FileCallingJournal
+    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var connectionLost = false
+    @ObservationIgnored private let mediaQueue = DispatchQueue(label: "calls.media", qos: .userInteractive)
+    @ObservationIgnored private var socket: UDPSocket?
+    @ObservationIgnored private var media: CallMediaControl?
+    @ObservationIgnored private var ringer: Timer?
+
+    init(account: SamsungAccount) {
+        self.account = account
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        journal = FileCallingJournal(url: support.appendingPathComponent("Galaxy Connect/cmc-pending-cleanup.json"))
+    }
+
+    var isRunning: Bool { phase == .running }
+
+    /// Removes an enrollment left by a run that was interrupted. Does nothing without a journal entry.
+    func recoverLeftover() {
+        guard !isRunning, (try? journal.load()) != nil else { return }
+        task = Task {
+            phase = .running
+            lines = [String(localized: "Rimuovo una registrazione rimasta da un'esecuzione precedente…")]
+            do {
+                try await account.recoverCallingLease(journal: journal)
+                lines.append(String(localized: "Registrazione rimossa."))
+                phase = .idle
+            } catch {
+                Log.calls.error("Leftover cleanup failed: \(String(describing: error), privacy: .public)")
+                phase = .failed(String(describing: error))
+            }
+        }
+    }
+
+    /// Turns calls off, or stops a running check. Hangs up and cleans up.
+    func cancel() { task?.cancel() }
+
+    func turnOn() { start() }
+
+    // MARK: Call controls
+
+    /// Answers the ringing call on this Mac: microphone, local audio port, then the 200 OK.
+    func answer() {
+        guard let call, call.isRinging else { return }
+        callError = nil
+        Task {
+            guard await CallAudioEngine.requestMicrophone() else {
+                callError = String(localized: "Consenti l'uso del microfono a Galaxy Connect in Impostazioni di Sistema › Privacy e sicurezza.")
+                return
+            }
+            guard call.isRinging else { return } // answered elsewhere while the permission prompt was open
+            do {
+                guard CallMedia.isAvailable else { throw GalaxyError.rejected("Questa copia dell'app non ha l'audio delle chiamate.") }
+                guard let ip = Self.localIPv4() else { throw GalaxyError.rejected("Nessuna rete locale per l'audio della chiamata.") }
+                let socket = try UDPSocket(queue: mediaQueue)
+                self.socket = socket
+                muted = false
+                _ = try call.accept(localIP: ip, port: Int(socket.port)) // media starts from onMedia(.start)
+            } catch {
+                callError = String(describing: error)
+                Log.calls.error("Answer failed: \(String(describing: error), privacy: .public)")
+                endMedia()
+            }
+        }
+    }
+
+    func decline() { call?.decline() }
+
+    func hangUp() { call?.hangUp() }
+
+    func toggleMute() {
+        muted.toggle()
+        media?.setMuted(muted)
+    }
+
+    // MARK: Registration
+
+    private func start() {
+        guard !isRunning else { return }
+        phase = .running
+        isOn = true
+        connectionLost = false
+        lines = []
+        lineCalls = []
+        activity = ""
+        callError = nil
+        task = Task {
+            var context: CallingAccountContext?
+            var failure: Error?
+            do {
+                let ctx = try await account.acquireCallingLease(journal: journal) { [weak self] text in
+                    Task { @MainActor in self?.note(text) }
+                }
+                context = ctx
+                note(String(localized: "Autorizzazione Samsung ottenuta. Linea trovata, \(ctx.servers.count) server."))
+                try await register(ctx)
+            } catch {
+                failure = error
+            }
+            // The task may have been cancelled to stop it: cleanup must run in a context that is not.
+            await Task { @MainActor in await self.cleanUp(context) }.value
+            isOn = false
+            lineCalls = []
+            setCall(nil)
+            endMedia()
+            if let failure, !(failure is CancellationError) {
+                Log.calls.error("Registration failed: \(String(describing: failure), privacy: .public)")
+                phase = .failed(String(describing: failure))
+            } else {
+                phase = .succeeded
+            }
+        }
+    }
+
+    private func register(_ context: CallingAccountContext) async throws {
+        let account = self.account
+        let registrar = SIPRegistrar(context: context, wlanNodeID: Self.wifiNodeID(), connector: { try await SIPTLSTransport.connect($0) },
+                                     contextProvider: { try await account.callingContext() })
+        registrar.onClosed = { [weak self] error in
+            Task { @MainActor in
+                self?.connectionLost = true
+                self?.note(String(localized: "Connessione al server chiamate persa."))
+                Log.calls.error("Registration connection lost: \(String(describing: error), privacy: .public)")
+            }
+        }
+        registrar.ringsIncoming = true
+        registrar.onNotify = { [weak self, weak registrar] _ in
+            guard let self, let registrar else { return }
+            if self.lineCalls != registrar.lineCalls { self.lineCalls = registrar.lineCalls }
+            self.activity = Self.describe(registrar)
+        }
+        registrar.onIncomingCall = { [weak self] call in self?.incoming(call) }
+        do {
+            try await registrar.connectAndRegister { [weak self] text in self?.note(text) }
+            note(String(localized: "Registrazione SIP riuscita (scadenza \(registrar.expires) s, GRUU: \(registrar.publicGruu != nil ? "sì" : "no"))."))
+            note(String(localized: "Pronto: le chiamate in arrivo squillano anche su questo Mac."))
+            while !Task.isCancelled, !connectionLost { try? await Task.sleep(nanoseconds: 300_000_000) }
+            report(registrar)
+            await Task { @MainActor in
+                let code = await registrar.stop()
+                self.note(String(localized: "Annullamento registrazione SIP: \(code.map(String.init) ?? "nessuna risposta")."))
+            }.value
+        } catch {
+            await Task { @MainActor in _ = await registrar.stop() }.value
+            throw error
+        }
+        registrar.onNotify = nil
+        registrar.onIncomingCall = nil
+    }
+
+    // MARK: Incoming calls
+
+    private func incoming(_ changed: IncomingCall) {
+        if changed.onMedia == nil {
+            changed.onMedia = { [weak self] event in self?.mediaEvent(event) }
+        }
+        if changed.isOver {
+            if call === changed {
+                if case .ended(let reason) = changed.state { note(Self.describe(reason)) }
+                setCall(nil)
+            }
+            return
+        }
+        if call == nil || call === changed {
+            let isNew = call == nil
+            setCall(changed)
+            if isNew, changed.isRinging {
+                note(String(localized: "Chiamata in arrivo."))
+                onRing?()
+            }
+        }
+    }
+
+    private func setCall(_ value: IncomingCall?) {
+        call = value
+        callRevision &+= 1
+        if value?.isRinging == true { startRinging() } else { stopRinging() }
+    }
+
+    private func mediaEvent(_ event: IncomingCall.MediaEvent) {
+        switch event {
+        case .start(let plan):
+            startMedia(plan)
+        case .replace(let plan):
+            media?.stop(closeSocket: false)
+            media = nil
+            startMedia(plan)
+        case .sending(let value):
+            media?.setSendEnabled(value)
+            callRevision &+= 1
+        case .stop:
+            endMedia()
+        }
+    }
+
+    private func startMedia(_ plan: CallMediaPlan) {
+        guard let socket else { return }
+        do {
+            let session = try CallMedia.session(plan: plan, socket: socket, audio: CallAudioEngine(), queue: mediaQueue)
+            session.setMuted(muted)
+            try session.start()
+            session.setSendEnabled(plan.sendsAudio)
+            media = session
+            Log.calls.info("Call audio started (mode \(plan.encoderMode, privacy: .public), \(plan.suite, privacy: .public))")
+        } catch {
+            callError = String(localized: "L'audio della chiamata non è partito: \(String(describing: error))")
+            Log.calls.error("Call audio failed: \(String(describing: error), privacy: .public)")
+            call?.hangUp()
+        }
+    }
+
+    private func endMedia() {
+        media?.stop(closeSocket: true)
+        media = nil
+        socket?.close()
+        socket = nil
+        muted = false
+    }
+
+    /// A short system sound every few seconds while a call rings here.
+    private func startRinging() {
+        guard ringer == nil else { return }
+        NSSound(named: "Submarine")?.play()
+        ringer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { _ in
+            NSSound(named: "Submarine")?.play()
+        }
+    }
+
+    private func stopRinging() {
+        ringer?.invalidate()
+        ringer = nil
+    }
+
+    // MARK: Reporting
+
+    static func describe(_ registrar: SIPRegistrar) -> String {
+        var parts = registrar.requestCounts.filter { $0.key != "NOTIFY" }.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }
+        parts += registrar.notifyCounts.sorted { $0.key < $1.key }.map { "NOTIFY \($0.key) \($0.value)" }
+        return parts.joined(separator: " · ")
+    }
+
+    static func describe(_ reason: IncomingCall.EndReason) -> String {
+        switch reason {
+        case .cancelled: String(localized: "Chiamata terminata prima di una risposta qui (risposta altrove o chiamante che ha riattaccato).")
+        case .declined: String(localized: "Chiamata rifiutata.")
+        case .remoteHangup: String(localized: "L'altra persona ha riattaccato.")
+        case .localHangup: String(localized: "Chiamata terminata.")
+        case .unanswered: String(localized: "Nessuna risposta su questo Mac.")
+        case .transportLost: String(localized: "Chiamata persa insieme alla connessione.")
+        case .failed(let message): String(localized: "Chiamata non riuscita: \(message)")
+        }
+    }
+
+    private func report(_ registrar: SIPRegistrar) {
+        let subscribed = registrar.subscribeStatus.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
+        note(String(localized: "Sottoscrizioni: \(subscribed.isEmpty ? "nessuna" : subscribed)."))
+        let received = Self.describe(registrar)
+        note(String(localized: "Ricevuto dal server: \(received.isEmpty ? "niente" : received)."))
+    }
+
+    private func cleanUp(_ context: CallingAccountContext?) async {
+        guard let context else { return }
+        note(String(localized: "Rimuovo solo questo Mac dai dispositivi per le chiamate…"))
+        do {
+            try await account.releaseCallingLease(context, journal: journal)
+            note(String(localized: "Fatto: nessun dispositivo è stato lasciato sul tuo account."))
+        } catch {
+            note(String(localized: "Non sono riuscito a confermare la rimozione. Il Mac ritenterà alla prossima apertura."))
+            Log.calls.error("Lease release failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    private func note(_ text: String) {
+        lines.append(text)
+        Log.calls.info("\(text, privacy: .public)")
+    }
+
+    /// The Mac's IPv4 address for call audio: Wi-Fi first, then any other active en* interface.
+    static func localIPv4() -> String? {
+        let networks = LocalNetworks.current()
+        return (networks.first { $0.isWiFi } ?? networks.first)?.ip
+    }
+
+    /// Wi-Fi BSSID without separators. All zeros when Wi-Fi or Location permission is unavailable.
+    static func wifiNodeID() -> String {
+        (CWWiFiClient.shared().interface()?.bssid() ?? "00:00:00:00:00:00").replacingOccurrences(of: ":", with: "")
+    }
+}

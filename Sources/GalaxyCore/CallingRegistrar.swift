@@ -1,0 +1,413 @@
+import Foundation
+
+/// Timings of the registrar. Tests shrink them.
+public struct RegistrarTiming: Sendable {
+    /// Pause after the initial unregister: the CMC server ignores an unregister sent together with a register.
+    public var afterUnregister: TimeInterval = 1
+    public var keepAlive: TimeInterval = 120
+    public var connectTimeout: TimeInterval = 12
+    public var requestTimeout: TimeInterval = 20
+    /// Fraction of the granted expiry after which registration and subscriptions are refreshed.
+    public var refreshFraction: Double = 0.6
+    public var minimumRefresh: TimeInterval = 30
+    public var subscribeRetry: TimeInterval = 60
+    /// How long an unanswered incoming leg rings on this Mac before it gives up (only this leg).
+    public var ringTimeout: TimeInterval = 120
+    public init() {}
+}
+
+/// Foreground SIP registration of this Mac's own CMC device identity over one persistent connection.
+/// Owns connect, unregister-then-register (as the stock client does), expiry refresh, CRLF keepalive and
+/// clean unregister. All traffic goes through `SIPDispatcher`, so server requests are never swallowed.
+@MainActor public final class SIPRegistrar {
+    public enum RegistrarError: Error, Equatable, CustomStringConvertible {
+        case rejected(Int)
+        case tokenRejected
+        public var description: String {
+            switch self {
+            case .rejected(let code): return "Il server delle chiamate Samsung ha rifiutato la registrazione (\(code))."
+            case .tokenRejected: return "Il server delle chiamate Samsung ha rifiutato il token (403)."
+            }
+        }
+    }
+
+    private struct Subscription {
+        var callID: String
+        var tag: String
+        var cseq: Int
+        var remoteTag: String?
+    }
+
+    private let connector: SIPConnector
+    private let contextProvider: @Sendable () async throws -> CallingAccountContext
+    private let wlanNodeID: String
+    private let timing: RegistrarTiming
+    public private(set) var context: CallingAccountContext
+    private var transport: SIPTransport?
+    private var readTask: Task<Void, Never>?
+    private var refreshTask: Task<Void, Never>?
+    private var keepAliveTask: Task<Void, Never>?
+    public private(set) var dispatcher: SIPDispatcher?
+    private var callID = "", fromTag = "", cseq = 0
+    public let contactToken = SIPBuild.token(12)
+    private var subscriptions: [String: Subscription] = [:]
+    private var subscriptionTasks: [Task<Void, Never>] = []
+
+    public private(set) var expires = 3600
+    public private(set) var registered = false
+    public private(set) var serviceRoute: [String] = []
+    public private(set) var publicGruu: String?
+    public private(set) var registerCount = 0
+    public private(set) var subscribeStatus: [String: Int] = [:]
+    public private(set) var notifyCounts: [String: Int] = [:]
+    /// State words only (trying, early, confirmed, terminated), for a ringing-phone indicator.
+    public private(set) var dialogInfoStates: [String] = []
+    private var tracker = LineCallTracker()
+    /// Calls on the phone line right now, from the `dialog` notifications.
+    public var lineCalls: [LineCall] { tracker.calls }
+    /// When set, incoming INVITEs ring on this Mac (180, no audio) until answered here, declined, or cancelled
+    /// by the network,
+    /// instead of being declined at once. Nothing is ever answered.
+    public var ringsIncoming = false
+    /// Incoming calls on this Mac that are not over yet (ringing, connecting, active or ending).
+    public private(set) var incomingCalls: [IncomingCall] = []
+    static let maximumRingingLegs = 4
+    /// Called when an incoming call arrives, changes state or ends.
+    public var onIncomingCall: ((IncomingCall) -> Void)?
+    /// Incoming calls currently ringing on this Mac, as line entries.
+    public var ringingCalls: [LineCall] {
+        incomingCalls.filter(\.isRinging).map {
+            LineCall(id: "invite:" + $0.callID, direction: .incoming, state: "early", since: $0.since, reachedThisMac: true)
+        }
+    }
+    /// Server requests seen, by method. Counts only, for diagnostics.
+    public private(set) var requestCounts: [String: Int] = [:]
+    public var requestedExpires = 3600
+
+    public var onClosed: ((Error?) -> Void)?
+    /// Server requests that are not for the registrar (an INVITE, MESSAGE...).
+    public var onRequest: ((SIPMessage) -> Void)?
+    public var onNotify: ((String) -> Void)?
+
+    public var viaHost: String { contactToken + ".invalid" }
+    public var plainContact: String { "sip:\(contactToken)@\(contactToken).invalid;transport=ws" }
+    /// Contact URI for dialogs: the public GRUU from the registration when the server issued one.
+    public var dialogContact: String { publicGruu ?? plainContact }
+
+    /// `wlanNodeID` is this Mac's Wi-Fi BSSID without colons (all zeros when unknown).
+    public init(context: CallingAccountContext, wlanNodeID: String, connector: @escaping SIPConnector,
+                timing: RegistrarTiming = RegistrarTiming(),
+                contextProvider: @escaping @Sendable () async throws -> CallingAccountContext) {
+        self.context = context
+        self.wlanNodeID = wlanNodeID.replacingOccurrences(of: ":", with: "")
+        self.connector = connector
+        self.timing = timing
+        self.contextProvider = contextProvider
+    }
+
+    /// Tries up to three servers, starting at `serverIndex`.
+    public func connectAndRegister(serverIndex: Int = 0, status: (String) -> Void = { _ in }) async throws {
+        guard !context.servers.isEmpty else { throw GalaxyError.rejected("Nessun server per le chiamate Samsung.") }
+        var lastError: Error = GalaxyError.rejected("Nessun server per le chiamate raggiungibile.")
+        for offset in 0..<min(3, context.servers.count) {
+            let index = (serverIndex + offset) % context.servers.count
+            do {
+                status("Mi collego al server chiamate Samsung \(index + 1)…")
+                let connection = try await open(context.servers[index])
+                transport = connection
+                let dispatcher = SIPDispatcher { try await connection.send($0) }
+                dispatcher.onRequest = { [weak self] in self?.routeRequest($0) }
+                dispatcher.onClosed = { [weak self] error in self?.transportClosed(error) }
+                self.dispatcher = dispatcher
+                readTask = Task { [weak dispatcher] in
+                    do {
+                        while !Task.isCancelled {
+                            let message = try await connection.receive()
+                            dispatcher?.handle(message)
+                        }
+                    } catch {
+                        dispatcher?.shutdown(error)
+                    }
+                }
+                callID = UUID().uuidString
+                fromTag = SIPBuild.token(8)
+                cseq = 0
+                status("Cancello eventuali registrazioni vecchie…")
+                _ = try? await send(expires: 0, timeout: 6)
+                try? await Task.sleep(nanoseconds: UInt64(timing.afterUnregister * 1_000_000_000))
+                status("Registro questo Mac…")
+                try await register(expires: requestedExpires)
+                startKeepAlive()
+                startRefresh()
+                startSubscriptions()
+                return
+            } catch {
+                lastError = error
+                await teardownConnection()
+                if case RegistrarError.tokenRejected = error { throw error }
+            }
+        }
+        throw lastError
+    }
+
+    private func open(_ server: String) async throws -> SIPTransport {
+        let seconds = timing.connectTimeout
+        return try await withThrowingTaskGroup(of: SIPTransport.self) { group in
+            group.addTask { try await self.connector(server) }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                throw GalaxyError.rejected("Il server delle chiamate non risponde.")
+            }
+            defer { group.cancelAll() }
+            return try await group.next()!
+        }
+    }
+
+    private func send(expires value: Int, timeout: TimeInterval? = nil) async throws -> SIPMessage {
+        guard let dispatcher else { throw GalaxyError.rejected("La connessione alle chiamate non è aperta.") }
+        cseq += 1
+        let uri = "sip:" + context.lineID + "@samsungims.com"
+        let token = context.headers["Access-Token"] ?? ""
+        let auth = "https://" + (context.headers["Auth-Server-Url"] ?? "")
+        let params = ";reg-id=1;+sip.instance=\"urn:duid:\(context.deviceID)\";pc-client=1;i-wlan-node-id=\(wlanNodeID);cmc-version=2.0"
+        let branch = SIPBuild.newBranch()
+        return try await dispatcher.request("REGISTER sip:samsungims.com SIP/2.0", headers: [
+            ("Via", "SIP/2.0/WS \(viaHost);branch=\(branch)"), ("Max-Forwards", "70"),
+            ("To", "<\(uri)>"), ("From", "<\(uri)>;tag=\(fromTag)"),
+            ("Call-ID", callID), ("CSeq", "\(cseq) REGISTER"), ("Contact", "<\(plainContact)>" + params),
+            ("Expires", String(value)), ("Supported", "path, gruu, outbound"), ("User-Agent", "browserCall"),
+            ("Auth-Server-Url", auth), ("Access_Token", token),
+            ("P-Access-Network-Info", "IEEE-802.11;i-wlan-node-id=" + wlanNodeID),
+        ], branch: branch, method: "REGISTER", timeout: timeout ?? timing.requestTimeout)
+    }
+
+    private func register(expires value: Int) async throws {
+        let response = try await send(expires: value)
+        guard let code = response.status else { throw GalaxyError.malformed("Risposta di registrazione illeggibile.") }
+        if code == 403 { throw RegistrarError.tokenRejected }
+        guard code == 200 else { throw RegistrarError.rejected(code) }
+        applyRegistration(response, requested: value)
+        registered = true
+        registerCount += 1
+    }
+
+    /// Reads the negotiated expiry, Service-Route and public GRUU from a 200 OK.
+    func applyRegistration(_ response: SIPMessage, requested: Int) {
+        var granted = Int(response.header("expires") ?? "") ?? requested
+        for contact in response.values("contact", splitCommas: true) where contact.contains("urn:duid:\(context.deviceID)") {
+            if let value = SIPMessage.parameter("expires", in: contact), let n = Int(value) { granted = n }
+            if let range = contact.range(of: "pub-gruu=\""), let end = contact[range.upperBound...].firstIndex(of: "\"") {
+                publicGruu = String(contact[range.upperBound..<end])
+            }
+        }
+        expires = max(60, min(granted, requested))
+        let routes = response.values("service-route", splitCommas: true)
+        if !routes.isEmpty { serviceRoute = routes }
+    }
+
+    // MARK: Event subscriptions (the stock client subscribes to `reg` for 3600 s and `dialog` for 600000 s)
+
+    private func startSubscriptions() {
+        for (event, accept, requested) in [("reg", "application/reginfo+xml", 3600), ("dialog", "application/dialog-info+xml", 600_000)] {
+            let task = Task { [weak self] in
+                guard let self else { return }
+                var expires = requested
+                var first = true
+                while !Task.isCancelled, self.registered {
+                    do {
+                        let granted = try await self.subscribe(event: event, accept: accept, expires: expires, initial: first)
+                        first = false
+                        let wait = max(self.timing.minimumRefresh, Double(min(granted, 86_400)) * self.timing.refreshFraction)
+                        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                    } catch {
+                        self.subscribeStatus[event] = -1 // quiet retry: never fatal for registration
+                        first = true
+                        expires = min(expires, 3600)
+                        try? await Task.sleep(nanoseconds: UInt64(self.timing.subscribeRetry * 1_000_000_000))
+                    }
+                }
+            }
+            subscriptionTasks.append(task)
+        }
+    }
+
+    /// SUBSCRIBE (initial or refresh). Returns the granted expiry; a non-2xx answer throws.
+    private func subscribe(event: String, accept: String, expires: Int, initial: Bool) async throws -> Int {
+        guard let dispatcher else { throw GalaxyError.rejected("La connessione alle chiamate non è aperta.") }
+        let aor = "sip:" + context.lineID + "@samsungims.com"
+        var sub = initial ? nil : subscriptions[event]
+        if sub == nil { sub = Subscription(callID: UUID().uuidString, tag: SIPBuild.token(8), cseq: 0, remoteTag: nil) }
+        sub!.cseq += 1
+        let branch = SIPBuild.newBranch()
+        let token = context.headers["Access-Token"] ?? ""
+        let auth = "https://" + (context.headers["Auth-Server-Url"] ?? "")
+        var headers: [(String, String)] = [("Via", "SIP/2.0/WS \(viaHost);branch=\(branch)"), ("Max-Forwards", "70")]
+        if sub!.remoteTag == nil { headers += serviceRoute.map { ("Route", $0) } }
+        headers += [
+            ("To", "<\(aor)>" + (sub!.remoteTag.map { ";tag=" + $0 } ?? "")), ("From", "<\(aor)>;tag=\(sub!.tag)"),
+            ("Call-ID", sub!.callID), ("CSeq", "\(sub!.cseq) SUBSCRIBE"), ("Contact", "<\(dialogContact)>"),
+            ("Event", event), ("Expires", String(expires)), ("Accept", accept), ("User-Agent", "browserCall"),
+            ("Auth-Server-Url", auth), ("Access_Token", token),
+        ]
+        let response = try await dispatcher.request("SUBSCRIBE \(aor) SIP/2.0", headers: headers, branch: branch,
+                                                    method: "SUBSCRIBE", timeout: timing.requestTimeout)
+        let code = response.status ?? 0
+        subscribeStatus[event] = code
+        guard (200..<300).contains(code) else {
+            subscriptions[event] = nil
+            throw GalaxyError.rejected("SUBSCRIBE \(event) ha risposto \(code).")
+        }
+        sub!.remoteTag = response.tag(of: "to") ?? sub!.remoteTag
+        subscriptions[event] = sub
+        return Int(response.header("expires") ?? "") ?? min(expires, 3600)
+    }
+
+    /// NOTIFYs for our subscriptions are acknowledged here; everything else goes to the controller.
+    private func routeRequest(_ request: SIPMessage) {
+        if let method = request.method, requestCounts.count < 32 || requestCounts[method] != nil {
+            requestCounts[method, default: 0] += 1
+        }
+        if request.method == "INVITE", onRequest == nil, ringsIncoming {
+            ring(request)
+            return
+        }
+        guard request.method == "NOTIFY",
+              let event = request.header("event")?.split(separator: ";").first.map({ String($0).trimmingCharacters(in: .whitespaces).lowercased() }) else {
+            if let onRequest {
+                onRequest(request)
+            } else if request.method == "INVITE" {
+                // Nobody handles calls yet: decline this leg only. 480 does not end the call on the other
+                // devices of the line, unlike a 6xx answer.
+                dispatcher?.reply(request, 480, "Temporarily Unavailable", toTag: SIPBuild.token(8))
+            } else if request.method != "ACK" {
+                dispatcher?.reply(request, 200, "OK")
+            }
+            return
+        }
+        notifyCounts[event, default: 0] += 1
+        dispatcher?.reply(request, 200, "OK")
+        if event == "dialog", let body = request.bodyText {
+            dialogInfoStates = Array((dialogInfoStates + Self.dialogStates(in: body)).suffix(40))
+            if let info = DialogInfo.parse(body) { tracker.apply(info) }
+        }
+        if request.header("subscription-state")?.lowercased().hasPrefix("terminated") == true { subscriptions[event] = nil }
+        onNotify?(event)
+    }
+
+    private func ring(_ invite: SIPMessage) {
+        let busy = incomingCalls.filter(\.isRinging).count >= Self.maximumRingingLegs
+            || incomingCalls.contains { !$0.isRinging } // one conversation at a time on this Mac
+        guard let dispatcher, invite.callID?.isEmpty == false, !busy else {
+            dispatcher?.reply(invite, 486, "Busy Here", toTag: SIPBuild.token(8))
+            return
+        }
+        let call = IncomingCall(invite: invite, dispatcher: dispatcher, contact: dialogContact, viaHost: viaHost)
+        call.onChange = { [weak self] changed in
+            guard let self else { return }
+            if changed.isOver { self.incomingCalls.removeAll { $0 === changed } }
+            self.onIncomingCall?(changed)
+            self.onNotify?("invite")
+        }
+        incomingCalls.append(call)
+        call.ring(timeout: timing.ringTimeout)
+        onIncomingCall?(call)
+        onNotify?("invite")
+    }
+
+    /// The text of each `<state>` element of a dialog-info body, with or without attributes.
+    nonisolated static func dialogStates(in body: String) -> [String] {
+        var states: [String] = []
+        var rest = body[...]
+        while let open = rest.range(of: "<state") {
+            rest = rest[open.upperBound...]
+            guard let next = rest.first, next == ">" || next == " " else { continue } // not <state-something>
+            guard let close = rest.firstIndex(of: ">") else { break }
+            let after = rest[rest.index(after: close)...]
+            guard let end = after.firstIndex(of: "<") else { break }
+            let word = after[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !word.isEmpty, word.count <= 32 { states.append(word) }
+            rest = after[end...]
+        }
+        return states
+    }
+
+    private func startKeepAlive() {
+        keepAliveTask?.cancel()
+        keepAliveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let seconds = self?.timing.keepAlive else { return }
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                if Task.isCancelled { break }
+                self?.dispatcher?.send(Data("\r\n\r\n".utf8)) // RFC 5626 keepalive
+            }
+        }
+    }
+
+    private func startRefresh() {
+        refreshTask?.cancel()
+        refreshTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let delay = max(self.timing.minimumRefresh, Double(self.expires) * self.timing.refreshFraction)
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                if Task.isCancelled { break }
+                do { try await self.reregister() } catch {
+                    self.transportClosed(error)
+                    return
+                }
+            }
+        }
+    }
+
+    /// Re-REGISTER on the same connection and Call-ID with a freshly validated token.
+    public func reregister() async throws {
+        if let fresh = try? await contextProvider() { context = fresh }
+        try await register(expires: requestedExpires)
+    }
+
+    private func transportClosed(_ error: Error?) {
+        guard registered || transport != nil else { return }
+        registered = false
+        let callback = onClosed
+        Task {
+            await teardownConnection()
+            callback?(error)
+        }
+    }
+
+    private func teardownConnection() async {
+        for call in incomingCalls { call.transportLost() }
+        incomingCalls = []
+        subscriptionTasks.forEach { $0.cancel() }
+        subscriptionTasks = []
+        subscriptions = [:]
+        refreshTask?.cancel()
+        keepAliveTask?.cancel()
+        readTask?.cancel()
+        refreshTask = nil
+        keepAliveTask = nil
+        readTask = nil
+        dispatcher?.shutdown()
+        dispatcher = nil
+        transport?.close()
+        transport = nil
+        registered = false
+        tracker.reset()
+    }
+
+    /// Unregisters (Expires: 0) and closes. Returns the unregister status code if one arrived.
+    @discardableResult
+    public func stop() async -> Int? {
+        refreshTask?.cancel()
+        keepAliveTask?.cancel()
+        subscriptionTasks.forEach { $0.cancel() }
+        // Ringing legs are declined (this leg only) and answered calls hung up before the unregister.
+        for call in incomingCalls { call.shutDown() }
+        incomingCalls = []
+        var code: Int?
+        if registered, dispatcher != nil { code = (try? await send(expires: 0, timeout: 8))?.status }
+        onClosed = nil
+        await teardownConnection()
+        return code
+    }
+}

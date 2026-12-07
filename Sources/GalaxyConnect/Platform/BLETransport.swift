@@ -1,0 +1,204 @@
+import Foundation
+import CoreBluetooth
+import GalaxyCore
+
+/// Finds the account's phone by its BLE advertisement and opens a
+/// credit-based L2CAP channel to it. Everything runs on the main queue.
+/// Payloads and addresses are never logged.
+final class BLETransport: NSObject {
+    enum Event {
+        case state(String)
+        case opened
+        case frame(Data)
+        /// A fresh account advertisement seen while connected (clipboard copy events).
+        case advertisement(Data)
+        case closed(String)
+    }
+
+    var onEvent: ((Event) -> Void)?
+
+    private let fingerprint: Data
+    private let target: BluetoothAddress?
+    private var manager: CBCentralManager?
+    private var peripheral: CBPeripheral?
+    private var channel: CBL2CAPChannel?
+    private var psm: CBL2CAPPSM = 0
+    private var reader = FrameReader()
+    private var outgoing = Data()
+    private var closed = false
+    // Scan counters for diagnostics (no payloads, no addresses).
+    private var seenSamsung = 0
+    private var seenMCF = 0
+    private var matchedAccount = 0
+    private var matchedTarget = 0
+    /// Counts by the first 3 bytes after the company id (frame type, not identity).
+    private var headers: [String: Int] = [:]
+    private var statsTimer: Timer?
+
+    init(fingerprint: Data, target: BluetoothAddress?) {
+        self.fingerprint = fingerprint
+        self.target = target
+        super.init()
+    }
+
+    func start() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        manager = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionShowPowerAlertKey: true])
+        statsTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
+            guard let self, self.channel == nil else { return }
+            let kinds = self.headers.sorted { $0.value > $1.value }.prefix(8).map { "\($0.key):\($0.value)" }.joined(separator: " ")
+            Log.link.info("Scan: samsung=\(self.seenSamsung, privacy: .public) mcf=\(self.seenMCF, privacy: .public) account=\(self.matchedAccount, privacy: .public) target=\(self.matchedTarget, privacy: .public) headers=\(kinds, privacy: .public)")
+        }
+    }
+
+    func send(_ data: Data) {
+        guard !closed, channel != nil else { return }
+        outgoing.append(data)
+        flush()
+    }
+
+    func close(_ reason: String = "Connessione chiusa.") {
+        guard !closed else { return }
+        closed = true
+        statsTimer?.invalidate()
+        statsTimer = nil
+        Log.link.info("BLE closed: \(reason, privacy: .public)")
+        if manager?.state == .poweredOn { manager?.stopScan() }
+        if let channel {
+            for stream in [channel.inputStream as Stream, channel.outputStream as Stream] {
+                stream.delegate = nil
+                stream.close()
+                stream.remove(from: .main, forMode: .common)
+            }
+        }
+        if let peripheral { manager?.cancelPeripheralConnection(peripheral) }
+        channel = nil
+        peripheral = nil
+        manager?.delegate = nil
+        manager = nil
+        onEvent?(.closed(reason))
+    }
+
+    private func flush() {
+        guard let stream = channel?.outputStream else { return }
+        while !outgoing.isEmpty && stream.hasSpaceAvailable {
+            let written = outgoing.withUnsafeBytes { buffer in
+                stream.write(buffer.bindMemory(to: UInt8.self).baseAddress!, maxLength: buffer.count)
+            }
+            if written < 0 { close("Scrittura Bluetooth non riuscita."); return }
+            if written == 0 { return }
+            outgoing.removeFirst(written)
+        }
+    }
+
+    private func readAvailable(_ stream: InputStream) {
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count < 0 { close("Lettura Bluetooth non riuscita."); return }
+            if count == 0 { break }
+            reader.append(Data(buffer.prefix(count)))
+        }
+        do {
+            while let frame = try reader.next() { onEvent?(.frame(frame)) }
+        } catch {
+            close("Il telefono ha inviato dati non validi.")
+        }
+    }
+}
+
+extension BLETransport: CBCentralManagerDelegate {
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        guard !closed else { return }
+        Log.link.info("Bluetooth state \(central.state.rawValue, privacy: .public)")
+        switch central.state {
+        case .poweredOn:
+            onEvent?(.state("Cerco il telefono…"))
+            central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        case .poweredOff:
+            // A powered-off radio drops the link; start over once it is back.
+            if peripheral != nil { close("Il Bluetooth è spento."); return }
+            onEvent?(.state("Il Bluetooth è spento."))
+        case .unauthorized:
+            close("Consenti il Bluetooth a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Bluetooth.")
+        case .unsupported:
+            close("Questo Mac non supporta il Bluetooth necessario.")
+        default:
+            break
+        }
+    }
+
+    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+                        advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        guard !closed, let bytes = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data,
+              bytes.count >= 4, bytes[bytes.startIndex] == 0x75, bytes[bytes.startIndex + 1] == 0x00 else { return }
+        seenSamsung += 1
+        let header = bytes.dropFirst(2).prefix(3).map { String(format: "%02x", $0) }.joined()
+        headers[header, default: 0] += 1
+        if bytes.dropFirst(2).starts(with: [0x02, 0x18]) { seenMCF += 1 }
+        if Advertisement.decode(bytes, fingerprint: fingerprint) != nil { matchedAccount += 1 }
+        guard let context = Advertisement.decode(bytes, fingerprint: fingerprint, target: target) else { return }
+        matchedTarget += 1
+        if self.peripheral != nil {
+            // Already connected: keep listening for copy events.
+            if channel != nil { onEvent?(.advertisement(Data(context.raw))) }
+            return
+        }
+        guard let psm = context.cocPSM else {
+            Log.link.debug("Account advertisement without CoC PSM")
+            return
+        }
+        Log.link.info("Account device found, PSM \(psm, privacy: .public), connecting")
+        self.peripheral = peripheral
+        self.psm = CBL2CAPPSM(psm)
+        peripheral.delegate = self
+        onEvent?(.state("Telefono trovato, mi collego…"))
+        central.connect(peripheral)
+    }
+
+    func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        Log.link.info("BLE connected, opening L2CAP")
+        peripheral.openL2CAPChannel(psm)
+    }
+
+    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        if let error = error as? CBError, error.code == .connectionLimitReached {
+            close("macOS ha raggiunto il limite di connessioni Bluetooth.")
+        } else {
+            close("Collegamento Bluetooth non riuscito.")
+        }
+    }
+
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        close("Il telefono si è disconnesso.")
+    }
+}
+
+extension BLETransport: CBPeripheralDelegate {
+    func peripheral(_ peripheral: CBPeripheral, didOpen channel: CBL2CAPChannel?, error: Error?) {
+        guard let channel, error == nil else {
+            Log.link.error("L2CAP open failed: \(String(describing: error), privacy: .public)")
+            close("Il telefono non ha aperto il canale.")
+            return
+        }
+        Log.link.info("L2CAP channel open")
+        self.channel = channel
+        for stream in [channel.inputStream as Stream, channel.outputStream as Stream] {
+            stream.delegate = self
+            stream.schedule(in: .main, forMode: .common)
+            stream.open()
+        }
+        onEvent?(.opened)
+    }
+}
+
+extension BLETransport: StreamDelegate {
+    func stream(_ stream: Stream, handle event: Stream.Event) {
+        if event.contains(.errorOccurred) || event.contains(.endEncountered) {
+            close("Il canale Bluetooth si è chiuso.")
+            return
+        }
+        if event.contains(.hasSpaceAvailable) { flush() }
+        if event.contains(.hasBytesAvailable), let input = stream as? InputStream { readAvailable(input) }
+    }
+}
