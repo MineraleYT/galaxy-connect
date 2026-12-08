@@ -232,17 +232,22 @@ struct CallsPage: View {
                 SettingsGroup {
                     SettingsRow("Ricevi le chiamate su questo Mac",
                                 detail: "Resta collegato a Samsung: le chiamate in arrivo sul telefono squillano anche qui e puoi rispondere dal Mac. Il Mac non chiama mai da solo.") {
-                        if calls.isOn {
-                            HStack(spacing: 10) {
-                                Text("Attive").font(.rowDetail).foregroundStyle(Theme.mutedForeground)
-                                Button("Disattiva") { calls.cancel() }.buttonStyle(OutlineButtonStyle())
+                        // The classic switch, as on the other pages. While it is still
+                        // connecting it already shows on, with a spinner beside it, and
+                        // switching it off cancels.
+                        HStack(spacing: 10) {
+                            if calls.isRunning && !calls.isOn {
+                                ProgressView().controlSize(.small)
                             }
-                        } else if calls.isRunning {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Button("Attiva") { calls.turnOn() }
-                                .buttonStyle(PrimaryButtonStyle())
-                                .disabled(model.account == .signedOut)
+                            Toggle("Ricevi le chiamate su questo Mac", isOn: Binding(
+                                get: { calls.isOn || calls.isRunning },
+                                set: { $0 ? calls.turnOn() : calls.cancel() }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .tint(Theme.primary)
+                            .disabled(model.account == .signedOut && !calls.isOn && !calls.isRunning)
                         }
                     }
                 }
