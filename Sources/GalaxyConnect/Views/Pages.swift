@@ -72,6 +72,25 @@ struct GeneralPage: View {
             }
         }
 
+        if !model.devices.isEmpty {
+            SettingsSection(title: "Dispositivi") {
+                SettingsGroup {
+                    SettingsRow("Dispositivo predefinito",
+                                detail: "Quello che usano Multi Control, File e le altre funzioni quando non scegli un dispositivo. Se non è collegato si usa il primo collegato, prima i telefoni.") {
+                        Picker("Dispositivo predefinito", selection: Binding(
+                            get: { model.defaultDeviceID ?? "" },
+                            set: { model.defaultDeviceID = $0.isEmpty ? nil : $0 }
+                        )) {
+                            Text("Automatico").tag("")
+                            ForEach(model.devices) { Text($0.name).tag($0.id) }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                }
+            }
+        }
+
         SettingsSection(title: "Avvio") {
             SettingsGroup {
                 SettingsToggleRow("Apri all'accesso", detail: "Galaxy Connect parte quando accedi al Mac.", isOn: $launchAtLogin)
@@ -139,6 +158,7 @@ struct GeneralPage: View {
                 Prefs.reset()
                 ThemeSwitcher.applySaved()
                 AppDelegate.applyDockPreference()
+                model.defaultDeviceID = nil
             }
         } message: {
             Text("Appunti, Buds, notifiche, tema e cronologia tornano ai valori iniziali.")

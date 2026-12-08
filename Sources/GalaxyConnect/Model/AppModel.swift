@@ -265,7 +265,13 @@ final class AppModel {
     /// The device that features like Files and Multi Control use when none is named:
     /// a connected phone first, then a connected tablet.
     var preferredDevice: Device? {
-        devices.first { $0.kind == .phone && $0.connected } ?? devices.first { $0.connected }
+        if let chosen = defaultDeviceID, let device = devices.first(where: { $0.id == chosen && $0.connected }) { return device }
+        return devices.first { $0.kind == .phone && $0.connected } ?? devices.first { $0.connected }
+    }
+
+    /// The device chosen in General for features that don't name one (nil: automatic).
+    var defaultDeviceID: String? = UserDefaults.standard.string(forKey: Prefs.defaultDevice).flatMap { $0.isEmpty ? nil : $0 } {
+        didSet { UserDefaults.standard.set(defaultDeviceID ?? "", forKey: Prefs.defaultDevice) }
     }
 
     // MARK: Low battery
@@ -838,12 +844,14 @@ enum Prefs {
     static let hideDockIcon = "general.hideDockIcon"
     static let notifyBattery = "general.notify.battery"
     static let notifyMissedCalls = "general.notify.missedCalls"
+    /// The phone or tablet features use when none is chosen; empty means automatic.
+    static let defaultDevice = "general.defaultDevice"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, files, multiControl,
                                      budsSwitch, budsDevice, secondScreen, openWindowAtLaunch, appearance,
                                      notifyConnections, notifyImages, notifyBattery, notifyMissedCalls,
-                                     hideDockIcon]
+                                     hideDockIcon, defaultDevice]
 
     static func reset() {
         resettable.forEach { UserDefaults.standard.removeObject(forKey: $0) }
