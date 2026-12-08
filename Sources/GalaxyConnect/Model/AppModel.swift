@@ -815,11 +815,13 @@ enum Prefs {
     static let debugMode = "about.debugMode"
     /// Debug mode also logs every packet exchanged with phones and tablets. GALAXY_CONNECT_DEBUG=2 for one run.
     static let debugVerbose = "about.debugVerbose"
+    /// Keeps Galaxy Connect out of the Dock and the app switcher, even with its window open.
+    static let hideDockIcon = "general.hideDockIcon"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, files, multiControl,
                                      budsSwitch, budsDevice, secondScreen, openWindowAtLaunch, appearance,
-                                     notifyConnections, notifyImages]
+                                     notifyConnections, notifyImages, hideDockIcon]
 
     static func reset() {
         resettable.forEach { UserDefaults.standard.removeObject(forKey: $0) }

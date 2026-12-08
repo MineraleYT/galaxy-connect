@@ -64,8 +64,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     static func windowVisible(_ visible: Bool) {
-        NSApp.setActivationPolicy(visible ? .regular : .accessory)
+        let inDock = visible && !UserDefaults.standard.bool(forKey: Prefs.hideDockIcon)
+        NSApp.setActivationPolicy(inDock ? .regular : .accessory)
         if visible { NSApp.activate() }
+    }
+
+    /// Applies "Nascondi dal Dock" right away. Leaving the Dock makes macOS hide the
+    /// app, window included, so once the change has gone through it is shown again.
+    static func applyDockPreference() {
+        guard let main = NSApp.windows.first(where: { $0.identifier?.rawValue == WindowID.main && $0.isVisible }) else {
+            windowVisible(false)
+            return
+        }
+        windowVisible(true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            NSApp.unhide(nil)
+            NSApp.activate()
+            main.makeKeyAndOrderFront(nil)
+        }
     }
 }
 
