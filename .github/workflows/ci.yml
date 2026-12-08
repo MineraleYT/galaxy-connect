@@ -20,7 +20,7 @@ jobs:
 
   app-macos:
     name: App build (macOS)
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v5
       - run: swift --version
