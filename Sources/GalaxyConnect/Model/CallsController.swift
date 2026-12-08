@@ -193,7 +193,10 @@ final class CallsController {
         }
         if changed.isOver {
             if call === changed {
-                if case .ended(let reason) = changed.state { note(Self.describe(reason)) }
+                if case .ended(let reason) = changed.state {
+                    note(Self.describe(reason))
+                    notifyIfMissed(changed, reason: reason)
+                }
                 setCall(nil)
             }
             return
@@ -206,6 +209,17 @@ final class CallsController {
                 onRing?()
             }
         }
+    }
+
+    /// A call that rang here and ended without being answered on this Mac. The network
+    /// doesn't say whether it was picked up on the phone instead, so the text says only
+    /// what is certain.
+    private func notifyIfMissed(_ call: IncomingCall, reason: IncomingCall.EndReason) {
+        guard call.connectedAt == nil, reason == .cancelled || reason == .unanswered,
+              UserDefaults.standard.bool(forKey: Prefs.notifyMissedCalls) else { return }
+        let caller = call.caller.label
+        Notifier.post(title: caller.isEmpty ? String(localized: "Chiamata non risposta") : String(localized: "Chiamata da \(caller)"),
+                      body: String(localized: "Non hai risposto su questo Mac."))
     }
 
     private func setCall(_ value: IncomingCall?) {

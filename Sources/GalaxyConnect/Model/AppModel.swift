@@ -268,6 +268,24 @@ final class AppModel {
         devices.first { $0.kind == .phone && $0.connected } ?? devices.first { $0.connected }
     }
 
+    // MARK: Low battery
+
+    /// At or below this a notification is posted once (also when the link comes up already low);
+    /// it rearms once the device has charged to `batteryRearm`.
+    static let batteryLow = 20
+    static let batteryRearm = 25
+    @ObservationIgnored private var batteryWarned: Set<String> = []
+
+    private func checkLowBattery(_ name: String, id: String, now: Int?) {
+        guard let now else { return }
+        if now >= Self.batteryRearm { batteryWarned.remove(id); return }
+        guard now <= Self.batteryLow, !batteryWarned.contains(id),
+              UserDefaults.standard.bool(forKey: Prefs.notifyBattery) else { return }
+        batteryWarned.insert(id)
+        Notifier.post(title: String(localized: "\(name): batteria al \(now)%"),
+                      body: String(localized: "Mettilo in carica."))
+    }
+
     /// The device the menu bar and summaries lead with.
     var primaryDevice: Device? {
         preferredDevice ?? devices.first { $0.kind == .phone } ?? devices.first
@@ -615,6 +633,7 @@ final class AppModel {
         connection.onBattery = { [weak self] battery in
             guard let self, let index = self.devices.firstIndex(where: { $0.id == id }) else { return }
             self.devices[index].battery = battery
+            self.checkLowBattery(device.name, id: id, now: battery)
         }
         connection.onForeignLink = { [weak self] link, peer in
             guard let self, let owner = self.connections[peer.description] else { link.close(); return }
@@ -817,11 +836,14 @@ enum Prefs {
     static let debugVerbose = "about.debugVerbose"
     /// Keeps Galaxy Connect out of the Dock and the app switcher, even with its window open.
     static let hideDockIcon = "general.hideDockIcon"
+    static let notifyBattery = "general.notify.battery"
+    static let notifyMissedCalls = "general.notify.missedCalls"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, files, multiControl,
                                      budsSwitch, budsDevice, secondScreen, openWindowAtLaunch, appearance,
-                                     notifyConnections, notifyImages, hideDockIcon]
+                                     notifyConnections, notifyImages, notifyBattery, notifyMissedCalls,
+                                     hideDockIcon]
 
     static func reset() {
         resettable.forEach { UserDefaults.standard.removeObject(forKey: $0) }
