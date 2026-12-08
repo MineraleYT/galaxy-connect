@@ -23,7 +23,10 @@ if [ -f tools/udprelay/udprelay-arm64 ]; then cp tools/udprelay/udprelay-arm64 "
 # Signing. With an Apple Development (or Developer ID) certificate the
 # Keychain trusts every rebuild; ad-hoc signatures are tied to each build's
 # hash, so macOS asks for the login password after every update.
+# SIGN_IDENTITY=- forces ad-hoc: CI uses it so published builds never carry a
+# personal certificate (it embeds the developer's name and email).
 IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application|Apple Development/ { print $2; exit }')}"
+if [ "$IDENTITY" = "-" ]; then IDENTITY=""; fi
 # Camera share webcam: a CoreMediaIO system extension. macOS installs it only
 # from an app signed by a team allowed to install system extensions, so it is
 # bundled only with TEAM_ID set (and APP_PROFILE, a provisioning profile with
