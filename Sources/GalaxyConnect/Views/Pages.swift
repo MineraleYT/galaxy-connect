@@ -14,6 +14,8 @@ struct GeneralPage: View {
     @AppStorage(Prefs.notifyImages) private var notifyImages = false
     @AppStorage(Prefs.deviceName) private var deviceName = ""
     @AppStorage(Prefs.hideDockIcon) private var hideDockIcon = false
+    @AppStorage(Prefs.notifyBattery) private var notifyBattery = false
+    @AppStorage(Prefs.notifyMissedCalls) private var notifyMissedCalls = false
 
     var body: some View {
         SettingsSection(title: "Account Samsung") {
@@ -112,6 +114,14 @@ struct GeneralPage: View {
                                   detail: "Avvisa quando un'immagine copiata su un dispositivo arriva negli appunti del Mac.",
                                   isOn: $notifyImages)
                     .onChange(of: notifyImages) { _, enabled in if enabled { Notifier.requestPermission() } }
+                SettingsToggleRow("Batteria bassa",
+                                  detail: "Avvisa quando la batteria di un telefono o di un tablet collegato scende al \(AppModel.batteryLow)%.",
+                                  isOn: $notifyBattery)
+                    .onChange(of: notifyBattery) { _, enabled in if enabled { Notifier.requestPermission() } }
+                SettingsToggleRow("Chiamata non risposta",
+                                  detail: "Avvisa quando una chiamata ha squillato sul Mac e non hai risposto qui. Serve che le chiamate siano attive.",
+                                  isOn: $notifyMissedCalls)
+                    .onChange(of: notifyMissedCalls) { _, enabled in if enabled { Notifier.requestPermission() } }
             }
         }
 
