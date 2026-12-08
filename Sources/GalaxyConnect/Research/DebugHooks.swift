@@ -16,6 +16,12 @@ extension AppModel {
             model.startCameraShare(on: kind.flatMap { kind in model.devices.first { $0.kind == kind } })
         }
         observe("cameraStop") { model, _ in model.stopCameraShare() }
+        // Object "phone" or "tablet" picks the device, else the preferred one.
+        observe("storage") { model, object in model.connectStorage(on: model.debugDevice(object)) }
+        observe("storageStop") { model, _ in model.disconnectStorage() }
+        observe("multiControl") { model, object in model.connectMultiControl(on: model.debugDevice(object)) }
+        observe("multiControlStop") { model, _ in model.disconnectMultiControl() }
+        observe("hotspot") { model, _ in model.connectToHotspot() }
         // Saves every device's resource tree under ~/Library/Logs/GalaxyConnect.
         observe("dumpResources") { model, _ in model.researchConnections.forEach { $0.requestResources() } }
         // Object "<kind>:<type>": "phone:1" photo, "phone:4" document scan, "phone:0" cancel.
@@ -36,6 +42,10 @@ extension AppModel {
             let payload = Data(stride(from: 0, to: hex.count - 1, by: 2).compactMap { UInt8(String(hex[$0...$0 + 1]), radix: 16) })
             model.researchConnection(kind: device)?.sendRaw(handler: handler, command: command, kind: kind, payload: payload)
         }
+    }
+
+    private func debugDevice(_ object: String?) -> Device? {
+        object.flatMap(Device.Kind.init(rawValue:)).flatMap { kind in devices.first { $0.kind == kind } }
     }
 
     private func observe(_ hook: String, _ action: @escaping @MainActor (AppModel, String?) -> Void) {
