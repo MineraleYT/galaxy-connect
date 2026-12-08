@@ -41,11 +41,24 @@ public enum FeatureProtocol {
         12: "connessione non disponibile", 13: "serve il permesso di posizione sul telefono",
     ]
 
+    /// Code 4 also means that the feature's app on the device has no listener,
+    /// which happens when the user switched the feature off in its settings.
+    static func reason(_ code: UInt8, appID: UInt8) -> String {
+        if code == 4 {
+            switch appID {
+            case 10: return "attiva Condivisione archiviazione sul dispositivo (Impostazioni › Dispositivi connessi)"
+            case 6: return "attiva Condivisione fotocamera sul telefono (Impostazioni › Dispositivi connessi)"
+            default: break
+            }
+        }
+        return reasons[code] ?? "codice \(code)"
+    }
+
     /// Parses a handler 6 / command 1 response for `appID`; nil if it is for another app.
     public static func reply(_ command: Command, appID: UInt8) -> Reply? {
         let bytes = [UInt8](command.payload)
         guard command.id == 1, command.kind == Command.Kind.response.rawValue, bytes.count >= 3, bytes[0] == appID, bytes[1] == 12 else { return nil }
-        guard bytes[2] == 1 else { return .refused(reasons[bytes[2]] ?? "codice \(bytes[2])") }
+        guard bytes[2] == 1 else { return .refused(reason(bytes[2], appID: appID)) }
         guard let json = (try? JSONSerialization.jsonObject(with: Data(bytes.dropFirst(3)))) as? [String: Any],
               let ip = json["IP"] as? String, IPv4.parse(ip) != nil,
               let raw = json["PT"] as? Int, let port = UInt16(exactly: raw), port > 0 else {

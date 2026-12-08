@@ -14,15 +14,15 @@ screen, phone camera as webcam and Galaxy Buds. Written from scratch in Swift an
 | Feature | Status |
 |---|---|
 | Samsung account sign-in | working |
-| Phone battery | implemented, untested |
+| Phone battery | working (tested with a Galaxy S26 Ultra); Wi-Fi-only tablets do not report it |
 | Shared clipboard (text) | working (tested with a Galaxy S26 Ultra) |
 | Shared clipboard (images, phone → Mac) | working, also across routed LANs (Mac on Ethernet, phone on another Wi-Fi subnet) |
 | Shared clipboard (images, Mac → phone) | working, also across routed LANs |
 | Devices hub (drag a device onto the Mac to start Multi Control) | beta |
 | Calls | beta: incoming calls ring on the Mac and can be answered there |
-| Phone files in Finder | implemented, untested |
-| Multi Control | implemented, untested |
-| Auto Hotspot (without disabling SIP) | implemented, untested on a real phone |
+| Phone files in Finder | working (tested with a Galaxy S26 Ultra); needs Storage share on in the phone's Connected devices settings |
+| Multi Control | working (tested with a Galaxy S26 Ultra) |
+| Auto Hotspot (without disabling SIP) | working (tested with a Galaxy S26 Ultra) |
 | Galaxy Buds auto switch | beta |
 | Second screen (Galaxy Tab) | beta, over a USB cable; for now needs `adb` and USB debugging (see below) |
 | Take photo / scan document on the phone (menu bar) | working (tested with a Galaxy S26 Ultra): photos and image scans go to the clipboard and Downloads, text scans to the clipboard |
