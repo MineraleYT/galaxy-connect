@@ -21,8 +21,9 @@ public enum ClipboardData {
         public static let uriList: UInt64 = 8
     }
 
-    public static func encode(command: Command, key: Data) throws -> Data {
-        let packet = CommandPacket(handler: CommandPacket.Handler.clipboard.rawValue, body: try SessionCrypto.cbcEncrypt(command.encoded, key: key))
+    /// `handler` is the feature the channel serves: clipboard (2) or remote media (10).
+    public static func encode(command: Command, key: Data, handler: UInt64 = CommandPacket.Handler.clipboard.rawValue) throws -> Data {
+        let packet = CommandPacket(handler: handler, body: try SessionCrypto.cbcEncrypt(command.encoded, key: key))
         return ProtoWire.field(1, bytes: packet.encoded)
     }
 
@@ -31,7 +32,7 @@ public enum ClipboardData {
         return ProtoWire.field(2, bytes: ProtoWire.field(1, bytes: try SessionCrypto.cbcEncrypt(chunk, key: key)))
     }
 
-    public static func decode(_ frame: Data, key: Data) throws -> [Item] {
+    public static func decode(_ frame: Data, key: Data, handler: UInt64 = CommandPacket.Handler.clipboard.rawValue) throws -> [Item] {
         let message = try ProtoWire.decode(frame)
         let commands = message.repeatedBytes(1), chunks = message.repeatedBytes(2)
         guard !commands.isEmpty || !chunks.isEmpty, commands.count + chunks.count <= 32 else {
@@ -40,7 +41,7 @@ public enum ClipboardData {
         var items: [Item] = []
         for bytes in commands {
             let packet = try CommandPacket(decoding: bytes)
-            guard packet.handler == CommandPacket.Handler.clipboard.rawValue else { throw GalaxyError.malformed("Unexpected data channel handler.") }
+            guard packet.handler == handler else { throw GalaxyError.malformed("Unexpected data channel handler.") }
             items.append(.command(try Command(decoding: SessionCrypto.cbcDecrypt(packet.body, key: key))))
         }
         for bytes in chunks {
@@ -101,9 +102,11 @@ public enum ClipboardData {
         }
     }
 
-    /// Handler 100 / command 2 request: "connect to me on this port, channel `name`".
-    public static func channelRequest(local: BluetoothAddress, name: String, networks: [Network], port: UInt16) throws -> Command {
-        let object: [String: Any] = ["ID": local.description, "IP": "", "PT": 0, "ARRAY": networks.map { $0.json(port: port) }, "CN": name, "HI": 2]
+    /// Handler 100 / command 2 request: "connect to me on this port, channel `name`",
+    /// for the feature `handler` (HI): clipboard (2) or remote media (10).
+    public static func channelRequest(local: BluetoothAddress, name: String, networks: [Network], port: UInt16,
+                                      handler: UInt64 = CommandPacket.Handler.clipboard.rawValue) throws -> Command {
+        let object: [String: Any] = ["ID": local.description, "IP": "", "PT": 0, "ARRAY": networks.map { $0.json(port: port) }, "CN": name, "HI": Int(handler)]
         return Command(id: 2, kind: .request, payload: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]))
     }
 

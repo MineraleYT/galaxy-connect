@@ -3,16 +3,27 @@ import Network
 import CoreWLAN
 import GalaxyCore
 
-/// Receives images the phone copied. The Mac listens on a TCP port, asks the
+/// Receives files from the phone: images it copied, and photos or document
+/// scans we asked for (remote media). The Mac listens on a TCP port, asks the
 /// phone (over Bluetooth) to connect to it with a one-time channel name, then
 /// authenticates the socket with the account key before any data flows.
 @MainActor
 final class ImageChannel {
+    /// What a channel name was handed out for.
+    enum Purpose {
+        case clipboardImage(sequence: UInt8)
+        case remoteMedia
+    }
+
     var onImage: ((Data, String) -> Void)?
+    /// A remote media file arrived.
+    var onMedia: ((Data, String) -> Void)?
+    /// A remote media channel ended: nil when every file arrived, else why it failed.
+    var onMediaEnd: ((String?) -> Void)?
 
     private let profile: AccountProfile
     private var listener: NWListener?
-    private var pending: [String: (sequence: UInt8, expires: Date)] = [:]
+    private var pending: [String: (purpose: Purpose, expires: Date)] = [:]
     private var connections: [ObjectIdentifier: ImageConnection] = [:]
 
     init(profile: AccountProfile) { self.profile = profile }
@@ -20,7 +31,20 @@ final class ImageChannel {
     /// Registers a channel name for `sequence`; the phone has 20 s to connect.
     func expect(name: String, sequence: UInt8) {
         pending = pending.filter { $0.value.expires > .now }
-        pending[name] = (sequence, .now.addingTimeInterval(20))
+        pending[name] = (.clipboardImage(sequence: sequence), .now.addingTimeInterval(20))
+    }
+
+    /// Registers a channel name for remote media. The phone connects once it is
+    /// ready, which can take a while (the user is framing the picture).
+    func expectMedia(name: String) {
+        pending = pending.filter { $0.value.expires > .now }
+        pending[name] = (.remoteMedia, .now.addingTimeInterval(600))
+    }
+
+    /// Closes remote media transfers still open (the request was cancelled).
+    func stopMedia() {
+        pending = pending.filter { if case .remoteMedia = $0.value.purpose { false } else { true } }
+        connections.values.filter(\.isMedia).forEach { $0.cancel() }
     }
 
     func port() async throws -> UInt16 {
@@ -60,18 +84,28 @@ final class ImageChannel {
         guard connections.count < 2, !pending.isEmpty else { connection.cancel(); return }
         let handler = ImageConnection(connection: connection, profile: profile) { [weak self] name in
             guard let self, let entry = self.pending.removeValue(forKey: name), entry.expires > .now else { return nil }
-            return entry.sequence
+            return entry.purpose
         }
         let id = ObjectIdentifier(handler)
-        handler.onFinish = { [weak self] result in
+        handler.onMedia = { [weak self] data, name in
+            Log.clipboard.info("Received remote media, \(data.count, privacy: .public) bytes")
+            self?.onMedia?(data, name)
+        }
+        handler.onFinish = { [weak self, weak handler] result in
             guard let self else { return }
             self.connections[id] = nil
+            let media = handler?.isMedia ?? false
             switch result {
             case .success(let (data, name)):
-                Log.clipboard.info("Received image, \(data.count, privacy: .public) bytes")
-                self.onImage?(data, name)
+                if media {
+                    self.onMediaEnd?(nil)
+                } else {
+                    Log.clipboard.info("Received image, \(data.count, privacy: .public) bytes")
+                    self.onImage?(data, name)
+                }
             case .failure(let error):
-                Log.clipboard.error("Image transfer failed: \(String(describing: error), privacy: .public)")
+                Log.clipboard.error("\(media ? "Remote media" : "Image", privacy: .public) transfer failed: \(String(describing: error), privacy: .public)")
+                if media { self.onMediaEnd?(String(describing: error)) }
             }
         }
         connections[id] = handler
@@ -79,22 +113,28 @@ final class ImageChannel {
     }
 }
 
-/// One inbound data socket: responder handshake, then an `ImageDownload`.
+/// One inbound data socket: responder handshake, then an `ImageDownload`
+/// (clipboard image) or a `RemoteMediaDownload` (photo or scan we asked for).
 @MainActor
 private final class ImageConnection {
+    /// For remote media, success means the phone closed after sending at least one file.
     var onFinish: ((Result<(Data, String), Error>) -> Void)?
+    var onMedia: ((Data, String) -> Void)?
+    var isMedia: Bool { media != nil }
 
     private let connection: NWConnection
     private let responder: Handshake.Responder?
-    private let claim: (String) -> UInt8?
+    private let claim: (String) -> ImageChannel.Purpose?
     private var reader = FrameReader()
     private var stage = 0  // 0 hello, 1 confirm, 2 data
     private var key = Data()
     private var download: ImageDownload?
+    private var media: RemoteMediaDownload?
+    private var mediaFiles = 0
     private var finished = false
     private var deadline: Task<Void, Never>?
 
-    init(connection: NWConnection, profile: AccountProfile, claim: @escaping (String) -> UInt8?) {
+    init(connection: NWConnection, profile: AccountProfile, claim: @escaping (String) -> ImageChannel.Purpose?) {
         self.connection = connection
         self.responder = try? Handshake.Responder(profile: profile)
         self.claim = claim
@@ -129,7 +169,17 @@ private final class ImageConnection {
                     }
                 }
                 if let error { self.fail(error); return }
-                if complete { self.fail(GalaxyError.rejected("Il telefono ha chiuso il trasferimento.")); return }
+                if complete {
+                    // Remote media: the phone closes the channel after its last file.
+                    if self.media != nil, self.mediaFiles > 0 {
+                        self.finished = true
+                        self.deadline?.cancel()
+                        self.onFinish?(.success((Data(), "")))
+                    } else {
+                        self.fail(GalaxyError.rejected("Il telefono ha chiuso il trasferimento."))
+                    }
+                    return
+                }
                 if !self.finished { self.receive() }
             }
         }
@@ -140,10 +190,21 @@ private final class ImageConnection {
         switch stage {
         case 0:
             let reply = try responder.answer(CommandPacket(decoding: frame))
-            guard let name = responder.channel, ClipboardData.isValidChannelName(name), let sequence = claim(name) else {
+            guard let name = responder.channel, ClipboardData.isValidChannelName(name), let purpose = claim(name) else {
                 throw GalaxyError.rejected("Connessione non richiesta.")
             }
-            download = ImageDownload(sequence: sequence)
+            switch purpose {
+            case .clipboardImage(let sequence): download = ImageDownload(sequence: sequence)
+            case .remoteMedia:
+                media = RemoteMediaDownload()
+                // The user may still be taking the picture.
+                deadline?.cancel()
+                deadline = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(600))
+                    guard !Task.isCancelled else { return }
+                    self?.fail(GalaxyError.rejected("Foto non arrivata in tempo."))
+                }
+            }
             send(reply.framed)
             stage = 1
         case 1:
@@ -151,6 +212,21 @@ private final class ImageConnection {
             stage = 2
             try perform(download?.start() ?? [])
         default:
+            if var media {
+                for item in try ClipboardData.decode(frame, key: key, handler: RemoteMedia.handler) {
+                    for output in try media.receive(item) {
+                        switch output {
+                        case .send(let command):
+                            send(FrameReader.frame(try ClipboardData.encode(command: command, key: key, handler: RemoteMedia.handler)))
+                        case .file(let data, let name):
+                            mediaFiles += 1
+                            onMedia?(data, name)
+                        }
+                    }
+                }
+                self.media = media
+                return
+            }
             for item in try ClipboardData.decode(frame, key: key) {
                 guard var download else { return }
                 let outputs = try download.receive(item)

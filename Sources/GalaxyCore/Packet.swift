@@ -4,10 +4,19 @@ import Foundation
 public struct CommandPacket: Equatable, Sendable {
     public enum Handler: UInt64, Sendable {
         case authentication = 0
+        case autoSwitch = 1
         case clipboard = 2
+        case handoff = 3
+        case keyboardShare = 4
+        case context = 5
         case sdkClient = 6
+        case nearby = 7
+        case vst = 8
         case resources = 9
+        case remoteMedia = 10
         case myDevice = 11
+        case logSharing = 13
+        case ambientDetect = 14
         case communication = 100
     }
 

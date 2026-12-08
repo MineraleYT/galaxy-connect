@@ -253,7 +253,25 @@ private struct DeviceMenuRow: View {
             } else {
                 menu.add("Attiva Multi Control", symbol: "cursorarrow.motionlines") { model.connectMultiControl(on: device) }
             }
+            if device.kind == .phone || device.kind == .tablet {
+                // Photo or document scan taken on the device, delivered to the clipboard and Downloads.
+                if model.remoteMedia.deviceID == device.id {
+                    menu.add("Annulla scatto in corso", symbol: "xmark.circle") { model.cancelRemoteMedia() }
+                } else {
+                    menu.add("Scatta foto", symbol: "camera") { model.takeRemoteMedia(.photo, on: device) }
+                    menu.add("Scansiona documento", symbol: "doc.viewfinder") { model.takeRemoteMedia(.documentScan, on: device) }
+                }
+            }
             if device.kind == .phone {
+                // Only phones host Camera share; tablets are guests like the Mac.
+                let cameraOn = model.cameraShareDeviceID == device.id
+                    && [.connecting, .ready, .starting, .streaming].contains(model.cameraShare)
+                if cameraOn {
+                    menu.add("Mostra fotocamera", symbol: "web.camera") { model.showCameraPreview() }
+                    menu.add("Interrompi condivisione fotocamera", symbol: "video.slash") { model.stopCameraShare() }
+                } else {
+                    menu.add("Condividi fotocamera", symbol: "web.camera") { model.startCameraShare(on: device) }
+                }
                 let joined = model.hotspot.isJoined
                 menu.add(joined ? "Collegato all'hotspot" : "Usa hotspot", symbol: "personalhotspot", enabled: !joined) {
                     model.connectToHotspot()

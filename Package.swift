@@ -60,6 +60,7 @@ targets.append(
     .executableTarget(
         name: "GalaxyConnect",
         dependencies: ["GalaxyCore", "CVirtualDisplay"],
+        exclude: ["Research/README.md"],
         swiftSettings: [.swiftLanguageMode(.v5)]
     )
 )

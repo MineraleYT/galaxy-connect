@@ -25,6 +25,7 @@ screen, phone camera as webcam and Galaxy Buds. Written from scratch in Swift an
 | Auto Hotspot (without disabling SIP) | implemented, untested on a real phone |
 | Galaxy Buds auto switch | beta |
 | Second screen (Galaxy Tab) | beta, over a USB cable; for now needs `adb` and USB debugging (see below) |
+| Take photo / scan document on the phone (menu bar) | working (tested with a Galaxy S26 Ultra): photos and image scans go to the clipboard and Downloads, text scans to the clipboard |
 | Camera share (phone camera as webcam) | working (tested with a Galaxy S26 Ultra): as "OBS Virtual Camera" when OBS is installed, else in a preview window; own system webcam needs a paid Apple Developer signature, untested |
 
 ## Install
