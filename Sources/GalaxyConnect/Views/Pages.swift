@@ -13,6 +13,7 @@ struct GeneralPage: View {
     @AppStorage(Prefs.notifyConnections) private var notifyConnections = false
     @AppStorage(Prefs.notifyImages) private var notifyImages = false
     @AppStorage(Prefs.deviceName) private var deviceName = ""
+    @AppStorage(Prefs.hideDockIcon) private var hideDockIcon = false
 
     var body: some View {
         SettingsSection(title: "Account Samsung") {
@@ -75,6 +76,10 @@ struct GeneralPage: View {
                     .onChange(of: launchAtLogin) { _, enabled in setLaunchAtLogin(enabled) }
                 SettingsToggleRow("Mostra la finestra all'avvio",
                                   detail: "Se è spento, Galaxy Connect parte solo nella barra dei menu.", isOn: $openWindow)
+                SettingsToggleRow("Nascondi dal Dock",
+                                  detail: "Galaxy Connect resta solo nella barra dei menu, anche con la finestra aperta, e non compare con ⌘⇥.",
+                                  isOn: $hideDockIcon)
+                    .onChange(of: hideDockIcon) { AppDelegate.applyDockPreference() }
             }
             if let loginError {
                 Text(loginError).font(.rowDetail).foregroundStyle(Theme.destructive).padding(.horizontal, 12)
@@ -123,6 +128,7 @@ struct GeneralPage: View {
             Button("Ripristina", role: .destructive) {
                 Prefs.reset()
                 ThemeSwitcher.applySaved()
+                AppDelegate.applyDockPreference()
             }
         } message: {
             Text("Appunti, Buds, notifiche, tema e cronologia tornano ai valori iniziali.")
