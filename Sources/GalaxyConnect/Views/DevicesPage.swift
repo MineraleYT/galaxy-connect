@@ -15,8 +15,8 @@ struct DevicesPage: View {
             NoDeviceView()
         } else {
             DeviceHub()
-                // Fills the window's height (like the full-screen One UI hub), never shorter than 560 pt.
-                .containerRelativeFrame(.vertical) { length, _ in max(560, length - 130) }
+                // Fills the page (like the full-screen One UI hub), never shorter than 560 pt.
+                .containerRelativeFrame(.vertical) { length, _ in max(560, length - 34) }
                 .sheet(item: Binding(
                     get: { model.devices.first { $0.id == model.presentedDeviceID } },
                     set: { model.presentedDeviceID = $0?.id }
@@ -24,10 +24,6 @@ struct DevicesPage: View {
                     DeviceSheet(deviceID: device.id)
                         .environment(model)
                 }
-            Text("Galaxy Connect si collega da solo ai telefoni e tablet del tuo account quando sono vicini. Appunti, chiamate e Buds valgono per tutti: li trovi sotto Funzioni.")
-                .font(.rowDetail)
-                .foregroundStyle(Theme.faint)
-                .padding(.horizontal, 12)
         }
     }
 }
