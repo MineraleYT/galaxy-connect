@@ -145,7 +145,7 @@ extension BLETransport: CBCentralManagerDelegate {
             return
         }
         guard let psm = context.cocPSM else {
-            Log.link.debug("Account advertisement without CoC PSM")
+            if DebugLog.verbose { Log.link.info("Account advertisement without CoC PSM") }
             return
         }
         Log.link.info("Account device found, PSM \(psm, privacy: .public), connecting")

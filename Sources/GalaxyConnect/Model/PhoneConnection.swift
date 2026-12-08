@@ -228,7 +228,7 @@ final class PhoneConnection {
         case .wifi: routeName = "wifi"
         case .bluetooth: routeName = "ble"
         }
-        Log.link.info("RX[\(routeName, privacy: .public)] handler \(packet.handler, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)")
+        if DebugLog.verbose { Log.link.info("RX[\(routeName, privacy: .public)] handler \(packet.handler, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)") }
 
         if packet.handler == CommandPacket.Handler.communication.rawValue, command.id == 1 || command.id == 2,
            command.kind == Command.Kind.request.rawValue, let offer = WifiOffer.parse(command.payload) {
@@ -311,7 +311,7 @@ final class PhoneConnection {
         case .some(.bluetooth): "ble"
         default: readyWifi != nil ? "wifi" : "ble"
         }
-        Log.link.info("TX[\(via, privacy: .public)] handler \(handler.rawValue, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)")
+        if DebugLog.verbose { Log.link.info("TX[\(via, privacy: .public)] handler \(handler.rawValue, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)") }
         switch route {
         case .some(.wifi(let link)) where link.ready:
             link.send(handler, command, context: context)

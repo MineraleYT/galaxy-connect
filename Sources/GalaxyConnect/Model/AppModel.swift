@@ -811,6 +811,10 @@ enum Prefs {
     static let notifyImages = "general.notify.images"
     /// The name this Mac shows to phones and tablets; empty means the Mac's own name.
     static let deviceName = "general.deviceName"
+    /// Shows the app's log in Informazioni. GALAXY_CONNECT_DEBUG=1 turns it on for one run.
+    static let debugMode = "about.debugMode"
+    /// Debug mode also logs every packet exchanged with phones and tablets. GALAXY_CONNECT_DEBUG=2 for one run.
+    static let debugVerbose = "about.debugVerbose"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, files, multiControl,

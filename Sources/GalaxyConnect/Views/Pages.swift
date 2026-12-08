@@ -450,5 +450,118 @@ struct AboutPage: View {
             .font(.rowDetail)
             .foregroundStyle(Theme.faint)
             .padding(.horizontal, 12)
+
+        DebugSection()
+    }
+}
+
+/// Debug mode: a switch, and while it is on the app's log, live.
+private struct DebugSection: View {
+    @State private var debug = DebugLog.shared
+
+    var body: some View {
+        SettingsSection(title: "Debug") {
+            SettingsGroup {
+                SettingsToggleRow("Modalità debug",
+                                  detail: debug.fromEnvironment
+                                    ? "Attivata per questa esecuzione da GALAXY_CONNECT_DEBUG=1."
+                                    : "Mostra qui sotto i messaggi di diagnostica di Galaxy Connect. Password, token e contenuti degli appunti non compaiono mai.",
+                                  isOn: Binding(get: { debug.isEnabled }, set: { debug.enabledInSettings = $0 }),
+                                  disabled: debug.fromEnvironment)
+                if debug.isEnabled {
+                    SettingsToggleRow("Log dettagliato",
+                                      detail: DebugLog.verboseByEnvironment
+                                        ? "Attivato per questa esecuzione da GALAXY_CONNECT_DEBUG=2."
+                                        : "Registra anche ogni pacchetto scambiato con telefoni e tablet e lo stato delle Buds. Molte più righe: utile per i problemi di collegamento.",
+                                      isOn: Binding(get: { DebugLog.verboseByEnvironment || debug.verboseInSettings },
+                                                    set: { debug.verboseInSettings = $0 }),
+                                      disabled: DebugLog.verboseByEnvironment)
+                }
+            }
+            if debug.isEnabled {
+                DebugLogView(debug: debug)
+            }
+        }
+    }
+}
+
+private struct DebugLogView: View {
+    let debug: DebugLog
+    @State private var errorsOnly = false
+
+    private var shown: [DebugLog.Entry] {
+        errorsOnly ? debug.entries.filter { $0.level >= .error } : debug.entries
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Picker("Livello", selection: $errorsOnly) {
+                    Text("Tutto").tag(false)
+                    Text("Solo errori").tag(true)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
+                Text("\(shown.count) righe")
+                    .font(.rowDetail)
+                    .foregroundStyle(Theme.faint)
+                    .monospacedDigit()
+                Spacer()
+                Button("Copia") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(debug.text(minimum: errorsOnly ? .error : .info), forType: .string)
+                }
+                .buttonStyle(OutlineButtonStyle())
+                Button("Esporta…") { export() }
+                    .buttonStyle(OutlineButtonStyle())
+                Button("Svuota") { debug.clear() }
+                    .buttonStyle(OutlineButtonStyle())
+            }
+            .padding(10)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(shown) { entry in
+                        Text(DebugLog.format(entry))
+                            .foregroundStyle(color(entry.level))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .font(.system(size: 11, design: .monospaced))
+                .textSelection(.enabled)
+                .padding(10)
+            }
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .frame(height: 380)
+            .overlay {
+                if shown.isEmpty {
+                    Text(errorsOnly ? "Nessun errore." : "Ancora nessun messaggio.")
+                        .font(.rowDetail)
+                        .foregroundStyle(Theme.faint)
+                }
+            }
+        }
+        .background(Theme.groupFill, in: RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous).strokeBorder(Theme.border))
+    }
+
+    private func color(_ level: DebugLog.Level) -> Color {
+        switch level {
+        case .info: Theme.mutedForeground
+        case .notice: Theme.foreground
+        case .error, .fault: Theme.destructive
+        }
+    }
+
+    private func export() {
+        let panel = NSSavePanel()
+        let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)).replacingOccurrences(of: ":", with: "-")
+        panel.nameFieldStringValue = "GalaxyConnect-log-\(stamp).txt"
+        panel.allowedContentTypes = [.plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? debug.text(minimum: errorsOnly ? .error : .info).write(to: url, atomically: true, encoding: .utf8)
     }
 }
