@@ -69,6 +69,22 @@ TEAM_ID=XXXXXXXXXX APP_PROFILE=path/to/app.provisionprofile bash scripts/build-a
 Without it, Camera share feeds OBS Studio's free virtual camera (install OBS
 and press "Start Virtual Camera" once), or shows a preview window.
 
+### Debug
+
+Turn on **Debug mode** in Informazioni to see the app's log live, then copy or
+export it. To start with it on and the log printed in Terminal:
+
+```sh
+GALAXY_CONNECT_DEBUG=1 "dist/Galaxy Connect.app/Contents/MacOS/GalaxyConnect"
+```
+
+Use `GALAXY_CONNECT_DEBUG=2` (or **Detailed log** in Informazioni) to also log
+every packet exchanged with phones and tablets.
+
+The same messages are in the system log:
+`log show --last 10m --predicate 'subsystem == "io.github.mineraleyt.galaxyconnect"' --info`.
+Anything private (tokens, keys, clipboard contents) shows as `<private>`.
+
 ## Principles
 
 - No feature requires disabling System Integrity Protection or injecting code
