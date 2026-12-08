@@ -3,7 +3,6 @@ import AppKit
 
 struct MainWindow: View {
     @Environment(AppModel.self) private var model
-    @AppStorage(Prefs.appearance) private var appearance = Appearance.system
     @SceneStorage("sidebarVisible") private var sidebarVisible = true
 
     @State private var titleBar = TitleBarMetrics()
@@ -49,7 +48,6 @@ struct MainWindow: View {
             .offset(y: -titleBar.height)
         }
         .background(WindowChrome(metrics: $titleBar))
-        .preferredColorScheme(appearance.colorScheme)
     }
 
     /// Drag the sidebar's edge to resize it; double-click puts it back to the default width.

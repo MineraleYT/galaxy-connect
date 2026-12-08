@@ -79,8 +79,11 @@ struct GeneralPage: View {
 
         SettingsSection(title: "Aspetto") {
             SettingsGroup {
-                SettingsRow("Tema", detail: "Colori della finestra di Galaxy Connect.") {
-                    Picker("Tema", selection: $appearance) {
+                SettingsRow("Tema", detail: "Colori di Galaxy Connect. Sistema segue l'aspetto di macOS.") {
+                    Picker("Tema", selection: Binding(
+                        get: { appearance },
+                        set: { new in ThemeSwitcher.switchTo(new) { appearance = new } }
+                    )) {
                         ForEach(Appearance.allCases) { Text($0.title).tag($0) }
                     }
                     .labelsHidden()
@@ -113,7 +116,10 @@ struct GeneralPage: View {
             }
         }
         .confirmationDialog("Ripristinare le impostazioni?", isPresented: $confirmReset) {
-            Button("Ripristina", role: .destructive) { Prefs.reset() }
+            Button("Ripristina", role: .destructive) {
+                Prefs.reset()
+                ThemeSwitcher.applySaved()
+            }
         } message: {
             Text("Appunti, Buds, notifiche, tema e cronologia tornano ai valori iniziali.")
         }
