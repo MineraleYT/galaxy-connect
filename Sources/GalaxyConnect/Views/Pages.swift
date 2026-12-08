@@ -57,7 +57,10 @@ struct GeneralPage: View {
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 200)
-                        .onSubmit { deviceName = deviceName.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .onSubmit {
+                            deviceName = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                        }
                 }
             }
         }
