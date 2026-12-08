@@ -30,8 +30,13 @@ public struct DeviceResources: Equatable, Sendable {
         /// Feature availability bits, from the top bit down: feature 1, 2, 3
         /// (one role), 3 (other role), 4, 5 ... 10. A Galaxy Tab sends DFE00000.
         public static let availability: UInt32 = 0x0106_0103
+        /// Calls & texts on other devices: the device's id in Samsung's call
+        /// service (CMC). The panel's "Calls" switch acts on the device with this id.
+        public static let cmcDeviceID: UInt32 = 0x0106_0104
         public static let updatability: UInt32 = 0x0106_0105
-        public static let secondScreenRole: UInt32 = 0x0106_0106
+        /// Storage share roles this device supports (bit 0 and bit 1); 0 lets
+        /// the panel derive them from the device type. Galaxy devices send 3.
+        public static let storageShareRole: UInt32 = 0x0106_0106
         public static let supportsFamily: UInt32 = 0x0106_0107
         /// Continuity service version code (a Long).
         public static let appVersion: UInt32 = 0x0106_0001
@@ -70,7 +75,7 @@ public struct DeviceResources: Equatable, Sendable {
             Attribute.continuityVersion: .int(0),
             Attribute.availability: .int(Int32(bitPattern: availabilityBits(features))),
             Attribute.updatability: .int(0),
-            Attribute.secondScreenRole: .int(0),
+            Attribute.storageShareRole: .int(0),
             Attribute.supportsFamily: .int(1),
             Attribute.appVersion: .long(130_703_844),
             Attribute.oneUIVersion: .int(180_000),

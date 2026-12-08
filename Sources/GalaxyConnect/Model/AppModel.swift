@@ -682,6 +682,9 @@ final class AppModel {
         if request.feature == MyDeviceCommand.Feature.cameraShare.rawValue {
             return await handleCameraShareRequest(on: request.on, from: connection)
         }
+        if request.feature == MyDeviceCommand.Feature.secondScreen.rawValue {
+            return await handleSecondScreenRequest(on: request.on, from: connection)
+        }
         guard request.feature == MyDeviceCommand.Feature.multiControl.rawValue else { return false }
         guard request.on else {
             disconnectMultiControl()
@@ -698,6 +701,29 @@ final class AppModel {
             }
         }
         return false
+    }
+
+    /// "Secondo schermo" tapped under this Mac in a tablet's "My devices" panel.
+    private func handleSecondScreenRequest(on: Bool, from connection: PhoneConnection) async -> Bool {
+        guard let (tablet, _) = self.connection(kind: .tablet), tablet === connection else {
+            Log.link.info("Second screen request from a device that is not the connected tablet")
+            return false
+        }
+        guard on else {
+            stopSecondScreen()
+            return true
+        }
+        switch secondScreen {
+        case .starting, .streaming: return true
+        case .off, .failed: requestSecondScreen()
+        }
+        // requestSecondScreen fails at once when adb or the cable is missing;
+        // otherwise the tablet shows its own progress while we stream.
+        if case .failed(let reason) = secondScreen {
+            Log.link.info("Second screen request from the tablet failed: \(reason, privacy: .public)")
+            return false
+        }
+        return true
     }
 
     /// "Condivisione fotocamera" switched on the phone for this Mac.

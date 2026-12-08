@@ -73,7 +73,9 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
   `1601` P2P, `1603` NAN, `1607` SoftAP, `1608` TDLS, `1609` TDLS enabled.
 - `0105000B` supported remote media request types: bit 1 photo, bit 4 document scan.
 - `0105xxxx` others: session eligibility flags (`0007`/`0008` gate some session types).
-- `0106xxxx` continuity: `0103` feature availability bits (see `DeviceResources`).
+- `0106xxxx` continuity: `0103` feature availability bits (see `DeviceResources`),
+  `0104` the device's id in Samsung's call service (CMC), `0105` updatability,
+  `0106` Storage share roles, `0107` family support.
 - `0306` Camera share entry: present on tablets too, but tablets are guests only
   (`CSServiceGuest`): they refuse app 6 with code 4, no host listener.
 - No battery attribute: the battery comes only from the Auto Hotspot status
@@ -96,3 +98,21 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 Same data channel as clipboard images (handler 100 command 2, Mac listens) with
 `HI` 10; frames carry handler 10 commands (field 1) and 100 KB chunks (field 2).
 The device names files `TEMP<number>` (photos) or `remoteMediaScan.txt` (text scans).
+
+### "My devices" panel (`com.samsung.android.mydevice`)
+
+The panel builds a device's feature list from its availability bits (`0106 0103`,
+bit `0x80000000 >> n` for feature n, Multi Control at n = 1), its app data in the
+context (bit set = feature on) and per-type rules. For a PC (type 5):
+
+| Feature | Shown |
+|---|---|
+| 2 Multi Control | phone and tablet |
+| 5 Camera share, 6 Storage share | never before a session runs: the PC starts them |
+| 7 Calls, 8 Texts | phone: a switch that acts on the CMC device named by `0106 0104` |
+| 9 Second screen | tablet: tapping it sends handler 11 command 2 `[9, seq, 1]` |
+
+Feature 9 is declared when adb is installed and starts Second screen like the
+Mac's own switch. Features 7/8 are not declared: the switch changes the device's
+activation on Samsung's server, and this Mac enrolls only while calls are on.
+

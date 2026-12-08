@@ -4,6 +4,12 @@ import Foundation
 /// a continuity feature on or off (e.g. feature 2, Multi Control, when the
 /// user drags the Mac onto the circle or flips its switch).
 ///
+/// The panel lists a feature for this Mac only if its bit is set in our
+/// resources (`DeviceResources.Attribute.availability`) and the device's own
+/// rules allow it for a PC: Multi Control on phones and tablets, Second screen
+/// on tablets. Camera share (5) and Storage share (6) are never offered to a PC
+/// there before a session runs, since the PC starts those.
+///
 /// Command 2 request: `[feature] [sequence] [value]`, value 1 = on, 0 = off.
 /// Response: `[feature] [sequence] [value] [result] [reason]`, result 1 = done,
 /// 2 = failed.
@@ -14,6 +20,8 @@ public enum MyDeviceCommand {
     public enum Feature: UInt8, Sendable {
         case multiControl = 2
         case cameraShare = 5
+        /// Sent by a tablet when "Second screen" is tapped under this Mac.
+        case secondScreen = 9
     }
 
     public struct Request: Equatable, Sendable {

@@ -57,9 +57,11 @@ final class USBWatcher {
         onChange?(now)
     }
 
+    /// USB matching ignores a vendor id given without a product id (the USB
+    /// family's own matching rules), so the vendor goes in `IOPropertyMatch`.
     private static func matching() -> CFDictionary {
         let dictionary = IOServiceMatching("IOUSBHostDevice") as NSMutableDictionary
-        dictionary[kUSBVendorID] = samsungVendorID
+        dictionary[kIOPropertyMatchKey] = [kUSBVendorID: samsungVendorID]
         return dictionary
     }
 }
