@@ -178,6 +178,7 @@ final class AppModel {
     private(set) var storageDeviceID: String?
     private(set) var multiControlDeviceID: String?
     var hotspot: HotspotState = .idle
+    var remoteMedia: RemoteMediaState = .idle
     var storage: StorageShareController.State = .idle
     var multiControl: MultiControlController.State = .off
     var cameraShare: CameraShareController.State = .off
@@ -197,6 +198,23 @@ final class AppModel {
         didSet { UserDefaults.standard.set(budsAutoSwitch, forKey: Prefs.budsSwitch); applyBuds() }
     }
     var selectedBuds: BudsController.Buds? { pairedBuds.first { $0.id == budsID } ?? pairedBuds.first }
+
+    /// A photo or document scan taken on a device for this Mac.
+    enum RemoteMediaState: Equatable {
+        case idle
+        /// Asked; the device has not opened its camera yet.
+        case requesting(RemoteMedia.Kind, deviceID: String)
+        /// The camera is open on the device: the user takes the picture there.
+        case waiting(RemoteMedia.Kind, deviceID: String)
+        case failed(String)
+
+        var deviceID: String? {
+            switch self {
+            case .requesting(_, let id), .waiting(_, let id): id
+            case .idle, .failed: nil
+            }
+        }
+    }
 
     enum HotspotState: Equatable {
         case idle
@@ -303,6 +321,15 @@ final class AppModel {
         return (device.id, connection)
     }
 
+    #if DEBUG
+    /// Research hooks (Research/DebugHooks.swift): the connection to the first device of `kind`.
+    func researchConnection(kind: Device.Kind) -> PhoneConnection? {
+        devices.first { $0.kind == kind }.flatMap { connections[$0.id] }
+    }
+
+    var researchConnections: [PhoneConnection] { Array(connections.values) }
+    #endif
+
     /// The connection to the first connected device of `kind`, else any of that kind.
     private func connection(kind: Device.Kind) -> (PhoneConnection, Bool)? {
         let candidates = devices.filter { $0.kind == kind }.compactMap { device in connections[device.id].map { (device.id, $0) } }
@@ -312,6 +339,7 @@ final class AppModel {
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private let joiner = HotspotJoiner()
     @ObservationIgnored private var hotspotTask: Task<Void, Never>?
+    @ObservationIgnored private var remoteMediaTimeout: Task<Void, Never>?
     @ObservationIgnored private let buds = BudsController()
     @ObservationIgnored private let storageShare = StorageShareController()
     @ObservationIgnored private let multi = MultiControlController()
@@ -336,24 +364,7 @@ final class AppModel {
         }
         Task { await restore() }
         #if DEBUG
-        // Development hook: distributed notification starts Second screen.
-        // Debug builds only: any process on the Mac can post these.
-        DistributedNotificationCenter.default().addObserver(forName: .init("io.github.mineraleyt.galaxyconnect.debug.secondScreen"),
-                                                            object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.requestSecondScreen() }
-        }
-        DistributedNotificationCenter.default().addObserver(forName: .init("io.github.mineraleyt.galaxyconnect.debug.secondScreenStop"),
-                                                            object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.stopSecondScreen() }
-        }
-        DistributedNotificationCenter.default().addObserver(forName: .init("io.github.mineraleyt.galaxyconnect.debug.camera"),
-                                                            object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.startCameraShare() }
-        }
-        DistributedNotificationCenter.default().addObserver(forName: .init("io.github.mineraleyt.galaxyconnect.debug.cameraStop"),
-                                                            object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.stopCameraShare() }
-        }
+        installDebugHooks()
         #endif
         refreshBuds()
         watchPasteboard()
@@ -620,6 +631,7 @@ final class AppModel {
         let id = device.id
         let connection = PhoneConnection(profile: profile, target: try? BluetoothAddress(id))
         connection.hostsPresence = hostsPresence
+        connection.logTag = device.kind.rawValue
         connection.onState = { [weak self] state in
             guard let self else { return }
             let link: Link = switch state {
@@ -647,6 +659,7 @@ final class AppModel {
         }
         connection.onHotspot = { [weak self] credentials in self?.joinHotspot(credentials) }
         let source = device.name
+        connection.onRemoteMedia = { [weak self] update in self?.handleRemoteMedia(update, from: id, source: source) }
         connection.onImage = { [weak self] data, name in
             self?.remember(ClipItem(content: .image(data, name: name), source: source))
             if UserDefaults.standard.bool(forKey: Prefs.notifyImages) {
@@ -743,6 +756,83 @@ final class AppModel {
             remember(ClipItem(content: .text(text, html: pasteboard.string(forType: .html)), source: nil))
         } else if let (data, name) = PhoneConnection.pasteboardImage(pasteboard) {
             remember(ClipItem(content: .image(data, name: name), source: nil))
+        }
+    }
+
+    // MARK: Remote media
+
+    /// Asks `device` to take a photo or scan a document; the result lands in the
+    /// clipboard and in Downloads.
+    func takeRemoteMedia(_ kind: RemoteMedia.Kind, on device: Device) {
+        if let current = remoteMedia.deviceID { connections[current]?.cancelRemoteMedia() }
+        guard let (id, connection) = liveConnection(device), connection.requestRemoteMedia(kind) else {
+            remoteMedia = .failed(String(localized: "Il dispositivo non è collegato."))
+            return
+        }
+        remoteMedia = .requesting(kind, deviceID: id)
+        remoteMediaTimeout?.cancel()
+        remoteMediaTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            guard let self, !Task.isCancelled, case .requesting = self.remoteMedia else { return }
+            self.connections[id]?.cancelRemoteMedia()
+            self.remoteMedia = .failed(String(localized: "Il dispositivo non ha risposto. Sbloccalo e riprova."))
+        }
+    }
+
+    func cancelRemoteMedia() {
+        remoteMediaTimeout?.cancel()
+        if let id = remoteMedia.deviceID { connections[id]?.cancelRemoteMedia() }
+        remoteMedia = .idle
+    }
+
+    private func handleRemoteMedia(_ update: PhoneConnection.RemoteMediaUpdate, from id: String, source: String) {
+        guard remoteMedia.deviceID == id else { return }
+        switch update {
+        case .cameraOpen:
+            remoteMediaTimeout?.cancel()
+            if case .requesting(let kind, _) = remoteMedia { remoteMedia = .waiting(kind, deviceID: id) }
+        case .file(let data, let original):
+            let kind: RemoteMedia.Kind = if case .waiting(.documentScan, _) = remoteMedia { .documentScan } else { .photo }
+            let name = RemoteMedia.fileName(for: data, original: original, kind: kind)
+            let isImage = NSImage(data: data) != nil
+            if isImage { remember(ClipItem(content: .image(data, name: name), source: source)) }
+            let saved = Self.saveToDownloads(data, name: name)
+            let body: String = switch (isImage, saved) {
+            case (true, .some(let url)): String(localized: "Negli appunti e in Download (\(url.lastPathComponent)).")
+            case (true, nil): String(localized: "È negli appunti: incollala con ⌘V.")
+            case (false, .some(let url)): String(localized: "Salvata in Download (\(url.lastPathComponent)).")
+            case (false, nil): String(localized: "Non è stato possibile salvarla.")
+            }
+            let title = kind == .documentScan ? String(localized: "Scansione da \(source)") : String(localized: "Foto da \(source)")
+            Notifier.post(title: title, body: body)
+        case .text(let text):
+            remember(ClipItem(content: .text(text, html: nil), source: source))
+            Notifier.post(title: String(localized: "Testo da \(source)"), body: String(localized: "È negli appunti: incollalo con ⌘V."))
+        case .done:
+            remoteMedia = .idle
+        case .failed(let reason):
+            remoteMediaTimeout?.cancel()
+            remoteMedia = .failed(reason)
+            Notifier.post(title: source, body: reason)
+        }
+    }
+
+    /// Writes into ~/Downloads without replacing an existing file.
+    private static func saveToDownloads(_ data: Data, name: String) -> URL? {
+        guard let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else { return nil }
+        let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        var url = folder.appending(path: name)
+        var index = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            url = folder.appending(path: ext.isEmpty ? "\(base) \(index)" : "\(base) \(index).\(ext)")
+            index += 1
+        }
+        do {
+            try data.write(to: url, options: .withoutOverwriting)
+            return url
+        } catch {
+            Log.link.error("Remote media not saved: \(error.localizedDescription, privacy: .public)")
+            return nil
         }
     }
 

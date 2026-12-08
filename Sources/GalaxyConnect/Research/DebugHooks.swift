@@ -1,0 +1,52 @@
+#if DEBUG
+import Foundation
+import GalaxyCore
+
+/// Development hooks: distributed notifications that drive the app from the
+/// command line (debug builds only; any process on the Mac can post these).
+/// Name `io.github.mineraleyt.galaxyconnect.debug.<hook>`, optional string object.
+/// See Research/README.md for a small poster.
+extension AppModel {
+    func installDebugHooks() {
+        observe("secondScreen") { model, _ in model.requestSecondScreen() }
+        observe("secondScreenStop") { model, _ in model.stopSecondScreen() }
+        // Object "tablet" picks the tablet, else the preferred device.
+        observe("camera") { model, object in
+            let kind = object.flatMap(Device.Kind.init(rawValue:))
+            model.startCameraShare(on: kind.flatMap { kind in model.devices.first { $0.kind == kind } })
+        }
+        observe("cameraStop") { model, _ in model.stopCameraShare() }
+        // Saves every device's resource tree under ~/Library/Logs/GalaxyConnect.
+        observe("dumpResources") { model, _ in model.researchConnections.forEach { $0.requestResources() } }
+        // Object "<kind>:<type>": "phone:1" photo, "phone:4" document scan, "phone:0" cancel.
+        observe("remoteMedia") { model, object in
+            let parts = (object ?? "phone:1").split(separator: ":")
+            let kind = Device.Kind(rawValue: String(parts.first ?? "phone")) ?? .phone
+            let type = parts.count > 1 ? Int(parts[1]) ?? 1 : 1
+            guard let device = model.devices.first(where: { $0.kind == kind }) else { return }
+            if let media = RemoteMedia.Kind(rawValue: type) { model.takeRemoteMedia(media, on: device) } else { model.cancelRemoteMedia() }
+        }
+        // Object "<kind>:<handler>:<command>:<kind 1|2|3>:<hex payload>", e.g. "phone:3:1:1:02"
+        // (Handoff GET_DATA for Samsung Notes). Both directions land in research-<kind>.log.
+        observe("rawCommand") { model, object in
+            let parts = (object ?? "").split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 5, let device = Device.Kind(rawValue: parts[0]), let handler = UInt64(parts[1]),
+                  let command = UInt64(parts[2]), let kind = UInt64(parts[3]).flatMap(Command.Kind.init(rawValue:)) else { return }
+            let hex = Array(parts[4].filter(\.isHexDigit))
+            let payload = Data(stride(from: 0, to: hex.count - 1, by: 2).compactMap { UInt8(String(hex[$0...$0 + 1]), radix: 16) })
+            model.researchConnection(kind: device)?.sendRaw(handler: handler, command: command, kind: kind, payload: payload)
+        }
+    }
+
+    private func observe(_ hook: String, _ action: @escaping @MainActor (AppModel, String?) -> Void) {
+        DistributedNotificationCenter.default().addObserver(forName: .init("io.github.mineraleyt.galaxyconnect.debug.\(hook)"),
+                                                            object: nil, queue: .main) { [weak self] note in
+            let object = note.object as? String
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                action(self, object)
+            }
+        }
+    }
+}
+#endif

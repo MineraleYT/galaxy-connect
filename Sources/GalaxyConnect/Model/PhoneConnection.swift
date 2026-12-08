@@ -31,6 +31,17 @@ final class PhoneConnection {
     var onForeignLink: ((CommandLink, BluetoothAddress) -> Void)?
     /// Only one connection announces the Mac on the LAN (all devices find the same Mac).
     var hostsPresence = true
+    /// Which device this is in the logs (its kind, e.g. "phone" or "tablet"): never its name or address.
+    var logTag = "device" {
+        didSet {
+            #if DEBUG
+            research.tag = logTag
+            #endif
+        }
+    }
+    #if DEBUG
+    let research = ResearchRecorder()
+    #endif
     /// The connected device's Wi-Fi address, from its offers in this session.
     private(set) var peerIP: String?
 
@@ -189,7 +200,11 @@ final class PhoneConnection {
                 transport?.close(String(describing: error))
             }
         case .advertisement(let context):
-            guard session != nil, clipboardEnabled else { return }
+            guard session != nil else { return }
+            #if DEBUG
+            research.observe(advertisement: context)
+            #endif
+            guard clipboardEnabled else { return }
             perform((try? engine.observed(advertisement: context)) ?? [], via: nil)
         case .closed(let reason):
             teardown()
@@ -228,7 +243,7 @@ final class PhoneConnection {
         case .wifi: routeName = "wifi"
         case .bluetooth: routeName = "ble"
         }
-        if DebugLog.verbose { Log.link.info("RX[\(routeName, privacy: .public)] handler \(packet.handler, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)") }
+        if DebugLog.verbose { Log.link.info("RX[\(self.logTag, privacy: .public)/\(routeName, privacy: .public)] handler \(packet.handler, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)") }
 
         if packet.handler == CommandPacket.Handler.communication.rawValue, command.id == 1 || command.id == 2,
            command.kind == Command.Kind.request.rawValue, let offer = WifiOffer.parse(command.payload) {
@@ -268,6 +283,13 @@ final class PhoneConnection {
             let pending = featureReply
             featureReply = nil
             pending?.resume(returning: accepted)
+            return
+        }
+        #if DEBUG
+        if research.observe(packet, command, fingerprint: profile.accountFingerprint) { return }
+        #endif
+        if packet.handler == RemoteMedia.handler {
+            if let event = RemoteMedia.parse(handler: packet.handler, command: command) { handleRemoteMedia(event, via: route) }
             return
         }
         if packet.handler == DeviceResources.handler {
@@ -311,7 +333,7 @@ final class PhoneConnection {
         case .some(.bluetooth): "ble"
         default: readyWifi != nil ? "wifi" : "ble"
         }
-        if DebugLog.verbose { Log.link.info("TX[\(via, privacy: .public)] handler \(handler.rawValue, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)") }
+        if DebugLog.verbose { Log.link.info("TX[\(self.logTag, privacy: .public)/\(via, privacy: .public)] handler \(handler.rawValue, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)") }
         switch route {
         case .some(.wifi(let link)) where link.ready:
             link.send(handler, command, context: context)
@@ -340,6 +362,107 @@ final class PhoneConnection {
                                               deviceName: MacName.current, mcfID: String(id), usb: usb))
         return true
     }
+
+    // MARK: Remote media (photo or document scan taken on the device)
+
+    enum RemoteMediaUpdate {
+        /// The device opened its camera: the user takes the picture there.
+        case cameraOpen
+        case file(Data, name: String)
+        /// A document scan returned as text, already on the clipboard.
+        case text(String)
+        /// Every file arrived.
+        case done
+        case failed(String)
+    }
+
+    var onRemoteMedia: ((RemoteMediaUpdate) -> Void)?
+    private var mediaRequest: (id: Int, kind: RemoteMedia.Kind)?
+    private var mediaFilesReceived = 0
+
+    /// Asks the device to take a photo or scan a document. Progress arrives through `onRemoteMedia`.
+    @discardableResult
+    func requestRemoteMedia(_ kind: RemoteMedia.Kind) -> Bool {
+        guard session != nil else { return false }
+        if let previous = mediaRequest { send(.remoteMedia, RemoteMedia.cancel(id: previous.id)) }
+        let id = Int.random(in: 1...30_000)
+        mediaRequest = (id, kind)
+        mediaFilesReceived = 0
+        Log.link.info("Remote media: asking for kind \(kind.rawValue, privacy: .public)")
+        send(.remoteMedia, RemoteMedia.request(id: id, kind: kind))
+        return true
+    }
+
+    func cancelRemoteMedia() {
+        guard let request = mediaRequest else { return }
+        send(.remoteMedia, RemoteMedia.cancel(id: request.id))
+        imageChannel?.stopMedia()
+        mediaRequest = nil
+    }
+
+    private func handleRemoteMedia(_ event: RemoteMedia.Event, via route: Route) {
+        Log.link.info("Remote media: \(String(describing: event), privacy: .public)")
+        guard let request = mediaRequest else { return }
+        switch event {
+        case .answer(code: RemoteMedia.Code.accepted):
+            onRemoteMedia?(.cameraOpen)
+            openMediaChannel()
+        case .answer(let code):
+            failRemoteMedia(RemoteMedia.reason(code))
+        case .media(code: RemoteMedia.Code.mediaReady, let files) where !files.isEmpty:
+            send(.remoteMedia, RemoteMedia.ready(id: request.id, kind: request.kind), via: route)
+        case .media(let code, _):
+            failRemoteMedia(RemoteMedia.reason(code))
+        case .cancelled:
+            break
+        }
+    }
+
+    private func failRemoteMedia(_ reason: String) {
+        guard mediaRequest != nil else { return }
+        mediaRequest = nil
+        imageChannel?.stopMedia()
+        onRemoteMedia?(.failed(reason))
+    }
+
+    /// The channel the device sends its photo or scan on (handler 10 data channel).
+    private func openMediaChannel() {
+        let channel = dataChannel()
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let port = try await channel.port()
+                let networks = self.advertisedNetworks()
+                guard !networks.isEmpty else {
+                    self.failRemoteMedia(String(localized: "Il Mac non è collegato a una rete: la foto arriva via Wi-Fi."))
+                    return
+                }
+                let name = ClipboardData.channelName()
+                channel.expectMedia(name: name)
+                self.send(.communication, try ClipboardData.channelRequest(local: self.profile.localAddress, name: name, networks: networks,
+                                                                           port: port, handler: RemoteMedia.handler))
+            } catch {
+                self.failRemoteMedia(String(localized: "Impossibile ricevere la foto: \(error.localizedDescription)"))
+            }
+        }
+    }
+
+    #if DEBUG
+    // MARK: Research hooks (Research/README.md)
+
+    /// Asks the device for its whole resource tree; `research` saves the answer.
+    func requestResources() {
+        guard session != nil else { return }
+        send(.resources, Command(id: 1, kind: .request, payload: Data()))
+    }
+
+    /// Sends any command on a handler the device registers (`debug.rawCommand`).
+    func sendRaw(handler: UInt64, command: UInt64, kind: Command.Kind, payload: Data) {
+        guard session != nil, let target = CommandPacket.Handler(rawValue: handler) else { return }
+        research.sent(handler: handler, command: command, kind: kind, payload: payload)
+        send(target, Command(id: command, kind: kind, payload: payload))
+    }
+    #endif
 
     /// Asks the phone to turn on its hotspot. The answer arrives through `onHotspot`.
     @discardableResult
@@ -379,6 +502,9 @@ final class PhoneConnection {
     private func didConnect() {
         startPresence()
         perform(ClipboardEngine.opening, via: .bluetooth)
+        #if DEBUG
+        if ResearchRecorder.dumpResources { requestResources() }
+        #endif
         // Status replies carry the phone battery; refresh every few minutes.
         send(.sdkClient, AutoHotspot.statusRequest())
         statusTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
@@ -637,13 +763,44 @@ final class PhoneConnection {
         return rep.pixelsWide <= 16_384 && rep.pixelsHigh <= 16_384 && rep.pixelsWide * rep.pixelsHigh <= 40_000_000
     }
 
+    /// The listener the phone connects to for images and remote media.
+    private func dataChannel() -> ImageChannel {
+        if let imageChannel { return imageChannel }
+        let channel = ImageChannel(profile: profile)
+        channel.onImage = { [weak self] data, name in self?.deliverImage(data, name: name) }
+        channel.onMedia = { [weak self] data, name in
+            guard let self, self.mediaRequest != nil else { return }
+            self.mediaFilesReceived += 1
+            // Photos and image scans also go to the clipboard (and its history), like a copied image.
+            if let text = RemoteMedia.text(data, name: name) {
+                // Document scan returned as text (OCR): paste it directly.
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setString(text, forType: .string)
+                self.lastChangeCount = pasteboard.changeCount
+                PasteboardWrites.record(pasteboard.changeCount)
+                self.onRemoteMedia?(.text(text))
+                return
+            }
+            if NSImage(data: data) != nil { self.deliverImage(data, name: name, report: false) }
+            self.onRemoteMedia?(.file(data, name: name))
+        }
+        channel.onMediaEnd = { [weak self] error in
+            guard let self, self.mediaRequest != nil else { return }
+            if let error, self.mediaFilesReceived == 0 {
+                self.failRemoteMedia(String(localized: "La foto non è arrivata: \(error)"))
+            } else {
+                self.mediaRequest = nil
+                self.onRemoteMedia?(.done)
+            }
+        }
+        imageChannel = channel
+        return channel
+    }
+
     /// Asks the phone to connect to our image listener over Wi-Fi.
     private func openImageChannel(sequence: UInt8, via route: Route?) {
-        let channel = imageChannel ?? ImageChannel(profile: profile)
-        if imageChannel == nil {
-            channel.onImage = { [weak self] data, name in self?.deliverImage(data, name: name) }
-            imageChannel = channel
-        }
+        let channel = dataChannel()
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -664,7 +821,8 @@ final class PhoneConnection {
         }
     }
 
-    private func deliverImage(_ data: Data, name: String) {
+    /// `report` false: the caller announces the image itself (remote media).
+    private func deliverImage(_ data: Data, name: String, report: Bool = true) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         if let image = NSImage(data: data) { pasteboard.writeObjects([image]) }
@@ -678,7 +836,7 @@ final class PhoneConnection {
         if let type { pasteboard.setData(data, forType: type) }
         lastChangeCount = pasteboard.changeCount
         PasteboardWrites.record(pasteboard.changeCount)
-        onImage?(data, name)
+        if report { onImage?(data, name) }
     }
 
     private func perform(_ outputs: [ClipboardEngine.Output], via route: Route?) {
