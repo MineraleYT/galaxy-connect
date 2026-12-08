@@ -147,6 +147,8 @@ struct ClipItem: Identifiable {
 @Observable
 final class AppModel {
     enum Account: Equatable {
+        /// Reading the saved account from the Keychain at launch (macOS may be asking for the password).
+        case loading
         case signedOut
         case signingIn(String)
         case signedIn(login: String)
@@ -159,7 +161,8 @@ final class AppModel {
         case waiting(String)
     }
 
-    var account: Account = .signedOut
+    var account: Account = .loading
+    var isSignedIn: Bool { if case .signedIn = account { true } else { false } }
     var accountError: String?
     var devices: [Device] = []
     /// Clipboard history across all devices, this Mac included. Newest first.
@@ -492,14 +495,22 @@ final class AppModel {
     // MARK: Account
 
     private func restore() async {
-        guard let login = await samsung.signedInLogin() else { return }
+        // Keychain reads run off the main thread: while macOS asks for the login
+        // password (after every update of an ad-hoc signed build) the window stays usable.
+        guard let login = await samsung.signedInLogin() else {
+            if account == .loading { account = .signedOut }
+            return
+        }
+        // Still "loading" until the device list is read too (a second Keychain item,
+        // possibly a second password prompt): otherwise the window says there are no devices.
+        let saved = await Task.detached(priority: .userInitiated, operation: { ProfileStore.load() }).value
         account = .signedIn(login: login)
-        if let saved = ProfileStore.load() { apply(saved) }
+        if let saved { apply(saved) }
         // Renew keys and the device list in the background.
         guard let address = MacBluetooth.address() else { return }
         do {
             let fresh = try await samsung.refresh(bluetoothAddress: address)
-            try? ProfileStore.save(fresh)
+            await Task.detached(priority: .utility) { try? ProfileStore.save(fresh) }.value
             if fresh != profile { apply(fresh) }
         } catch {
             if profile == nil { accountError = String(describing: error) }

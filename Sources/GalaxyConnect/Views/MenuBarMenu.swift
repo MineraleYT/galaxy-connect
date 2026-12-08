@@ -9,7 +9,7 @@ struct MenuBarMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if model.devices.isEmpty {
-                Text(model.account == .signedOut ? "Accedi per collegare il telefono" : "Nessun telefono")
+                Text(model.account == .loading ? "Carico l'account…" : model.account == .signedOut ? "Accedi per collegare il telefono" : "Nessun telefono")
                     .menuLabel()
             } else {
                 Text("Dispositivi").menuLabel()

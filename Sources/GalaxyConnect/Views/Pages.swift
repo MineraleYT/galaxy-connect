@@ -18,6 +18,10 @@ struct GeneralPage: View {
         SettingsSection(title: "Account Samsung") {
             SettingsGroup {
                 switch model.account {
+                case .loading:
+                    SettingsRow("Carico l'account…", detail: "Se macOS chiede la password del Portachiavi, consenti l'accesso a Galaxy Connect.") {
+                        ProgressView().controlSize(.small)
+                    }
                 case .signedOut:
                     SettingsRow("Accedi con Samsung",
                                 detail: "Serve per riconoscere i tuoi dispositivi Galaxy. La password la inserisci solo sulla pagina di Samsung.") {
@@ -247,7 +251,7 @@ struct CallsPage: View {
                             .toggleStyle(.switch)
                             .controlSize(.small)
                             .tint(Theme.primary)
-                            .disabled(model.account == .signedOut && !calls.isOn && !calls.isRunning)
+                            .disabled(!model.isSignedIn && !calls.isOn && !calls.isRunning)
                         }
                     }
                 }
@@ -398,6 +402,19 @@ struct NoDeviceView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        if model.account == .loading {
+            ContentUnavailableView {
+                Label { Text("Carico l'account…") } icon: { ProgressView() }
+            } description: {
+                Text("Se macOS chiede la password del Portachiavi, consenti l'accesso a Galaxy Connect.")
+            }
+            .frame(maxWidth: .infinity, minHeight: 320)
+        } else {
+            noDevice
+        }
+    }
+
+    private var noDevice: some View {
         ContentUnavailableView {
             Label("Nessun telefono", systemImage: "iphone.slash")
         } description: {
