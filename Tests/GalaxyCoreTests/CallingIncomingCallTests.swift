@@ -114,7 +114,8 @@ import Testing
         _ = try call.accept(localIP: "192.0.2.10", port: 50000)
         server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
         server.inject(try request("BYE", cseq: 11, toTag: tag, branch: "bye"))
-        await waitFor { call.isOver }
+        // Responses go out through the dispatcher's async outbox: wait for the 200 itself, not just the state.
+        await waitFor { call.isOver && !self.responses(server, "BYE").isEmpty }
         #expect(call.state == .ended(.remoteHangup))
         #expect(responses(server, "BYE").map(\.status) == [200])
         #expect(recorder.media.last == .stop)
@@ -149,7 +150,7 @@ import Testing
         await waitFor { call.state == .active }
 
         server.inject(try request("INVITE", cseq: 11, toTag: tag, branch: "hold", body: offer(direction: "sendonly")))
-        await waitFor { call.onHold }
+        await waitFor { call.onHold && self.responses(server, "INVITE").contains { $0.status == 200 && $0.cseq?.number == 11 } }
         let held = try #require(responses(server, "INVITE").last { $0.status == 200 && $0.cseq?.number == 11 })
         let heldSDP = try SDP.parse(try #require(held.bodyText))
         #expect(heldSDP.direction == "recvonly" && heldSDP.cryptos.first?.key == plan.outboundKey && heldSDP.sessionVersion == 2)
@@ -174,7 +175,7 @@ import Testing
         server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
         let moved = offer().replacingOccurrences(of: "203.0.113.5", with: "203.0.113.9")
         server.inject(try request("UPDATE", cseq: 11, toTag: tag, branch: "upd", body: moved))
-        await waitFor { recorder.media.count == 2 }
+        await waitFor { recorder.media.count == 2 && !self.responses(server, "UPDATE").isEmpty }
         guard case .replace(let updated) = recorder.media.last else { Issue.record("no replace"); return }
         #expect(updated.remoteIP == "203.0.113.9" && updated.outboundKey == plan.outboundKey)
         let ok = try #require(responses(server, "UPDATE").first)
@@ -187,7 +188,7 @@ import Testing
         let (server, registrar, recorder) = try await setUp()
         let (call, tag) = try await ringing(server, registrar)
         server.inject(try request("CANCEL", cseq: 10, toTag: "", branch: "a"))
-        await waitFor { call.isOver }
+        await waitFor { call.isOver && self.responses(server, "INVITE").contains { $0.status == 487 } }
         #expect(call.state == .ended(.cancelled))
         #expect(responses(server, "CANCEL").map(\.status) == [200])
         #expect(responses(server, "INVITE").last?.status == 487 && responses(server, "INVITE").last?.tag(of: "to") == tag)
