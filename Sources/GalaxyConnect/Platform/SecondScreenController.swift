@@ -708,7 +708,13 @@ enum ADBBridge {
         return String(output[range].dropFirst(5))
     }
 
-    private static func run(_ path: String, _ arguments: [String]) async -> (Int32, String) {
+    /// Runs adb and returns its exit status and output; -1 if it cannot start
+    /// or takes longer than `timeout` (it is then killed).
+    ///
+    /// Completion comes from `terminationHandler` and the end of stdout, never
+    /// from `waitUntilExit()`: on a background thread that call sometimes kept
+    /// waiting after adb had exited, freezing Second screen in "starting".
+    private static func run(_ path: String, _ arguments: [String], timeout: Duration = .seconds(30)) async -> (Int32, String) {
         await withCheckedContinuation { continuation in
             let process = Process()
             let pipe = Pipe()
@@ -716,17 +722,43 @@ enum ADBBridge {
             process.arguments = arguments
             process.standardOutput = pipe
             process.standardError = FileHandle.nullDevice
+            let result = RunResult(continuation)
+            let exited = DispatchSemaphore(value: 0)
+            process.terminationHandler = { _ in exited.signal() }
             do { try process.run() } catch {
-                continuation.resume(returning: (-1, ""))
+                result.finish(-1, Data())
                 return
             }
             // Drain stdout while the process runs: reading only after it exits
             // deadlocks once the output fills the pipe buffer (64 KB).
             DispatchQueue.global(qos: .userInitiated).async {
                 let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                continuation.resume(returning: (process.terminationStatus, String(decoding: data, as: UTF8.self)))
+                exited.wait()
+                result.finish(process.terminationStatus, data)
+            }
+            let seconds = Double(timeout.components.seconds)
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+                guard process.isRunning else { return }
+                Log.link.error("Second screen: adb \(arguments.first ?? "", privacy: .public) timed out")
+                process.terminate()
+                result.finish(-1, Data())
             }
         }
+    }
+}
+
+/// Resumes a `run` continuation exactly once.
+private final class RunResult: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<(Int32, String), Never>?
+
+    init(_ continuation: CheckedContinuation<(Int32, String), Never>) { self.continuation = continuation }
+
+    func finish(_ status: Int32, _ data: Data) {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(returning: (status, String(decoding: data, as: UTF8.self)))
     }
 }

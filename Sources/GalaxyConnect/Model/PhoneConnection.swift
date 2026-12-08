@@ -109,15 +109,22 @@ final class PhoneConnection {
     /// Experiment: also connect to phone addresses on other (routed) private subnets.
     private var allowRouted: Bool { UserDefaults.standard.object(forKey: "experimental.routedLAN") as? Bool ?? true }
 
-    /// Features (1...10) this Mac declares to the phone's "My devices" panel.
-    /// Override with `defaults write <bundle> experimental.continuityFeatures -array 2 5`.
-    static let defaultFeatures: Set<Int> = [2]
+    /// Features (1...10) this Mac declares to the phone's "My devices" panel:
+    /// Multi Control, and Second screen (shown on tablets) when adb is installed.
+    /// Override with `defaults write <bundle> experimental.continuityFeatures -array -int 2 -int 5`.
+    static var defaultFeatures: Set<Int> { ADBBridge.adb != nil ? [2, 9] : [2] }
+
+    /// The override, read as numbers or as strings (`-array 2 5` stores strings).
+    static func featureOverride(_ defaults: UserDefaults) -> Set<Int>? {
+        guard let values = defaults.array(forKey: "experimental.continuityFeatures") else { return nil }
+        return Set(values.compactMap { ($0 as? Int) ?? ($0 as? String).flatMap { Int($0) } })
+    }
 
     /// Our resource tree. Its sequence is bumped whenever the declared features
     /// change, so the phone fetches them again.
     static func makeResources() -> DeviceResources {
         let defaults = UserDefaults.standard
-        let features = Set((defaults.array(forKey: "experimental.continuityFeatures") as? [Int]) ?? Array(defaultFeatures))
+        let features = featureOverride(defaults) ?? defaultFeatures
         let bits = Int(DeviceResources.availabilityBits(features))
         var sequence = UInt8(clamping: defaults.object(forKey: "resources.sequence") as? Int ?? 1)
         if defaults.object(forKey: "resources.availability") as? Int != bits {

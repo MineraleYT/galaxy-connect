@@ -55,4 +55,12 @@ import Testing
         #expect([UInt8](request.reply(success: false).payload) == [2, 2, 1, 2, 100])
         #expect(MyDeviceCommand.request(handler: 9, command: command) == nil)
     }
+
+    @Test func secondScreenRequestFromTablet() throws {
+        // Captured from a Galaxy Tab S9: "Second screen" tapped under the Mac, sequence 2.
+        let command = Command(id: 2, kind: .request, payload: Data([9, 2, 1]))
+        let request = try #require(MyDeviceCommand.request(handler: 11, command: command))
+        #expect(request.feature == MyDeviceCommand.Feature.secondScreen.rawValue && request.on)
+        #expect(DeviceResources.availabilityBits([2, 9]) == 0x4040_0000)
+    }
 }
