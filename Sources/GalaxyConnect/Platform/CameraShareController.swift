@@ -321,6 +321,7 @@ final class CameraStream: @unchecked Sendable {
     private let rtp: UDPSocket
     private let rtcp: UDPSocket
     private let decoder: H264Decoder
+    private var reorder = RTPReorderBuffer()
     private var depacketizer = H264Depacketizer()
     private var payloadType: UInt8 = 96
     private var packets = 0
@@ -329,6 +330,15 @@ final class CameraStream: @unchecked Sendable {
     private var loss = RTPLossCounter()
     private var reportTimer: DispatchSourceTimer?
     private let ssrc = UInt32.random(in: 1...UInt32.max)
+    private let clock = ContinuousClock()
+    private let start: ContinuousClock.Instant
+    /// Where the phone reads RTCP (receiver reports, keyframe requests).
+    private var feedback: (host: String, port: UInt16)?
+    private var keyframeWanted: ContinuousClock.Instant?
+    private var lastKeyframeRequest: ContinuousClock.Instant?
+    private var firSequence: UInt8 = 0
+    private var keyframeRequests = 0
+    private var recoveries: [Duration] = []
 
     init(onFrame: @escaping @Sendable (CMSampleBuffer) -> Void) throws {
         rtp = try UDPSocket(queue: queue)
@@ -337,7 +347,12 @@ final class CameraStream: @unchecked Sendable {
         Log.camera.info("Camera share: UDP receive buffer \(granted, privacy: .public) bytes")
         rtpPort = rtp.port
         rtcpPort = rtcp.port
-        decoder = H264Decoder(onFrame: onFrame)
+        start = clock.now
+        decoder = H264Decoder(queue: decodeQueue, onFrame: onFrame)
+        decoder.onKeyframeNeeded = { [weak self] in
+            guard let self else { return }
+            self.queue.async { self.requestKeyframe() }
+        }
         rtp.startReceiving { [weak self] data, _, _ in self?.receive(data) }
         rtcp.startReceiving { _, _, _ in }
     }
@@ -355,22 +370,52 @@ final class CameraStream: @unchecked Sendable {
         packets += 1
         if packets == 1 { Log.camera.info("Camera share: first RTP packet") }
         loss.record(sequence: packet.sequence, ssrc: packet.ssrc)
-        for unit in depacketizer.push(packet) {
-            units += 1
-            if !unit.complete { incomplete += 1 }
-            if unit.isKeyframe { keyframes += 1 }
-            let sps = depacketizer.sps, pps = depacketizer.pps, decoder = decoder
-            decodeQueue.async { decoder.decode(unit, sps: sps, pps: pps) }
+        let now = (clock.now - start) / .seconds(1)
+        for ordered in reorder.push(packet, now: now) {
+            for unit in depacketizer.push(ordered) {
+                units += 1
+                if !unit.complete { incomplete += 1 }
+                if unit.isKeyframe {
+                    keyframes += 1
+                    if let wanted = keyframeWanted, unit.complete {
+                        recoveries.append(clock.now - wanted)
+                        keyframeWanted = nil
+                    }
+                }
+                let sps = depacketizer.sps, pps = depacketizer.pps, decoder = decoder
+                decodeQueue.async { decoder.decode(unit, sps: sps, pps: pps) }
+            }
         }
         if Date().timeIntervalSince(lastStats) > 30 {
             lastStats = Date()
-            Log.camera.info("Camera share RX stats: \(self.packets, privacy: .public) packets, \(self.units, privacy: .public) frames, \(self.incomplete, privacy: .public) incomplete, \(self.keyframes, privacy: .public) keyframes, \(self.decoder.decoded, privacy: .public) decoded; last drop: \(self.depacketizer.lastDamage ?? "-", privacy: .public)")
+            let recovery = recoveries.isEmpty ? "-" : recoveries.map { "\(Int($0 / .milliseconds(1)))" }.joined(separator: ",")
+            recoveries = []
+            let stats = decoder.stats
+            Log.camera.info("Camera share RX stats: \(self.packets, privacy: .public) packets, \(self.units, privacy: .public) frames, \(self.incomplete, privacy: .public) incomplete, \(self.keyframes, privacy: .public) keyframes, \(stats.decoded, privacy: .public) decoded, \(stats.skipped, privacy: .public) held back, \(stats.freezes, privacy: .public) freezes, \(self.keyframeRequests, privacy: .public) keyframe requests, recovery ms [\(recovery, privacy: .public)], \(self.reorder.reordered, privacy: .public) reordered, \(self.reorder.tooLate, privacy: .public) too late; last drop: \(self.depacketizer.lastDamage ?? "-", privacy: .public)")
         }
+    }
+
+    /// The decoder lost its reference picture: ask the phone for a keyframe
+    /// (PLI and FIR, at most every 250 ms) instead of waiting for the next one.
+    /// The Galaxy S26 Ultra ignores both (and answers 400 to RTSP
+    /// wfd_idr_request), so there the wait ends at its next keyframe (~1 s);
+    /// kept for firmware that honours them. `recovery ms` in the stats shows which.
+    private func requestKeyframe() {
+        let now = clock.now
+        if keyframeWanted == nil { keyframeWanted = now }
+        if let last = lastKeyframeRequest, now - last < .milliseconds(250) { return }
+        guard let feedback, let source = loss.sourceSSRC else { return }
+        lastKeyframeRequest = now
+        keyframeRequests += 1
+        firSequence &+= 1
+        rtcp.send(RTCPReport.pictureLossIndication(ssrc: ssrc, source: source), to: feedback.host, port: feedback.port)
+        rtcp.send(RTCPReport.fullIntraRequest(ssrc: ssrc, source: source, sequence: firSequence), to: feedback.host, port: feedback.port)
     }
 
     /// Receiver reports once a second, so the phone adapts its bitrate to our losses.
     func sendReports(to host: String, port: UInt16) {
         queue.async { [self] in
+            feedback = (host, port)
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + 1, repeating: 1)
             timer.setEventHandler { [weak self] in
@@ -396,28 +441,50 @@ final class CameraStream: @unchecked Sendable {
     }
 }
 
+/// Runs on `queue` (the stream's decode queue), as do its callbacks into itself.
 final class H264Decoder {
     var fallbackParameterSets: [Data] = []
+    /// Called on the decode queue while the picture is held for a keyframe.
+    var onKeyframeNeeded: (() -> Void)?
+    private let queue: DispatchQueue
     private let onFrame: @Sendable (CMSampleBuffer) -> Void
     private var format: CMVideoFormatDescription?
     private var session: VTDecompressionSession?
     private var parameterSets: [Data] = []
-    private var needsKeyframe = true
-    private(set) var decoded = 0
+    private var gate = H264DecodeGate()
+    private var counters = (decoded: 0, skipped: 0, freezes: 0)
+    private let lock = NSLock()
 
-    init(onFrame: @escaping @Sendable (CMSampleBuffer) -> Void) { self.onFrame = onFrame }
+    /// Readable from any queue (diagnostics).
+    var stats: (decoded: Int, skipped: Int, freezes: Int) { lock.withLock { counters } }
+
+    init(queue: DispatchQueue, onFrame: @escaping @Sendable (CMSampleBuffer) -> Void) {
+        self.queue = queue
+        self.onFrame = onFrame
+    }
 
     func decode(_ unit: H264Depacketizer.AccessUnit, sps: Data?, pps: Data?) {
-        // After the first keyframe a damaged frame is skipped, not waited out:
-        // a moment of artifacts (the phone sends a keyframe every second) beats a frozen picture.
-        guard unit.complete else { return }
-        if needsKeyframe && !unit.isKeyframe { return }
-        let sets = (sps.flatMap { s in pps.map { [s, $0] } }) ?? fallbackParameterSets
-        guard sets.count == 2 else { return }
-        if sets != parameterSets || session == nil {
-            guard makeSession(sets) else { return }
+        switch gate.admit(unit) {
+        case .decode:
+            break
+        case .drop:
+            lock.withLock { counters.skipped += 1 }
+            return
+        case .freeze:
+            lock.withLock { counters.skipped += 1; counters.freezes += 1 }
+            onKeyframeNeeded?()
+            return
+        case .wait:
+            lock.withLock { counters.skipped += 1 }
+            // Before the first picture the phone is about to send a keyframe anyway.
+            if session != nil { onKeyframeNeeded?() }
+            return
         }
-        needsKeyframe = false
+        let sets = (sps.flatMap { s in pps.map { [s, $0] } }) ?? fallbackParameterSets
+        guard sets.count == 2 else { gate.referenceLost(); return }
+        if sets != parameterSets || session == nil {
+            guard makeSession(sets), unit.isKeyframe else { gate.referenceLost(); return }
+        }
         let sample = H264Depacketizer.avcc(unit.nalUnits)
         guard !sample.isEmpty, let format, let session else { return }
         var block: CMBlockBuffer?
@@ -433,14 +500,27 @@ final class H264Decoder {
                                         sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1,
                                         sampleSizeArray: &size, sampleBufferOut: &buffer) == noErr, let buffer else { return }
         let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: buffer, flags: [._EnableAsynchronousDecompression], infoFlagsOut: nil) { [weak self] status, _, image, pts, _ in
-            if status != noErr { Log.camera.error("Camera share: frame decode failed \(status, privacy: .public)") }
-            guard let self, status == noErr, let image else { return }
+            guard let self else { return }
+            if status != noErr {
+                Log.camera.error("Camera share: frame decode failed \(status, privacy: .public)")
+                // The decoder's references may be broken: wait for a keyframe.
+                self.queue.async { self.lostReference() }
+                return
+            }
+            guard let image else { return }
             self.deliver(image, pts: pts)
         }
         if status != noErr {
             Log.camera.error("Camera share decode error \(status, privacy: .public)")
-            needsKeyframe = true
+            lostReference()
         }
+    }
+
+    private func lostReference() {
+        guard !gate.waitingForKeyframe else { return }
+        gate.referenceLost()
+        lock.withLock { counters.freezes += 1 }
+        onKeyframeNeeded?()
     }
 
     private func makeSession(_ sets: [Data]) -> Bool {
@@ -489,7 +569,7 @@ final class H264Decoder {
             CFDictionarySetValue(dictionary, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
                                  Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
         }
-        decoded += 1
+        let decoded = lock.withLock { counters.decoded += 1; return counters.decoded }
         if decoded == 1 { Log.camera.info("Camera share: first frame decoded") }
         onFrame(sample)
     }
@@ -502,6 +582,5 @@ final class H264Decoder {
         session = nil
         format = nil
         parameterSets = []
-        needsKeyframe = true
     }
 }

@@ -295,10 +295,26 @@ public struct H264Depacketizer: Sendable {
         public let timestamp: UInt32
         /// NAL units without start codes.
         public let nalUnits: [Data]
-        /// False when packets were lost: decode only from the next keyframe.
+        /// False when packets of this unit were lost.
         public let complete: Bool
+        /// Packets were lost between the previous unit and this one: a whole
+        /// frame may be missing, so later frames may reference what we never got.
+        public let afterLoss: Bool
+
+        public init(timestamp: UInt32, nalUnits: [Data], complete: Bool, afterLoss: Bool = false) {
+            self.timestamp = timestamp
+            self.nalUnits = nalUnits
+            self.complete = complete
+            self.afterLoss = afterLoss
+        }
+
+        public var hasSlice: Bool { nalUnits.contains(where: H264Depacketizer.isSlice) }
 
         public var isKeyframe: Bool { nalUnits.contains { $0.first.map { $0 & 0x1F == 5 } ?? false } }
+        /// Whether later frames may predict from this one (a slice with nal_ref_idc != 0).
+        public var isReference: Bool {
+            nalUnits.contains { nal in nal.first.map { [1, 5].contains($0 & 0x1F) && $0 & 0x60 != 0 } ?? false }
+        }
     }
 
     public private(set) var sps: Data?
@@ -308,6 +324,7 @@ public struct H264Depacketizer: Sendable {
     private var timestamp: UInt32?
     private var lastSequence: UInt16?
     private var damaged = false
+    private var lossBefore = false
     /// Why the last incomplete unit was dropped (diagnostics).
     public private(set) var lastDamage: String?
 
@@ -320,17 +337,67 @@ public struct H264Depacketizer: Sendable {
 
     public mutating func push(_ packet: RTPPacket) -> [AccessUnit] {
         var out: [AccessUnit] = []
+        var gap = false
         if let last = lastSequence, packet.sequence != last &+ 1 {
             if packet.sequence == last || packet.sequence &- last > 0x8000 { return [] }  // duplicate or late
-            damage("gap \(last)->\(packet.sequence)")
+            gap = true
+            lastDamage = "gap \(last)->\(packet.sequence)"
+        }
+        if let timestamp, timestamp != packet.timestamp {
+            // A new frame starts. Lost packets may have been the tail of the
+            // pending frame, whole frames, or the head of this one.
+            if gap, nalUnits.contains(where: Self.isSlice) { damaged = true }
+            if let unit = flush() {
+                out.append(unit)
+            } else if damaged {
+                // The pending frame was lost before any of its slices arrived whole.
+                lossBefore = true
+            }
+            damaged = false
             fragment = nil
+            if gap { lossBefore = true }
+            if gap || lastSequence == nil, !Self.beginsAccessUnit(packet.payload) { damage("frame head lost") }
+        } else if gap {
+            damaged = true
+            fragment = nil
+        } else if lastSequence == nil, !Self.beginsAccessUnit(packet.payload) {
+            damage("joined mid-frame")
         }
         lastSequence = packet.sequence
-        if let timestamp, timestamp != packet.timestamp, let unit = flush() { out.append(unit) }
         timestamp = packet.timestamp
         depacketize(packet.payload)
         if packet.marker, let unit = flush() { out.append(unit) }
         return out
+    }
+
+    static func isSlice(_ nal: Data) -> Bool { nal.first.map { [1, 5].contains($0 & 0x1F) } ?? false }
+
+    /// Whether an RTP payload can open a frame: parameter sets, SEI or AUD,
+    /// or the frame's first slice (first_mb_in_slice == 0, i.e. ue(v) bit '1').
+    public static func beginsAccessUnit(_ payload: Data) -> Bool {
+        let b = [UInt8](payload)
+        guard let header = b.first else { return false }
+        func opens(type: UInt8, firstSliceByte: UInt8?) -> Bool {
+            switch type {
+            case 6...9: return true
+            case 1, 5: return firstSliceByte.map { $0 & 0x80 != 0 } ?? false
+            default: return false
+            }
+        }
+        switch header & 0x1F {
+        case 1...23:
+            // SPS and PPS may share one packet, joined by a start code.
+            guard let first = splitAnnexB(payload).first, let type = first.first.map({ $0 & 0x1F }) else { return false }
+            return opens(type: type, firstSliceByte: first.count > 1 ? first[first.startIndex + 1] : nil)
+        case 24:
+            guard b.count > 3 else { return false }
+            return opens(type: b[3] & 0x1F, firstSliceByte: b.count > 4 ? b[4] : nil)
+        case 28:
+            guard b.count > 2, b[1] & 0x80 != 0 else { return false }
+            return opens(type: b[1] & 0x1F, firstSliceByte: b[2])
+        default:
+            return false
+        }
     }
 
     private mutating func depacketize(_ payload: Data) {
@@ -379,10 +446,11 @@ public struct H264Depacketizer: Sendable {
     private mutating func flush() -> AccessUnit? {
         guard nalUnits.contains(where: { ![7, 8].contains($0.first.map { $0 & 0x1F } ?? 0) }) else { return nil }
         if fragment != nil { lastDamage = "FU-A without end at unit end" }
-        let unit = AccessUnit(timestamp: timestamp ?? 0, nalUnits: nalUnits, complete: !damaged && fragment == nil)
+        let unit = AccessUnit(timestamp: timestamp ?? 0, nalUnits: nalUnits, complete: !damaged && fragment == nil, afterLoss: lossBefore)
         nalUnits = []
         fragment = nil
         damaged = false
+        lossBefore = false
         return unit
     }
 
@@ -413,6 +481,115 @@ public struct H264Depacketizer: Sendable {
             out += Data([UInt8(n >> 24), UInt8(n >> 16 & 0xFF), UInt8(n >> 8 & 0xFF), UInt8(n & 0xFF)]) + nal
         }
         return out
+    }
+}
+
+// MARK: - Decode gate
+
+/// Decides which access units reach the decoder. A P frame decoded after a
+/// lost reference frame smears the picture until the next keyframe, so after
+/// a loss we hold the last good picture and wait (asking the phone for a
+/// keyframe) instead. A lost frame that nothing references costs nothing.
+public struct H264DecodeGate: Sendable {
+    public enum Decision: Equatable, Sendable {
+        case decode
+        /// Damaged, but no other frame depends on it.
+        case drop
+        /// A reference was just lost: hold the picture, ask for a keyframe.
+        case freeze
+        /// Still waiting for a keyframe.
+        case wait
+    }
+
+    public private(set) var waitingForKeyframe = true
+
+    public init() {}
+
+    public mutating func admit(_ unit: H264Depacketizer.AccessUnit) -> Decision {
+        let intact = unit.complete && !unit.afterLoss
+        if waitingForKeyframe {
+            guard unit.isKeyframe, unit.complete else { return .wait }
+            waitingForKeyframe = false
+            return .decode
+        }
+        if intact || (unit.isKeyframe && unit.complete) { return .decode }
+        if !unit.afterLoss, unit.hasSlice, !unit.isReference { return .drop }
+        waitingForKeyframe = true
+        return .freeze
+    }
+
+    /// The decoder itself failed: its references can no longer be trusted.
+    public mutating func referenceLost() { waitingForKeyframe = true }
+}
+
+// MARK: - Reordering
+
+/// Hands RTP packets on in sequence order. Wi-Fi sometimes delivers a packet
+/// after its successor; without this the depacketizer would count that as a
+/// loss and throw a good frame away. A missing packet is waited for at most
+/// `maxDelay` (or until `maxHeld` packets pile up), then skipped.
+public struct RTPReorderBuffer: Sendable {
+    public let maxDelay: TimeInterval
+    public let maxHeld: Int
+    private var next: UInt16?
+    private var held: [UInt16: (packet: RTPPacket, arrival: TimeInterval)] = [:]
+    /// Packets that arrived out of order and were put back in place.
+    public private(set) var reordered = 0
+    /// Packets that arrived after we had given up on them.
+    public private(set) var tooLate = 0
+
+    public init(maxDelay: TimeInterval = 0.03, maxHeld: Int = 256) {
+        self.maxDelay = maxDelay
+        self.maxHeld = maxHeld
+    }
+
+    public var heldCount: Int { held.count }
+
+    public mutating func push(_ packet: RTPPacket, now: TimeInterval) -> [RTPPacket] {
+        guard let expected = next else {
+            next = packet.sequence &+ 1
+            return [packet]
+        }
+        let distance = Int16(bitPattern: packet.sequence &- expected)
+        var out: [RTPPacket] = []
+        if distance < 0 {
+            if packet.sequence != expected &- 1 { tooLate += 1 }
+            return []
+        } else if distance > 3000 {
+            // The stream jumped (sender restart): start over from here.
+            out = held.values.sorted { Int16(bitPattern: $0.packet.sequence &- expected) < Int16(bitPattern: $1.packet.sequence &- expected) }.map(\.packet)
+            held = [:]
+            out.append(packet)
+            next = packet.sequence &+ 1
+            return out
+        } else if distance == 0 {
+            if !held.isEmpty { reordered += 1 }
+            out.append(packet)
+            next = expected &+ 1
+            releaseInOrder(into: &out)
+        } else {
+            held[packet.sequence] = (packet, now)
+        }
+        return out + expire(now: now)
+    }
+
+    /// Gives up on missing packets once the oldest held one waited too long.
+    public mutating func expire(now: TimeInterval) -> [RTPPacket] {
+        var out: [RTPPacket] = []
+        while let expected = next, let oldest = held.values.map(\.arrival).min(),
+              held.count > maxHeld || now - oldest >= maxDelay {
+            guard let skipTo = held.keys.min(by: { Int16(bitPattern: $0 &- expected) < Int16(bitPattern: $1 &- expected) }) else { break }
+            next = skipTo
+            releaseInOrder(into: &out)
+        }
+        return out
+    }
+
+    private mutating func releaseInOrder(into out: inout [RTPPacket]) {
+        while let expected = next, let entry = held.removeValue(forKey: expected) {
+            out.append(entry.packet)
+            next = expected &+ 1
+        }
     }
 }
 
@@ -478,6 +655,21 @@ public enum RTCPReport {
         put(0)  // jitter
         put(0)  // last SR
         put(0)  // delay since last SR
+        return Data(b)
+    }
+
+    /// Picture Loss Indication (RFC 4585, PT 206 FMT 1): asks the sender for a keyframe.
+    public static func pictureLossIndication(ssrc: UInt32, source: UInt32) -> Data {
+        var b: [UInt8] = [0x81, 206, 0, 2]
+        for v in [ssrc, source] { b += [UInt8(v >> 24), UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)] }
+        return Data(b)
+    }
+
+    /// Full Intra Request (RFC 5104, PT 206 FMT 4), for senders that ignore PLI.
+    public static func fullIntraRequest(ssrc: UInt32, source: UInt32, sequence: UInt8) -> Data {
+        var b: [UInt8] = [0x84, 206, 0, 4]
+        for v in [ssrc, 0, source] { b += [UInt8(v >> 24), UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)] }
+        b += [sequence, 0, 0, 0]
         return Data(b)
     }
 }
