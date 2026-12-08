@@ -26,6 +26,8 @@ jobs:
       - run: swift --version
       - run: swift test
       - run: bash scripts/build-app.sh
+        env:
+          SIGN_IDENTITY: "-"
       - name: Zip app
         run: cd dist && ditto -c -k --keepParent "Galaxy Connect.app" GalaxyConnect.zip
       - uses: actions/upload-artifact@v4
