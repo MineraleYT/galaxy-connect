@@ -31,6 +31,22 @@ final class CallsController {
     private(set) var callError: String?
     /// What the server has sent while calls are on, as counts (for example "INVITE 1 · NOTIFY dialog 2").
     private(set) var activity = ""
+    /// Since when calls ring here (registered with Samsung), while on.
+    private(set) var readySince: Date?
+
+    /// A call that rang on this Mac, for the list on the Calls page.
+    struct RecentCall: Identifiable {
+        let id = UUID()
+        /// Name or number as the network gave it; empty when hidden.
+        let caller: String
+        let endedAt: Date
+        /// How long it lasted when answered on this Mac; nil if it wasn't.
+        let duration: TimeInterval?
+    }
+
+    /// Calls that rang on this Mac since the app opened, newest first. Kept in
+    /// memory only: names and numbers are never written to disk.
+    private(set) var recentCalls: [RecentCall] = []
 
     /// Called when a call starts ringing, so the window can come forward.
     @ObservationIgnored var onRing: (() -> Void)?
@@ -120,6 +136,7 @@ final class CallsController {
         lines = []
         lineCalls = []
         activity = ""
+        readySince = nil
         callError = nil
         task = Task {
             var context: CallingAccountContext?
@@ -137,6 +154,7 @@ final class CallsController {
             // The task may have been cancelled to stop it: cleanup must run in a context that is not.
             await Task { @MainActor in await self.cleanUp(context) }.value
             isOn = false
+            readySince = nil
             lineCalls = []
             setCall(nil)
             endMedia()
@@ -171,6 +189,7 @@ final class CallsController {
             try await registrar.connectAndRegister { [weak self] text in self?.note(text) }
             note(String(localized: "Registrazione SIP riuscita (scadenza \(registrar.expires) s, GRUU: \(registrar.publicGruu != nil ? "sì" : "no"))."))
             note(String(localized: "Pronto: le chiamate in arrivo squillano anche su questo Mac."))
+            readySince = .now
             while !Task.isCancelled, !connectionLost { try? await Task.sleep(nanoseconds: 300_000_000) }
             report(registrar)
             await Task { @MainActor in
@@ -196,6 +215,7 @@ final class CallsController {
                 if case .ended(let reason) = changed.state {
                     note(Self.describe(reason))
                     notifyIfMissed(changed, reason: reason)
+                    remember(changed)
                 }
                 setCall(nil)
             }
@@ -220,6 +240,25 @@ final class CallsController {
         let caller = call.caller.label
         Notifier.post(title: caller.isEmpty ? String(localized: "Chiamata non risposta") : String(localized: "Chiamata da \(caller)"),
                       body: String(localized: "Non hai risposto su questo Mac."))
+    }
+
+    private func remember(_ call: IncomingCall) {
+        let now = Date.now
+        recentCalls.insert(RecentCall(caller: call.caller.label, endedAt: now,
+                                      duration: call.connectedAt.map { now.timeIntervalSince($0) }), at: 0)
+        if recentCalls.count > 10 { recentCalls.removeLast(recentCalls.count - 10) }
+    }
+
+    func clearRecentCalls() { recentCalls = [] }
+
+    /// Example state for screenshots only (GALAXY_CONNECT_DEMO=1); nothing is registered.
+    func loadDemo() {
+        isOn = true
+        readySince = .now.addingTimeInterval(-2 * 3600)
+        recentCalls = [
+            RecentCall(caller: "Mamma", endedAt: .now.addingTimeInterval(-25 * 60), duration: 192),
+            RecentCall(caller: "+39 333 000 0000", endedAt: .now.addingTimeInterval(-3 * 3600), duration: nil),
+        ]
     }
 
     private func setCall(_ value: IncomingCall?) {
