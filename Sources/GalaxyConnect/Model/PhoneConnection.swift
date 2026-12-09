@@ -110,9 +110,9 @@ final class PhoneConnection {
     private var allowRouted: Bool { UserDefaults.standard.object(forKey: "experimental.routedLAN") as? Bool ?? true }
 
     /// Features (1...10) this Mac declares to the phone's "My devices" panel:
-    /// Multi Control, and Second screen (shown on tablets) when adb is installed.
+    /// Multi Control, and Second screen (shown on tablets; it runs over the USB cable).
     /// Override with `defaults write <bundle> experimental.continuityFeatures -array -int 2 -int 5`.
-    static var defaultFeatures: Set<Int> { ADBBridge.adb != nil ? [2, 9] : [2] }
+    static let defaultFeatures: Set<Int> = [2, 9]
 
     /// The override, read as numbers or as strings (`-array 2 5` stores strings).
     static func featureOverride(_ defaults: UserDefaults) -> Set<Int>? {

@@ -277,7 +277,7 @@ private struct DeviceMenuRow: View {
                     model.connectToHotspot()
                 }
             }
-            if device.kind == .tablet, model.secondScreenSupported || model.secondScreen != .off {
+            if device.kind == .tablet {
                 switch model.secondScreen {
                 case .off, .failed:
                     let cabled = model.usbCableAttached
