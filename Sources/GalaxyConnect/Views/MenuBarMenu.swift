@@ -32,7 +32,7 @@ struct MenuBarMenu: View {
 
             MenuSeparator()
             OpenMainWindowButton(page: .devices, title: "Impostazioni…")
-                .buttonStyle(MenuRowButtonStyle(symbol: "macwindow", shortcut: "⌘,"))
+                .buttonStyle(MenuRowButtonStyle(symbol: "gearshape", shortcut: "⌘,"))
             MenuRow(title: "Esci da Galaxy Connect", symbol: "power", shortcut: "⌘Q") {
                 NSApp.terminate(nil)
             }
