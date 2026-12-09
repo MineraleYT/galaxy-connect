@@ -667,6 +667,10 @@ private struct WallpaperBackground: View {
             }
             Color.black.opacity(0.38)
         }
+        // Filled, the picture is wider than the hub and runs out past its left edge, over
+        // the sidebar: the hub's clip hides that part but it still took the clicks there,
+        // so most of a sidebar row did nothing while the hub was shown. Only a backdrop.
+        .allowsHitTesting(false)
         .task { image = await Self.loadWallpaper() }
     }
 
