@@ -82,7 +82,7 @@ private struct DeviceHub: View {
                     .opacity(bubbleOpen ? 1 : 0)
                     .scaleEffect(bubbleOpen ? (overBubble && draggingWaiting ? 1.03 : 1) : Self.orbSize / Self.bubbleSize)
 
-                Orb(size: Self.orbSize, symbol: "laptopcomputer", glow: overBubble ? 1 : (bubbleOpen ? 0.8 : 0.55), flare: flare)
+                Orb(size: Self.orbSize, kind: .pc, glow: overBubble ? 1 : (bubbleOpen ? 0.8 : 0.55), flare: flare)
 
                 DockedLayer(devices: docked, spots: spots, landingID: pendingID, dragging: drag) { device in
                     model.presentedDeviceID = device.id
@@ -124,8 +124,7 @@ private struct DeviceHub: View {
         // A device from the tray follows the pointer while it is dragged.
         .overlay(alignment: .topLeading) {
             if let drag, let device = waiting.first(where: { $0.id == drag.id }) {
-                Image(systemName: device.symbol)
-                    .font(.system(size: 19))
+                DeviceGlyph(kind: device.kind, size: 22)
                     .foregroundStyle(.white)
                     .frame(width: 54, height: 54)
                     .background(Circle().fill(Color(white: overBubble ? 0.24 : 0.2)))
@@ -327,7 +326,7 @@ private extension View {
 /// A dark sphere whose rim is lit blue and violet by a light that slowly circles it.
 private struct Orb: View {
     let size: CGFloat
-    let symbol: String
+    let kind: Device.Kind
     /// 0…1: how strongly it glows (a drag over the hub raises it).
     var glow: Double = 0.55
     var flare: Date = .distantPast
@@ -368,8 +367,8 @@ private struct Orb: View {
                 Circle()
                     .strokeBorder(.white.opacity(0.08 + 0.4 * burst), lineWidth: 1)
                     .frame(width: size, height: size)
-                Image(systemName: symbol)
-                    .font(.system(size: size * 0.3, weight: .regular))
+                // Filled, as One UI draws devices inside their orbs.
+                DeviceGlyph(kind: kind, size: size * 0.36, filled: true)
                     .foregroundStyle(.white)
             }
         }
@@ -467,12 +466,12 @@ private struct DockedDevice: View {
     var body: some View {
         ZStack {
             if session == .active {
-                Orb(size: Self.size, symbol: device.symbol, glow: 0.4)
+                Orb(size: Self.size, kind: device.kind, glow: 0.4)
                     .frame(width: Self.size, height: Self.size)
                     .transition(.opacity)
             } else {
                 Circle().fill(Color(white: 0.2)).frame(width: Self.size, height: Self.size)
-                Image(systemName: device.symbol).font(.system(size: 17)).foregroundStyle(.white)
+                DeviceGlyph(kind: device.kind, size: 20).foregroundStyle(.white)
                 ConnectingArc().frame(width: Self.size + 6, height: Self.size + 6)
             }
         }
@@ -671,8 +670,7 @@ private struct TrayItem: View {
                 Circle()
                     .strokeBorder(.white.opacity(0.18), lineWidth: 1)
                     .opacity(lifted ? 1 : 0)
-                Image(systemName: device.symbol)
-                    .font(.system(size: 19))
+                DeviceGlyph(kind: device.kind, size: 22)
                     .foregroundStyle(.white)
                     .frame(width: 54, height: 54)
                     .background(Circle().fill(.white.opacity(hovering ? 0.2 : 0.12)))
@@ -742,9 +740,9 @@ private struct DeviceSheet: View {
     private func header(_ device: Device) -> some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
-                MiniOrb(symbol: "laptopcomputer")
+                MiniOrb(kind: .pc)
                 Image(systemName: "ellipsis").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.mutedForeground)
-                MiniOrb(symbol: device.symbol)
+                MiniOrb(kind: device.kind)
             }
             Text(device.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.foreground)
             HStack(spacing: 8) {
@@ -891,7 +889,7 @@ private struct DeviceSheet: View {
 }
 
 private struct MiniOrb: View {
-    let symbol: String
+    let kind: Device.Kind
 
     var body: some View {
         ZStack {
@@ -899,7 +897,7 @@ private struct MiniOrb: View {
                 .init(color: Color(red: 0.03, green: 0.03, blue: 0.07), location: 0.35),
                 .init(color: Color(red: 0.22, green: 0.42, blue: 1), location: 1),
             ], startPoint: .topLeading, endPoint: .bottomTrailing))
-            Image(systemName: symbol).font(.system(size: 16)).foregroundStyle(.white)
+            DeviceGlyph(kind: kind, size: 18, filled: kind != .pc).foregroundStyle(.white)
         }
         .frame(width: 48, height: 48)
     }
