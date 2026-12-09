@@ -367,6 +367,10 @@ final class AppModel {
         installDebugHooks()
         #endif
         refreshBuds()
+        // Buds paired in System Settings show up when you come back to the app.
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshBuds(onlyIfChanged: true) }
+        }
         watchPasteboard()
         buds.onState = { [weak self] state in self?.budsState = state }
         storageShare.onState = { [weak self] state in self?.storage = state }
@@ -513,8 +517,12 @@ final class AppModel {
 
     // MARK: Buds
 
-    func refreshBuds() {
-        pairedBuds = BudsController.paired()
+    /// Re-reads the Buds paired with this Mac. `onlyIfChanged` leaves auto switch
+    /// running untouched when the list is the same.
+    func refreshBuds(onlyIfChanged: Bool = false) {
+        let paired = BudsController.paired()
+        if onlyIfChanged, paired == pairedBuds { return }
+        pairedBuds = paired
         applyBuds()
     }
 

@@ -181,7 +181,7 @@ struct Sidebar: View {
                     .foregroundStyle(Theme.faint)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                ForEach(Page.features) { NavRow(page: $0, selection: $selection) }
+                ForEach(features) { NavRow(page: $0, selection: $selection) }
             }
             Spacer(minLength: 0)
             NavRow(page: .about, selection: $selection)
@@ -190,6 +190,15 @@ struct Sidebar: View {
         .padding(.top, 6)
         .padding(.bottom, 10)
         .frame(maxHeight: .infinity, alignment: .top)
+        .onChange(of: model.pairedBuds.isEmpty, initial: true) { _, none in
+            if none, selection == .buds { selection = .devices }
+        }
+    }
+
+    /// Buds appear once a pair is paired with this Mac: before that the page
+    /// could only say there are none.
+    private var features: [Page] {
+        Page.features.filter { $0 != .buds || !model.pairedBuds.isEmpty }
     }
 }
 
