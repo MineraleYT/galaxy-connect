@@ -14,6 +14,16 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/GalaxyConnect"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+# Release builds (.github/workflows/release.yml) set APP_VERSION (e.g. 0.2.0-beta) and
+# BUILD_NUMBER: the app shows that version and installs updates from GitHub by itself. Builds
+# without it keep Info.plist's version and only report updates.
+if [ -n "${APP_VERSION:-}" ]; then
+  PLIST="$APP/Contents/Info.plist"
+  plutil -replace CFBundleShortVersionString -string "${APP_VERSION%%-*}" "$PLIST"
+  plutil -replace CFBundleVersion -string "${BUILD_NUMBER:-1}" "$PLIST"
+  plutil -replace GalaxyConnectVersion -string "$APP_VERSION" "$PLIST"
+  plutil -replace GalaxyConnectInstallsUpdates -bool YES "$PLIST"
+fi
 cp LICENSE NOTICE.md Resources/AppIcon.icns "$APP/Contents/Resources/"
 # Development helper for Second screen: UDP relay pushed to the tablet with adb.
 if command -v go >/dev/null 2>&1; then

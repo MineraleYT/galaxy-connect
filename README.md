@@ -30,14 +30,21 @@ screen, phone camera as webcam and Galaxy Buds. Written from scratch in Swift an
 
 ## Install
 
-1. Download `GalaxyConnect.zip` from the [latest release](https://github.com/MineraleYT/galaxy-connect/releases) and move
-   `Galaxy Connect.app` to Applications.
+1. Download `GalaxyConnect.dmg` from the [latest release](https://github.com/MineraleYT/galaxy-connect/releases), open it and
+   drag `Galaxy Connect.app` onto Applications (a `GalaxyConnect.zip` is there too).
 2. The beta is not notarized: the first time, right-click the app and choose
    **Open**, or run `xattr -dr com.apple.quarantine "/Applications/Galaxy Connect.app"`.
 3. Sign in with your Samsung account under **General**. Phones and tablets on the
    same account connect by themselves over Bluetooth when they are nearby.
 
 Requires macOS 15 or later.
+
+### Updates
+
+From the release after 0.1.0-beta, the app checks GitHub for a new release at launch and every six hours,
+and **Informazioni** shows the installed version. **Installa** downloads the new disk image,
+checks its checksum and signature, and the new version replaces the old one when you
+press **Riavvia ora** or quit the app. Builds made from source only say that an update exists.
 
 ### Second screen (beta)
 
