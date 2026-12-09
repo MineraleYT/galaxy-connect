@@ -46,14 +46,13 @@ enum Keychain {
     }
 
     /// Stores `data` as an item of this build. Replaced, not updated: an item's access list trusts
-    /// the build that created it, and an ad-hoc build updating another build's item leaves one
-    /// that neither reads without asking. Deleting another build's item fails unless the user let
-    /// this build use it ("Consenti sempre"); then it is updated as before.
+    /// the build that created it, and SecItemUpdate on another build's item succeeds but leaves one
+    /// that no build reads without asking (tried on macOS 27). Deleting another build's item fails
+    /// (errSecInvalidOwnerEdit) unless the user let this build use it ("Consenti sempre"): then
+    /// the save fails and the old item stays as it was, still readable after asking.
     static func store(_ data: Data, account: String) -> OSStatus {
         let deleted = delete(account)
-        if deleted != errSecSuccess && deleted != errSecItemNotFound {
-            return SecItemUpdate(query(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        }
+        guard deleted == errSecSuccess || deleted == errSecItemNotFound else { return deleted }
         var add = query(account)
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
