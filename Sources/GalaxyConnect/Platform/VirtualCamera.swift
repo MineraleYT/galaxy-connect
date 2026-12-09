@@ -6,7 +6,7 @@ import SystemExtensions
 import os
 
 /// The system camera Galaxy Connect feeds with the phone's frames: our own
-/// "Fotocamera Galaxy" extension when installed (team-signed builds), else
+/// "Galaxy Camera" extension when installed (team-signed builds), else
 /// OBS's "OBS Virtual Camera" (OBS installed, virtual camera started once).
 ///
 /// Frames go into the extension's sink stream (CoreMediaIO direction 0).
@@ -28,7 +28,7 @@ final class VirtualCamera: NSObject {
         case galaxy
         case obs
 
-        var name: String { self == .galaxy ? "Fotocamera Galaxy" : "OBS Virtual Camera" }
+        var name: String { self == .galaxy ? "Galaxy Camera" : "OBS Virtual Camera" }
     }
 
     enum Install: Equatable {

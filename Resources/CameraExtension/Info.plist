@@ -4,8 +4,8 @@
 <dict>
 	<key>CFBundleExecutable</key><string>GalaxyCamera</string>
 	<key>CFBundleIdentifier</key><string>io.github.mineraleyt.galaxyconnect.camera</string>
-	<key>CFBundleName</key><string>Fotocamera Galaxy</string>
-	<key>CFBundleDisplayName</key><string>Fotocamera Galaxy</string>
+	<key>CFBundleName</key><string>Galaxy Camera</string>
+	<key>CFBundleDisplayName</key><string>Galaxy Camera</string>
 	<key>CFBundlePackageType</key><string>SYSX</string>
 	<key>CFBundleShortVersionString</key><string>0.1.0</string>
 	<key>CFBundleVersion</key><string>1</string>

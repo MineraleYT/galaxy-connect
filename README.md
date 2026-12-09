@@ -71,7 +71,7 @@ The interface is written in Italian, the source language; English lives in
 the app, run `python3 -I scripts/update-strings.py` to add new strings to the
 catalog (and drop unused ones), then translate the ones it lists.
 
-Camera share shows the phone's camera as a system webcam ("Fotocamera Galaxy")
+Camera share shows the phone's camera as a system webcam ("Galaxy Camera")
 through a CoreMediaIO camera extension. macOS installs it only from an app in
 /Applications signed by a team allowed to install system extensions (SIP stays
 on). Build it in with:
