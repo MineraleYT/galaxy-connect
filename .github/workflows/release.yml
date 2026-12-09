@@ -87,6 +87,14 @@ jobs:
 
       - run: swift test
 
+      # The call audio libraries, from the same cache as ci.yml (pinned and checksum-verified in
+      # scripts/build-calling-libs.py). The Swift build itself always starts from scratch here.
+      - name: Restore the call audio libraries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build/calling-native
+          key: calling-libs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-calling-libs.py') }}
+
       - run: bash scripts/build-app.sh
         env:
           SIGN_IDENTITY: "-"
