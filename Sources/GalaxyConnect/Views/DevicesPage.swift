@@ -101,6 +101,14 @@ private struct DeviceHub: View {
             }
             .frame(maxWidth: .infinity, minHeight: 360, maxHeight: .infinity)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { sky = $0 }
+            // ⓘ and ⚙ in the corner, as in the phone's hub.
+            .overlay(alignment: .topTrailing) {
+                HStack(spacing: 4) {
+                    HubInfoButton()
+                    HubIconButton(symbol: "gearshape", help: "Impostazioni") { model.page = .general }
+                }
+                .padding(12)
+            }
 
             Text(hint)
                 .font(.system(size: 13))
@@ -285,6 +293,56 @@ private struct DeviceHub: View {
             clearMessage(after: 4)
         default:
             break
+        }
+    }
+}
+
+/// A round, quiet icon button for the hub's corner.
+private struct HubIconButton: View {
+    let symbol: String
+    let help: LocalizedStringKey
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 15))
+                .foregroundStyle(.white.opacity(hovering ? 1 : 0.8))
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(.white.opacity(hovering ? 0.14 : 0)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+        .accessibilityLabel(Text(help))
+    }
+}
+
+/// ⓘ: how the hub works, in a popover.
+private struct HubInfoButton: View {
+    @State private var shown = false
+
+    var body: some View {
+        HubIconButton(symbol: "info.circle", help: "Come funziona") { shown.toggle() }
+            .popover(isPresented: $shown, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Come funziona").font(.system(size: 13, weight: .semibold))
+                    tip("hand.draw", "Trascina un dispositivo sul cerchio per avviare Multi Control.")
+                    tip("cursorarrow.click", "Fai clic su un dispositivo per vedere tutte le sue funzioni.")
+                    tip("arrow.up.and.down.and.arrow.left.and.right", "Sposta un dispositivo collegato dentro il cerchio per cambiargli posto.")
+                    tip("xmark.circle", "Trascinalo fuori dal cerchio per scollegarlo.")
+                }
+                .padding(16)
+                .frame(width: 300, alignment: .leading)
+            }
+    }
+
+    private func tip(_ symbol: String, _ text: LocalizedStringKey) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: symbol).frame(width: 18).foregroundStyle(.secondary)
+            Text(text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
