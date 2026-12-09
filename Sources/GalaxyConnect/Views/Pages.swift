@@ -16,6 +16,7 @@ struct GeneralPage: View {
     @AppStorage(Prefs.hideDockIcon) private var hideDockIcon = false
     @AppStorage(Prefs.notifyBattery) private var notifyBattery = false
     @AppStorage(Prefs.notifyMissedCalls) private var notifyMissedCalls = false
+    @FocusState private var nameFocused: Bool
 
     var body: some View {
         SettingsSection(title: "Account Samsung") {
@@ -64,6 +65,11 @@ struct GeneralPage: View {
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 200)
+                        .focused($nameFocused)
+                        // macOS puts the first text field in the window in focus when
+                        // the window opens: the name is edited only when clicked.
+                        .defaultFocus($nameFocused, false)
+                        .onAppear { DispatchQueue.main.async { nameFocused = false } }
                         .onSubmit {
                             deviceName = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
                             NSApp.keyWindow?.makeFirstResponder(nil)
