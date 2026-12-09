@@ -415,6 +415,16 @@ final class AppModel {
     // MARK: Multi Control
 
     func connectMultiControl(on device: Device? = nil) {
+        if isDemo, let device {
+            // Demo: pretend to connect, so the hub's animation can be seen.
+            multiControlDeviceID = device.id
+            multiControl = .connecting
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                if multiControlDeviceID == device.id, multiControl == .connecting { multiControl = .ready }
+            }
+            return
+        }
         guard let (id, connection) = liveConnection(device) else {
             multiControl = .failed(String(localized: "Il dispositivo non è collegato."))
             return
@@ -429,7 +439,10 @@ final class AppModel {
         multi.connect(using: connection, local: profile.localAddress)
     }
 
-    func disconnectMultiControl() { multi.disconnect() }
+    func disconnectMultiControl() {
+        if isDemo { multiControl = .off; return }
+        multi.disconnect()
+    }
 
     // MARK: Camera share
 
@@ -880,6 +893,8 @@ final class AppModel {
     }
 
     // MARK: Demo
+
+    private var isDemo: Bool { ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO"] == "1" }
 
     /// Example data for screenshots and UI work only; enabled with GALAXY_CONNECT_DEMO=1.
     func loadDemo() {
