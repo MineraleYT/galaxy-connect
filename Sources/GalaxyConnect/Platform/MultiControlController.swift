@@ -50,9 +50,30 @@ final class MultiControlController {
         _ = AXIsProcessTrustedWithOptions(options)
     }
 
-    func connect(using phone: PhoneConnection, local: BluetoothAddress) {
+    #if DEBUG
+    /// Research: press and release one key code on the phone without taking focus.
+    func debugSendKey(_ code: UInt16) {
+        guard let connection, var session else { return }
+        Log.link.info("Multi Control debug key \(code, privacy: .public)")
+        let focus = UserDefaults.standard.bool(forKey: "debug.multiControlKeyFocus")
+        if focus, let out = try? session.takeControl(entry: 0.5) { self.session = session; perform(out) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (focus ? 0.4 : 0)) {
+            connection.send(MultiControlWire.key(scanCode: code, down: true))
+            connection.send(MultiControlWire.key(scanCode: code, down: false))
+        }
+        if focus {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
+                guard var session = self.session, let out = try? session.release() else { return }
+                self.session = session
+                perform(out)
+            }
+        }
+    }
+    #endif
+
+    func connect(using phone: PhoneConnection, local: BluetoothAddress, requireAccessibility: Bool = true) {
         guard connection == nil else { return }
-        guard Self.hasAccessibility else {
+        guard Self.hasAccessibility || !requireAccessibility else {
             Self.requestAccessibility()
             state = .failed(String(localized: "Consenti Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Accessibilità, poi riprova."))
             return

@@ -41,6 +41,7 @@ DistributedNotificationCenter.default().postNotificationName(
 | `dumpResources` | – | Saves every device's resource tree now |
 | `storage`, `storageStop` | `phone`, `tablet` or none | Phone files in Finder |
 | `multiControl`, `multiControlStop` | `phone`, `tablet` or none | Multi Control |
+| `multiControlKey` | `<kind>:<code>`, e.g. `phone:164` | Opens Multi Control without input capture and sends one key code (decimal); with `defaults write io.github.mineraleyt.galaxyconnect debug.multiControlKeyFocus -bool YES` it hands focus to the phone around the key |
 | `hotspot` | – | Auto Hotspot: ask the phone and join it |
 | `remoteMedia` | `phone:1` photo, `phone:4` scan, `phone:0` cancel | Take photo / scan document |
 | `rawCommand` | `<kind>:<handler>:<command>:<1 req, 2 resp, 3 event>:<hex>` | Sends any command |

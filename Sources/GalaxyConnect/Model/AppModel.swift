@@ -437,6 +437,18 @@ final class AppModel {
         multi.disconnect()
     }
 
+    #if DEBUG
+    /// Research: opens Multi Control without Accessibility (no input capture) and sends one key code.
+    func debugMultiControlKey(_ code: UInt16?, on device: Device?) {
+        guard let (id, connection) = liveConnection(device), let profile else { return }
+        if multiControl == .off || multiControlDeviceID != id {
+            multiControlDeviceID = id
+            multi.connect(using: connection, local: profile.localAddress, requireAccessibility: false)
+        }
+        if let code { multi.debugSendKey(code) }
+    }
+    #endif
+
     // MARK: Camera share
 
     /// Uses the phone's camera: opens the session if needed and shows the preview.

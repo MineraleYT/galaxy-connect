@@ -21,6 +21,12 @@ extension AppModel {
         observe("storageStop") { model, _ in model.disconnectStorage() }
         observe("multiControl") { model, object in model.connectMultiControl(on: model.debugDevice(object)) }
         observe("multiControlStop") { model, _ in model.disconnectMultiControl() }
+        // Object "<kind>:<code>" (decimal key code), e.g. "phone:164"; "phone" alone only connects.
+        observe("multiControlKey") { model, object in
+            let parts = (object ?? "phone").split(separator: ":")
+            let device = model.debugDevice(parts.first.map(String.init))
+            model.debugMultiControlKey(parts.count > 1 ? UInt16(parts[1]) : nil, on: device)
+        }
         observe("hotspot") { model, _ in model.connectToHotspot() }
         // Saves every device's resource tree under ~/Library/Logs/GalaxyConnect.
         observe("dumpResources") { model, _ in model.researchConnections.forEach { $0.requestResources() } }
