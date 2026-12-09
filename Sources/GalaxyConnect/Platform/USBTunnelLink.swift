@@ -88,10 +88,10 @@ final class USBTunnelLink: @unchecked Sendable {
     // MARK: Lifecycle
 
     func start() throws {
-        guard let service = Self.interfaceService() else { throw GalaxyError.rejected("USB channel not found") }
+        guard let service = Self.interfaceService() else { throw GalaxyError.rejected(String(localized: "Canale USB non trovato.")) }
         let interface = try IOUSBHostInterface(__ioService: service, options: [], queue: queue) { [weak self] _, type, _ in
             guard type == Self.serviceTerminated else { return }
-            self?.queue.async { self?.finish("tablet unplugged or switched USB mode") }
+            self?.queue.async { self?.finish(String(localized: "il tablet è stato scollegato o ha cambiato modalità USB")) }
         }
         var inPipe: IOUSBHostPipe?
         var outPipe: IOUSBHostPipe?
@@ -104,7 +104,7 @@ final class USBTunnelLink: @unchecked Sendable {
         }
         guard let inPipe, let outPipe else {
             interface.destroy()
-            throw GalaxyError.rejected("USB channel has no bulk pipes")
+            throw GalaxyError.rejected(String(localized: "Il canale USB non ha i canali dati necessari."))
         }
         queue.sync {
             self.interface = interface
@@ -112,7 +112,7 @@ final class USBTunnelLink: @unchecked Sendable {
             self.outPipe = outPipe
             for _ in 0..<2 {
                 // Kernel-backed: their length is fixed at the capacity and must not change.
-                guard let buffer = try? interface.ioData(withCapacity: Self.readSize) else { return finish("cannot allocate USB buffers") }
+                guard let buffer = try? interface.ioData(withCapacity: Self.readSize) else { return finish(String(localized: "impossibile preparare i buffer USB")) }
                 read(into: buffer)
             }
             perform(session.start())
@@ -297,7 +297,7 @@ final class USBTunnelLink: @unchecked Sendable {
             try inPipe.enqueueIORequest(with: buffer, completionTimeout: 0) { [weak self] status, transferred in
                 guard let self, !self.finished else { return }
                 guard status == kIOReturnSuccess else {
-                    if status != kIOReturnAborted { self.finish(String(format: "USB read failed (0x%08x)", status)) }
+                    if status != kIOReturnAborted { self.finish(String(localized: "lettura USB non riuscita (\(String(format: "0x%08x", status)))")) }
                     return
                 }
                 let data = Data(bytes: buffer.bytes, count: transferred)
@@ -314,7 +314,7 @@ final class USBTunnelLink: @unchecked Sendable {
                 }
             }
         } catch {
-            finish("USB read failed: \(error.localizedDescription)")
+            finish(String(localized: "lettura USB non riuscita: \(error.localizedDescription)"))
         }
     }
 
@@ -334,7 +334,7 @@ final class USBTunnelLink: @unchecked Sendable {
                 try outPipe.enqueueIORequest(with: NSMutableData(data: message), completionTimeout: 2) { [weak self] status, _ in
                     guard let self, !self.finished else { return }
                     guard status == kIOReturnSuccess else {
-                        return self.finish(String(format: "USB write failed (0x%08x)", status))
+                        return self.finish(String(localized: "scrittura USB non riuscita (\(String(format: "0x%08x", status)))"))
                     }
                     self.transfersInFlight -= 1
                     self.transfersDone += 1
@@ -347,7 +347,7 @@ final class USBTunnelLink: @unchecked Sendable {
                 }
                 if message.count % 512 == 0 { try outPipe.enqueueIORequest(with: nil, completionTimeout: 2, completionHandler: nil) }
             } catch {
-                return finish("USB write failed: \(error.localizedDescription)")
+                return finish(String(localized: "scrittura USB non riuscita: \(error.localizedDescription)"))
             }
         }
         if outboxHead == outbox.count {

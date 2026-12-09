@@ -13,18 +13,18 @@ final class CaptureConverter {
         let frames = Int(input.frameLength), inputRate = input.format.sampleRate
         guard frames > 0, frames <= 65_536, (8_000...192_000).contains(inputRate),
               (1...32).contains(input.format.channelCount) else {
-            throw GalaxyError.malformed("Invalid microphone capture format.")
+            throw GalaxyError.malformed(String(localized: "Formato di acquisizione del microfono non valido."))
         }
         guard let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: inputRate, channels: 1, interleaved: false),
               let source = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: input.frameLength),
               let destination = source.floatChannelData?[0] else {
-            throw GalaxyError.malformed("Could not allocate microphone conversion buffer.")
+            throw GalaxyError.malformed(String(localized: "Impossibile preparare il buffer di conversione del microfono."))
         }
         if converter == nil || rate != inputRate {
             converter = AVAudioConverter(from: mono, to: target)
             rate = inputRate
         }
-        guard let converter else { throw GalaxyError.malformed("Could not initialize microphone conversion.") }
+        guard let converter else { throw GalaxyError.malformed(String(localized: "Impossibile avviare la conversione del microfono.")) }
         let stride = input.stride
         if let samples = input.floatChannelData {
             for i in 0..<frames { destination[i] = samples[0][i * stride] }
@@ -33,12 +33,12 @@ final class CaptureConverter {
         } else if let samples = input.int32ChannelData {
             for i in 0..<frames { destination[i] = Float(samples[0][i * stride]) / 2_147_483_648 }
         } else {
-            throw GalaxyError.malformed("Unsupported microphone sample representation.")
+            throw GalaxyError.malformed(String(localized: "Formato dei campioni del microfono non supportato."))
         }
         source.frameLength = input.frameLength
         let capacity = AVAudioFrameCount(Double(frames) * 16_000 / inputRate) + 64
         guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else {
-            throw GalaxyError.malformed("Could not allocate converted microphone buffer.")
+            throw GalaxyError.malformed(String(localized: "Impossibile preparare il buffer del microfono convertito."))
         }
         var fed = false
         var error: NSError?
@@ -49,7 +49,7 @@ final class CaptureConverter {
             return source
         }
         if let error { throw error }
-        guard status != .error else { throw GalaxyError.malformed("Microphone conversion failed.") }
+        guard status != .error else { throw GalaxyError.malformed(String(localized: "Conversione del microfono non riuscita.")) }
         return output
     }
 }
@@ -93,7 +93,7 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
     func start() throws {
         guard !running else { return }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-            throw GalaxyError.rejected("Microphone access is not allowed for Galaxy Connect.")
+            throw GalaxyError.rejected(String(localized: "Galaxy Connect non ha il permesso di usare il microfono."))
         }
         // Voice processing gives echo cancellation, but its I/O unit fails to initialize (-10875) on
         // some device combinations, such as a separate Bluetooth output. Then the call continues on

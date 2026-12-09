@@ -711,6 +711,16 @@
         }
       }
     },
+    "Canale USB non trovato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB channel not found."
+          }
+        }
+      }
+    },
     "Carico l'account…" : {
       "localizations" : {
         "en" : {
@@ -1341,6 +1351,16 @@
         }
       }
     },
+    "Conversione del microfono non riuscita." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microphone conversion failed."
+          }
+        }
+      }
+    },
     "Copia" : {
       "localizations" : {
         "en" : {
@@ -1641,6 +1661,26 @@
         }
       }
     },
+    "Formato dei campioni del microfono non supportato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unsupported microphone sample format."
+          }
+        }
+      }
+    },
+    "Formato di acquisizione del microfono non valido." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid microphone capture format."
+          }
+        }
+      }
+    },
     "Foto da %@" : {
       "localizations" : {
         "en" : {
@@ -1717,6 +1757,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Galaxy Connect %@ is ready: it replaces this version when you restart or quit the app."
+          }
+        }
+      }
+    },
+    "Galaxy Connect non ha il permesso di usare il microfono." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect isn't allowed to use the microphone."
           }
         }
       }
@@ -1867,6 +1917,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The Bluetooth channel closed."
+          }
+        }
+      }
+    },
+    "Il canale USB non ha i canali dati necessari." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The USB channel has no data pipes."
           }
         }
       }
@@ -2121,12 +2181,42 @@
         }
       }
     },
+    "Impossibile avviare la conversione del microfono." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not start the microphone conversion."
+          }
+        }
+      }
+    },
     "Impossibile copiare l'aggiornamento accanto all'app: %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't copy the update next to the app: %@"
+          }
+        }
+      }
+    },
+    "Impossibile preparare il buffer del microfono convertito." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not allocate the converted microphone buffer."
+          }
+        }
+      }
+    },
+    "Impossibile preparare il buffer di conversione del microfono." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not allocate the microphone conversion buffer."
           }
         }
       }
@@ -4001,12 +4091,52 @@
         }
       }
     },
+    "il tablet è stato scollegato o ha cambiato modalità USB" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the tablet was unplugged or switched USB mode"
+          }
+        }
+      }
+    },
     "il telefono non ha risposto (controlla la richiesta sul telefono)" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "the phone didn't respond (check the request on the phone)"
+          }
+        }
+      }
+    },
+    "impossibile preparare i buffer USB" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "could not allocate USB buffers"
+          }
+        }
+      }
+    },
+    "lettura USB non riuscita (%@)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB read failed (%@)"
+          }
+        }
+      }
+    },
+    "lettura USB non riuscita: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB read failed: %@"
           }
         }
       }
@@ -4097,6 +4227,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "request replaced"
+          }
+        }
+      }
+    },
+    "scrittura USB non riuscita (%@)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB write failed (%@)"
+          }
+        }
+      }
+    },
+    "scrittura USB non riuscita: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB write failed: %@"
           }
         }
       }
