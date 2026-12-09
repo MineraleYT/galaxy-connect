@@ -353,8 +353,6 @@ final class AppModel {
     var tabletConnected: Bool { devices.contains { $0.kind == .tablet && $0.connected } }
     /// Whether a Samsung device is plugged into this Mac with a USB cable (Second screen needs one).
     var usbCableAttached = false
-    /// Second screen runs over adb for now: it needs Android platform-tools on this Mac.
-    var secondScreenSupported: Bool { ADBBridge.adb != nil }
     @ObservationIgnored private let usbWatcher = USBWatcher()
 
     init() {
@@ -490,10 +488,6 @@ final class AppModel {
     func requestSecondScreen() {
         guard let (connection, connected) = connection(kind: .tablet), connected else {
             secondScreen = .failed(String(localized: "Il tablet non è collegato."))
-            return
-        }
-        guard secondScreenSupported else {
-            secondScreen = .failed(String(localized: "Installa gli strumenti Android (adb) e attiva il debug USB sul tablet."))
             return
         }
         guard usbCableAttached else {

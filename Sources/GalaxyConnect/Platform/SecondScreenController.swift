@@ -51,6 +51,8 @@ final class SecondScreenController {
     private var streamer: SecondScreenStreamer?
     private var keepAlive: Timer?
     private var videoTarget: SecondScreenStreamer.Target?
+    /// Samsung's USB channel, when it replaces adb.
+    private var tunnel: USBTunnelLink?
     private var sourceID = UUID()
     /// Set while the virtual display is coming online; cleared by `stop()`.
     private var displayRequest: UUID?
@@ -73,6 +75,14 @@ final class SecondScreenController {
             return
         }
         Task {
+            if Self.prefersUSBTunnel, let link = await openTunnel() {
+                tunnel = link
+                videoTarget = .tunnel(link)
+                Log.link.notice("Second screen: video over USB (Samsung channel)")
+                await connectMICE()
+                return
+            }
+            guard case .starting = state else { return }
             // The tablet re-enumerates on USB when it switches to its Second
             // screen mode: wait until adb sees it again.
             await ADBBridge.waitForDevice()
@@ -122,21 +132,94 @@ final class SecondScreenController {
         uibcListener = nil
         releaseTouch()
         ADBBridge.stopRelay()
+        tunnel?.onEnd = nil
+        tunnel?.stop()
+        tunnel = nil
         displayRequest = nil
         display = nil
         if state != .off { state = .off }
+    }
+
+    // MARK: Samsung USB channel
+
+    /// Samsung's USB channel comes first; adb is the fallback when the channel
+    /// does not open. `experimental.secondScreen.usbTunnel` = NO skips the
+    /// channel while adb is installed.
+    static var prefersUSBTunnel: Bool {
+        ADBBridge.adb == nil || UserDefaults.standard.object(forKey: "experimental.secondScreen.usbTunnel") as? Bool ?? true
+    }
+
+    /// Opens Samsung's USB channel with our ports forwarded. The tablet may
+    /// re-enumerate while it switches USB mode, so keep trying for a while.
+    private func openTunnel() async -> USBTunnelLink? {
+        var resetTried = false
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            guard case .starting = state else { return nil }
+            guard USBTunnelLink.interfaceService().map({ IOObjectRelease($0); return true }) ?? false else {
+                try? await Task.sleep(for: .milliseconds(500))
+                continue
+            }
+            let link = USBTunnelLink(ports: [
+                .init(.toDevice, .tcp, Self.micePort),
+                .init(.fromDevice, .tcp, Self.rtspPort),
+                .init(.fromDevice, .tcp, Self.uibcPort),
+            ])
+            switch await Self.waitUntilReady(link) {
+            case .ready:
+                link.onEnd = { [weak self] reason in
+                    guard let self, self.tunnel === link else { return }
+                    self.fail(String(localized: "Collegamento USB interrotto: \(reason)"))
+                }
+                return link
+            case .ended(let reason):
+                Log.link.error("Second screen: USB channel failed: \(reason, privacy: .public)")
+                link.stop()
+            case .silent:
+                // A daemon restarted by Android reads nothing until the gadget binds again.
+                link.stop()
+                guard !resetTried else { return nil }
+                resetTried = true
+                Log.link.error("Second screen: USB channel silent, resetting the device")
+                _ = USBTunnelLink.resetDevice()
+                try? await Task.sleep(for: .seconds(3))
+                continue
+            }
+            try? await Task.sleep(for: .milliseconds(700))
+        }
+        return nil
+    }
+
+    private enum TunnelStart { case ready, ended(String), silent }
+
+    private static func waitUntilReady(_ link: USBTunnelLink) async -> TunnelStart {
+        await withCheckedContinuation { continuation in
+            var done = false
+            let finish: (TunnelStart) -> Void = { result in
+                guard !done else { return }
+                done = true
+                link.onReady = nil
+                continuation.resume(returning: result)
+            }
+            link.onReady = { finish(.ready) }
+            link.onEnd = { finish(.ended($0)) }
+            do { try link.start() } catch { finish(.ended(String(describing: error))) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { finish(.silent) }
+        }
     }
 
     // MARK: MS-MICE
 
     /// The tablet opens its MICE server a moment after the user's confirmation; retry.
     private func connectMICE() async {
-        await ADBBridge.prepare(micePort: Self.micePort, reverse: [Self.rtspPort, Self.uibcPort])
+        if tunnel == nil { await ADBBridge.prepare(micePort: Self.micePort, reverse: [Self.rtspPort, Self.uibcPort]) }
         for attempt in 0..<40 {
             guard case .starting = state else { return }
             // adb accepts the forwarded connection even when nothing listens on
             // the tablet, so first check that its MICE server is really up.
-            if await ADBBridge.isListening(port: Self.micePort), await sendSourceReady() {
+            // The USB channel closes the connection at once in that case.
+            let listening = tunnel != nil ? true : await ADBBridge.isListening(port: Self.micePort)
+            if listening, await sendSourceReady() {
                 Log.link.info("Second screen: SOURCE_READY sent (attempt \(attempt, privacy: .public))")
                 return
             }
@@ -149,6 +232,7 @@ final class SecondScreenController {
         let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.micePort)!, using: .tcp)
         let name = MacName.current
         let message = MICE.sourceReady(name: name, rtspPort: Self.rtspPort, sourceID: sourceID)
+        var closedByPeer = false
         let ok: Bool = await withCheckedContinuation { continuation in
             var resumed = false
             let finish: @Sendable (Bool) -> Void = { value in
@@ -161,6 +245,10 @@ final class SecondScreenController {
             connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
+                    // A dead end (nothing listening behind the forwarder) closes right away.
+                    connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, complete, error in
+                        if complete || error != nil { DispatchQueue.main.async { closedByPeer = true } }
+                    }
                     connection.send(content: message, completion: .contentProcessed { error in finish(error == nil) })
                 case .failed, .waiting:
                     finish(false)
@@ -173,7 +261,7 @@ final class SecondScreenController {
         // adb accepts the forwarded connection even when nothing listens on the tablet;
         // a real server keeps it open, a dead end closes it at once.
         if ok { try? await Task.sleep(for: .milliseconds(300)) }
-        if ok, connection.state == .ready {
+        if ok, connection.state == .ready, !closedByPeer {
             mice?.cancel()
             mice = connection
             return true
@@ -240,6 +328,7 @@ final class SecondScreenController {
             case .keyFrameRequested:
                 streamer?.requestKeyFrame()
             case .teardown:
+                Log.link.info("Second screen: the tablet ended the session (RTSP teardown)")
                 stop()
             }
         }
@@ -339,6 +428,12 @@ final class SecondScreenController {
         let request = UUID()
         displayRequest = request
         Task {
+            if case .tunnel(let link) = videoTarget {
+                guard await link.open(.init(.toDevice, .udp, UInt16(port))) else {
+                    if displayRequest == request { fail(String(localized: "Il tablet non ha aperto la porta video sul cavo USB.")) }
+                    return
+                }
+            }
             let display = await Self.makeDisplay()
             // Stopped (or restarted) while macOS was bringing the display up.
             guard displayRequest == request, let videoTarget else { return }
@@ -428,9 +523,13 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         case relay(port: UInt16)
         /// Straight UDP over the network.
         case udp(host: String)
+        /// Datagrams through Samsung's USB channel.
+        case tunnel(USBTunnelLink)
     }
 
-    private let udp: NWConnection
+    private let udp: NWConnection?
+    private let tunnel: USBTunnelLink?
+    private let port: UInt16
     private let framed: Bool
     private var stream: SCStream?
     private var encoder: VTCompressionSession?
@@ -446,7 +545,12 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         self.displayID = displayID
         self.width = width
         self.height = height
+        self.port = port
+        tunnel = if case .tunnel(let link) = target { link } else { nil }
         switch target {
+        case .tunnel:
+            udp = nil
+            framed = false
         case .relay(let relayPort):
             let options = NWProtocolTCP.Options()
             options.noDelay = true
@@ -463,10 +567,10 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
     func start() async throws {
         // If the USB relay (or the Wi-Fi path) goes away, stop pretending to
         // stream: the caller shows the error instead of a frozen picture.
-        udp.stateUpdateHandler = { [weak self] state in
+        udp?.stateUpdateHandler = { [weak self] state in
             if case .failed(let error) = state { self?.onError?("Video: \(error.localizedDescription)") }
         }
-        udp.start(queue: queue)
+        udp?.start(queue: queue)
         try makeEncoder()
         // The display needs a moment before ScreenCaptureKit lists it.
         var target: SCDisplay?
@@ -507,7 +611,7 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         queue.async { [self] in
             if let encoder { VTCompressionSessionInvalidate(encoder) }
             encoder = nil
-            udp.cancel()
+            udp?.cancel()
         }
     }
 
@@ -623,16 +727,22 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
 
         let pts = UInt64(max(0, sample.presentationTimeStamp.seconds) * 90_000)
         for datagram in packetizer.packetize(accessUnit: annexB, pts90k: pts, keyFrame: keyFrame) {
-            udp.send(content: framed ? Data([UInt8(datagram.count >> 8), UInt8(datagram.count & 0xFF)]) + datagram : datagram,
+            if let tunnel {
+                tunnel.send(datagram: datagram, to: port)
+                continue
+            }
+            udp?.send(content: framed ? Data([UInt8(datagram.count >> 8), UInt8(datagram.count & 0xFF)]) + datagram : datagram,
                      completion: .idempotent)
         }
         frames += 1
         if frames % 600 == 1 { Log.link.info("Second screen: \(self.frames, privacy: .public) frames sent") }
     }
+
 }
 
 /// Development transport: forwards the tablet's MICE port and our RTSP port
-/// over the USB cable with adb. To be replaced by Samsung's USB channel.
+/// over the USB cable with adb. Fallback while Samsung's own USB channel
+/// (`USBTunnelLink`) proves itself; used only when it is unavailable.
 enum ADBBridge {
     static var adb: String? {
         ["/opt/homebrew/bin/adb", "/usr/local/bin/adb", "\(NSHomeDirectory())/Library/Android/sdk/platform-tools/adb"]
@@ -762,3 +872,4 @@ private final class RunResult: @unchecked Sendable {
         pending?.resume(returning: (status, String(decoding: data, as: UTF8.self)))
     }
 }
+

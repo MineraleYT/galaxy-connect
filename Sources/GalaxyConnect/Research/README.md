@@ -112,7 +112,81 @@ context (bit set = feature on) and per-type rules. For a PC (type 5):
 | 7 Calls, 8 Texts | phone: a switch that acts on the CMC device named by `0106 0104` |
 | 9 Second screen | tablet: tapping it sends handler 11 command 2 `[9, seq, 1]` |
 
-Feature 9 is declared when adb is installed and starts Second screen like the
+Feature 9 is always declared (Second screen runs over Samsung's USB channel,
+adb only as a fallback) and starts Second screen like the
 Mac's own switch. Features 7/8 are not declared: the switch changes the device's
 activation on Samsung's server, and this Mac enrolls only while calls are on.
 
+
+### USB channel without adb (`conn_gadget`, Samsung "CSSVC")
+
+What Windows' Second Screen app (Store 9PLTXW5DX5KB) uses instead of adb.
+Verified on Tab S9 (One UI 8) from macOS userspace with libusb, no driver.
+
+**Tablet side.** When `sys.usb.config` contains `conn_gadget` (the Second
+screen app sets it with `UsbManager.semSetMode(10)`; with or without adb),
+init starts `/system/bin/ss_conn_daemon2` ("CSSVC" 2.19.1.0, user `system`,
+logs `CSSVC_*` warnings/errors to logcat). The gadget is a plain byte pipe
+(`/dev/android_ssusbcon`, no control requests): interface class
+`FF/40/03` (number 3 with adb), bulk IN `0x85`, bulk OUT `0x03`, VID/PID
+`04E8:6860`. The daemon is a port forwarder between the cable and the
+tablet's `127.0.0.1`, for TCP and UDP. Windows' side of it is
+`ss_conn_service2.exe` (Samsung USB driver package) behind `ss_conn_lib2.dll`.
+
+**Framing.** Every message: header of five little-endian u32 —
+`"CONN"`, type, total length (header included), kind (1 request,
+2 response, 3 indication), sequence number (each side counts its own;
+a response echoes the request's). Responses start their body with a u32
+status (0 = ok). Several messages may share one USB transfer. **A message
+longer than 4095 bytes stalls the daemon's reader** until the USB device is
+reset (unbind/bind).
+
+| Type | Direction | Body (after header) |
+|---|---|---|
+| `0x02` version | Mac → tab | – ; resp: status, 2, 0, version string (64) |
+| `0x09` device info | Mac → tab | – ; resp: status, uuid (64, new at every daemon start), model (64), version (64) |
+| `0x0b` host attached | Mac → tab | – ; resp: status |
+| `0x0a` keepalive | Mac → tab | – ; resp: status. Without one for ~11 s the daemon ends the session (`0x0d`) and drops all ports. Windows sends one every few seconds |
+| `0x0d` session closed | tab → Mac | indication, 16-byte header only (no seq) |
+| `0x14` open port | Mac → tab | handle u32 (ours), uuid (64), `CONN_CONNECTION_PARAM` (28): u8 type 1, u8 rev 1, u16 size 28, op (1 listen on the tablet, 2 connect to the tablet), family 4, proto (6 TCP, 17 UDP), port, dynamic 0, client port 0; resp: status, handle, port, 0 |
+| `0x15` close port | Mac → tab | uuid (64), handle; resp: status |
+| `0x03` open stream (TCP) | either way | handle, IP string (16), stream id of the sender; resp: status, errno, handle, IP string (16), stream id of the responder. Status 4 = connect failed (errno 111 = refused). UDP ports answer status 1: no streams |
+| `0x05` data | either way | proto, handle, family 4, sender's stream id, receiver's stream id, port, port, 0x38, payload length; then payload. resp (ack, after the bytes are written to the socket): status (0 ok, 9 stream closed), message length, error |
+| `0x04` close stream | either way | handle, IP string (16), receiver's stream id; resp: status |
+| `0x17` | Mac → tab | – ; resp: status (meaning unknown) |
+
+UDP `0x05`: from the tablet, sender id = the listening port and receiver id =
+the datagram's source port; towards the tablet (connect ports) the sender id
+picks the daemon's sending socket: use the port.
+
+**Measured.** RTT ~5 ms; UDP 1400-byte datagrams ~500 Mbit/s sent, ~350
+reach `nc`; TCP 4039-byte chunks with a 256 KB unacked window ~26 Mbit/s.
+
+**Daemon quirks.** Releasing the interface on the Mac makes the daemon see
+EINTR on the gadget; after 11 it exits and init restarts it, and the new
+one reads nothing until the device re-binds (USB reset from the Mac fixes
+it). Keep the interface claimed for the whole session.
+
+**Pipe details** (found while implementing `USBTunnelLink`):
+- An OUT transfer whose length is a multiple of the packet size (1024 at
+  SuperSpeed) waits in the gadget until more bytes arrive (~2 s with
+  keepalives): follow it with a zero-length packet, which the daemon ignores.
+- While video flows, a stray `0x5A` byte sometimes precedes a data ack
+  (`0x05` response) on the IN pipe. The decoder resynchronises on the next
+  `"CONN"` header.
+- A session's closing `0x0d` stays in the IN pipe and is read by the next
+  session: ignore `0x0d` until "host attached" is answered.
+- Only an explicit close of the interface counts towards the daemon's 11
+  EINTRs (killing the app does not). After a restart Android's Second screen
+  start re-binds the gadget, so a fresh session worked without a USB reset.
+
+**Implementation.** `GalaxyCore/USBTunnel.swift` (framing and session, no
+I/O, tested) and `Platform/USBTunnelLink.swift` (IOUSBHost pipes, local
+listeners). `SecondScreenController` uses it first and falls back to adb
+when the channel does not open (`defaults write io.github.mineraleyt.galaxyconnect
+experimental.secondScreen.usbTunnel -bool NO` skips it): MICE 7250 to the tablet,
+RTSP 7236 and UIBC 7239 from it, RTP to the negotiated port as UDP.
+
+**Windows' ports** (`SecondScreenUsb.OpenConnections`): listen TCP 7260,
+7236 (RTSP), 50000 (UIBC); connect TCP 7250 (MICE), 25030 (HDCP); connect
+UDP 19000/19001 (RTP/RTCP), 50001/50002 (hardware cursor).
