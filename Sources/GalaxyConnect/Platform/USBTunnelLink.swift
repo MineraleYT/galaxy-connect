@@ -27,6 +27,10 @@ final class USBTunnelLink: @unchecked Sendable {
     private var outboxHead = 0
     private var transfersInFlight = 0
     private var skipEvents = 0
+    /// OUT transfers queued / completed so far, for `whenSent`.
+    private var transfersQueued = 0
+    private var transfersDone = 0
+    private var sentWaiters: [(Int, () -> Void)] = []
     private var keepAlive: DispatchSourceTimer?
     private var listeners: [NWListener] = []
     private var connections: [USBTunnel.StreamID: NWConnection] = [:]
@@ -178,6 +182,14 @@ final class USBTunnelLink: @unchecked Sendable {
         }
     }
 
+    /// Calls `done` (on the link's queue) once everything queued so far has left over USB.
+    func whenSent(_ done: @escaping () -> Void) {
+        queue.async { [self] in
+            if transfersDone >= transfersQueued + (outbox.count - outboxHead) { return done() }
+            sentWaiters.append((transfersQueued + (outbox.count - outboxHead), done))
+        }
+    }
+
     private func startListeners() {
         for port in session.ports where port.direction == .toDevice && port.transport == .tcp {
             do {
@@ -317,6 +329,7 @@ final class USBTunnelLink: @unchecked Sendable {
             let message = outbox[outboxHead]
             outboxHead += 1
             transfersInFlight += 1
+            transfersQueued += 1
             do {
                 try outPipe.enqueueIORequest(with: NSMutableData(data: message), completionTimeout: 2) { [weak self] status, _ in
                     guard let self, !self.finished else { return }
@@ -324,6 +337,12 @@ final class USBTunnelLink: @unchecked Sendable {
                         return self.finish(String(format: "USB write failed (0x%08x)", status))
                     }
                     self.transfersInFlight -= 1
+                    self.transfersDone += 1
+                    if !self.sentWaiters.isEmpty {
+                        let due = self.sentWaiters.filter { $0.0 <= self.transfersDone }
+                        self.sentWaiters.removeAll { $0.0 <= self.transfersDone }
+                        due.forEach { $0.1() }
+                    }
                     self.write()
                 }
                 if message.count % 512 == 0 { try outPipe.enqueueIORequest(with: nil, completionTimeout: 2, completionHandler: nil) }

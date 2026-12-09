@@ -190,3 +190,52 @@ RTSP 7236 and UIBC 7239 from it, RTP to the negotiated port as UDP.
 **Windows' ports** (`SecondScreenUsb.OpenConnections`): listen TCP 7260,
 7236 (RTSP), 50000 (UIBC); connect TCP 7250 (MICE), 25030 (HDCP); connect
 UDP 19000/19001 (RTP/RTCP), 50001/50002 (hardware cursor).
+
+### Latency and frame rate (Tab S9, `libremotedisplay_wfd`)
+
+- **One message per OUT transfer.** Batching several channel messages in
+  one bulk transfer made the daemon drop one now and then when a message
+  straddled two of its reads: ~50 RTP packets lost per 30 s (frozen frames,
+  a stuck pointer). One message per transfer, up to 8 queued: 0 lost.
+- **Reference frames.** VideoToolbox's default SPS declares
+  `max_num_ref_frames` / `max_dec_frame_buffering` 11; the Qualcomm decoder
+  then sizes its output delay to 17 frames. `ReferenceBufferCount = 1`
+  makes the SPS declare 1 (lower bound of glass-to-glass latency 28 → 11 ms).
+- **M3 extras.** The sink answers `wfd_sec_low_latency_mode: none`,
+  `wfd_sec_framerate: none`, `wfd_sec_sink_resolution` 2560x1600 and lists
+  H.265; we only turn low latency on when it is offered.
+- **No audio** (`wfd_audio_codecs: none`) and the PTS−PCR gap (40 vs 0 ms,
+  `experimental.secondScreen.ptsDelayMs`) made no measurable difference.
+- **120 Hz is not reachable.** The sink's video format table stops at
+  60 fps and `mVideoFPS` comes from it (width/height can be overridden, fps
+  cannot). At 120 fps (`experimental.secondScreen.fps`) the Mac sent ~75–84
+  fps, frames queued in the sink and latency grew to ~300 ms (2560x1600;
+  1920x1200 also stayed at ~75 fps sent). The renderer shows frames on arrival only while the
+  tablet's screen is being touched (non-AVSync), otherwise at their PTS.
+- **The sink's PTS schedule held frames ~57 ms.** It shows each frame at
+  PTS + (arrival − PTS of the first frame). SurfaceFlinger's
+  `dumpsys SurfaceFlinger --latency '<hash> SurfaceView[…SecondScreenPlayer]@0(BLAST)#<id>'`
+  (the hash prefix is required) gives desired present, actual present and
+  buffer-ready times per frame: ready → on glass was 63 ms. Letting PTS fall
+  behind real time (5% until 500 ms behind, then steady;
+  `experimental.secondScreen.ptsLagMs`) makes every frame late for that
+  schedule, so the sink shows it as soon as it is decoded: 24–28 ms (about
+  1.5 refreshes, SurfaceFlinger's own pipeline). A small lag meant to keep a
+  few ms of slack is unreliable: the natural hold differs between sessions.
+- **PTS from the composition time.** Stamping frames when they reached the
+  encoder carried ScreenCaptureKit's callback jitter; the tablet then put two
+  frames in one refresh and skipped the next (46 fps shown out of 60 in some
+  sessions). The sample's own timestamp is evenly spaced: 60.0 fps shown.
+- **Capture interval.** At `minimumFrameInterval` 1/60 ScreenCaptureKit
+  delivered 57–58 fps from a 60 Hz display; 1/120 delivers every refresh.
+- **Key frames.** One per second (~120 KB for a busy 2560x1600 desktop) took
+  15–20 ms through the tablet's daemon, which relays ~6 MB/s of 1.3 KB
+  messages (8 or 32 transfers in flight made no difference). Now one every
+  10 s; the sink asks for one when it needs it (`wfd_idr_request`).
+- **Datagram size.** The sink's RTP receiver truncates datagrams above an
+  MTU: 21 TS packets per datagram broke the stream (and after 20 s "source is
+  not sending any RTP packets" → TEARDOWN). 7 per datagram is the limit.
+- **Encoder.** ~9.3 ms per 2560x1600 frame with low-latency rate control
+  (16.5 ms without), whatever the content; speed-over-quality changed nothing.
+- `experimental.secondScreen.stats` logs per-stage timings every 2 s
+  (capture, encode, USB send, frame sizes, frame interval).
