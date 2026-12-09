@@ -213,7 +213,7 @@ private struct DeviceMenuRow: View {
     var body: some View {
         Button { showMenu() } label: {
             HStack(spacing: 8) {
-                DeviceGlyph(kind: device.kind, size: 14)
+                DeviceGlyph(kind: device.kind, size: 16)
                     .frame(width: 16)
                     .foregroundStyle(Theme.mutedForeground)
                 Text(device.name).font(.system(size: 13)).foregroundStyle(Theme.foreground).lineLimit(1)
