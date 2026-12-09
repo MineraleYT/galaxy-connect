@@ -1151,6 +1151,16 @@
         }
       }
     },
+    "Condividi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share"
+          }
+        }
+      }
+    },
     "Condividi fotocamera" : {
       "localizations" : {
         "en" : {
@@ -1391,6 +1401,16 @@
         }
       }
     },
+    "Copia il numero" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy the number"
+          }
+        }
+      }
+    },
     "Copia la versione, utile per le segnalazioni di bug" : {
       "localizations" : {
         "en" : {
@@ -1547,6 +1567,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Items shown below and in the menu bar menu."
+          }
+        }
+      }
+    },
+    "Elimina" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete"
           }
         }
       }
@@ -2531,16 +2561,6 @@
         }
       }
     },
-    "Le chiamate che hanno squillato qui da quando Galaxy Connect è aperto. Non vengono salvate." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Calls that rang here since Galaxy Connect opened. They aren't saved."
-          }
-        }
-      }
-    },
     "Le chiamate in arrivo squillano anche qui · dalle %@" : {
       "localizations" : {
         "en" : {
@@ -3251,16 +3271,6 @@
         }
       }
     },
-    "Recenti" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Recent"
-          }
-        }
-      }
-    },
     "Registra anche ogni pacchetto scambiato con telefoni e tablet e lo stato delle Buds. Molte più righe: utile per i problemi di collegamento." : {
       "localizations" : {
         "en" : {
@@ -3297,16 +3307,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Stays connected to Samsung: calls coming in on the phone ring here too and you can answer from the Mac. The Mac never places calls by itself."
-          }
-        }
-      }
-    },
-    "Restano solo finché Galaxy Connect è aperto. Quello che copi sul Mac da un gestore di password non compare mai." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kept only while Galaxy Connect is open. What you copy on the Mac from a password manager never shows up."
           }
         }
       }
@@ -3811,16 +3811,6 @@
         }
       }
     },
-    "Su questo Mac" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "On this Mac"
-          }
-        }
-      }
-    },
     "Sulla linea adesso" : {
       "localizations" : {
         "en" : {
@@ -3887,6 +3877,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Text from %@"
+          }
+        }
+      }
+    },
+    "Togli dalla cronologia" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove from history"
           }
         }
       }
