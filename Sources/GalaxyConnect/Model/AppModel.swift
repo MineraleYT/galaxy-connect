@@ -925,6 +925,7 @@ final class AppModel {
             multiControl = .ready
             presentedDeviceID = ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO_SHEET"] == "1" ? "tab" : nil
         }
+        callsController.loadDemo()
         let demoImage = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)?.tiffRepresentation
             .flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) } ?? Data()
         recentClips = [

@@ -290,6 +290,9 @@ struct CallsPage: View {
                             .disabled(!model.isSignedIn && !calls.isOn && !calls.isRunning)
                         }
                     }
+                    if calls.isOn {
+                        CallsStatusRow(readySince: calls.readySince)
+                    }
                 }
                 if model.account == .signedOut {
                     Text("Accedi con Samsung in Generale per usare le chiamate.")
@@ -311,6 +314,30 @@ struct CallsPage: View {
                 }
             }
 
+            if !calls.recentCalls.isEmpty {
+                SettingsSection(title: "Su questo Mac") {
+                    SettingsGroup {
+                        TimelineView(.periodic(from: .now, by: 30)) { context in
+                            VStack(spacing: 0) {
+                                ForEach(Array(calls.recentCalls.enumerated()), id: \.element.id) { index, call in
+                                    if index > 0 { Rectangle().fill(Theme.borderSoft).frame(height: 1) }
+                                    RecentCallRow(call: call, now: context.date)
+                                }
+                            }
+                        }
+                    }
+                    HStack {
+                        Text("Le chiamate che hanno squillato qui da quando Galaxy Connect è aperto. Non vengono salvate.")
+                            .font(.rowDetail)
+                            .foregroundStyle(Theme.faint)
+                        Spacer(minLength: 12)
+                        Button("Svuota") { calls.clearRecentCalls() }
+                            .buttonStyle(OutlineButtonStyle())
+                    }
+                    .padding(.horizontal, 12)
+                }
+            }
+
             if case .failed(let message) = calls.phase {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.rowDetail)
@@ -320,6 +347,70 @@ struct CallsPage: View {
             }
         }
         .task { calls.recoverLeftover() }
+    }
+}
+
+/// Whether calls already ring here, or this Mac is still registering with Samsung.
+private struct CallsStatusRow: View {
+    let readySince: Date?
+
+    var body: some View {
+        if let readySince {
+            SettingsRow(title: "Pronto a ricevere chiamate",
+                        detail: LocalizedStringKey("Le chiamate in arrivo squillano anche qui · dalle \(readySince.formatted(date: .omitted, time: .shortened))")) {
+                IconTile(systemName: "checkmark")
+            } accessory: { EmptyView() }
+        } else {
+            SettingsRow(title: "Collegamento a Samsung…", detail: "Può volerci qualche secondo.") {
+                IconTile(systemName: "phone.connection")
+            } accessory: { ProgressView().controlSize(.small) }
+        }
+    }
+}
+
+/// A call that rang on this Mac: who, when, and whether it was answered here.
+/// The caller is shown as given, never as Markdown.
+private struct RecentCallRow: View {
+    let call: CallsController.RecentCall
+    let now: Date
+
+    var body: some View {
+        HStack(spacing: 14) {
+            IconTile(systemName: call.duration == nil ? "phone.down" : "phone.arrow.down.left")
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: call.caller.isEmpty ? String(localized: "Numero sconosciuto") : call.caller)
+                    .font(.rowTitle)
+                    .foregroundStyle(Theme.foreground)
+                    .lineLimit(1)
+                Text(verbatim: detail)
+                    .font(.rowDetail)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .monospacedDigit()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(verbatim: when)
+                .font(.rowDetail)
+                .foregroundStyle(Theme.mutedForeground)
+                .monospacedDigit()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 52)
+    }
+
+    private var detail: String {
+        guard let duration = call.duration else {
+            // The network doesn't say whether it was answered on the phone instead.
+            return String(localized: "Non risposta su questo Mac")
+        }
+        let seconds = Int(duration)
+        return String(localized: "Risposta su questo Mac · \(String(format: "%d:%02d", seconds / 60, seconds % 60))")
+    }
+
+    private var when: String {
+        now.timeIntervalSince(call.endedAt) < 60
+            ? String(localized: "adesso")
+            : call.endedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
     }
 }
 
