@@ -23,12 +23,17 @@ final class MultiControlController {
     private var connection: FeatureConnection?
     private var session: MultiControlSession?
     private var edgeMonitor: Any?
+    private var localEdgeMonitor: Any?
+    /// The blue line on the edge the phone sits behind (the right one, see `MultiControlSession.layout()`).
+    private let edgeBar = EdgeBar(edge: .right)
     private var tap: CFMachPort?
     private var tapSource: CFRunLoopSource?
     private var escapes: [Date] = []
     private var lastMove = Date()
     /// Where the Mac pointer is held while the phone has the input (global display coordinates).
     private var anchor: CGPoint?
+    /// macOS counts hides: each one needs its own show, or the pointer stays hidden.
+    private var cursorHides = 0
     private var heldKeys: Set<UInt16> = []
     private var heldButtons: Set<UInt8> = []
     private var sentMoves = 0
@@ -50,8 +55,9 @@ final class MultiControlController {
         _ = AXIsProcessTrustedWithOptions(options)
     }
 
-    func connect(using phone: PhoneConnection, local: BluetoothAddress) {
+    func connect(using phone: PhoneConnection, local: BluetoothAddress, kind: Device.Kind = .phone) {
         guard connection == nil else { return }
+        edgeBar.setDevice(kind)
         guard Self.hasAccessibility else {
             Self.requestAccessibility()
             state = .failed(String(localized: "Consenti Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Accessibilità, poi riprova."))
@@ -121,11 +127,13 @@ final class MultiControlController {
                 Log.link.info("Multi Control: phone screen \(width, privacy: .public)x\(height, privacy: .public)")
                 state = .ready
                 installEdgeMonitor()
+                flashEdgeBar()
             case .focusReturned:
                 stopCapture()
                 // Don't grab focus again until the pointer has left the edge.
                 armedAt = Date().addingTimeInterval(1.5)
                 state = .ready
+                flashEdgeBar()
             case .disconnected:
                 disconnect()
             }
@@ -139,11 +147,26 @@ final class MultiControlController {
         edgeMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
             MainActor.assumeIsolated { self?.checkEdge(event) }
         }
+        // Global monitors miss events sent to this app's own windows.
+        localEdgeMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
+            MainActor.assumeIsolated { self?.checkEdge(event) }
+            return event
+        }
     }
 
     private func removeEdgeMonitor() {
         if let edgeMonitor { NSEvent.removeMonitor(edgeMonitor) }
+        if let localEdgeMonitor { NSEvent.removeMonitor(localEdgeMonitor) }
         edgeMonitor = nil
+        localEdgeMonitor = nil
+        edgeBar.dismiss()
+    }
+
+    /// Shows where the phone is, as Samsung does when it connects and whenever
+    /// the input moves between devices: on the right edge of the rightmost screen.
+    private func flashEdgeBar() {
+        guard let screen = NSScreen.screens.max(by: { $0.frame.maxX < $1.frame.maxX }) else { return }
+        edgeBar.flash(on: screen)
     }
 
     private func checkEdge(_ event: NSEvent) {
@@ -165,6 +188,7 @@ final class MultiControlController {
         Log.link.info("Multi Control: taking control at \(entry, privacy: .public)")
         perform(out)
         state = .controlling
+        flashEdgeBar()
         showHint()
     }
 
@@ -198,7 +222,7 @@ final class MultiControlController {
         // local events for 0.25 s after a warp by default).
         CGEventSource(stateID: .combinedSessionState)?.localEventsSuppressionInterval = 0
         anchor = CGEvent(source: nil)?.location
-        CGDisplayHideCursor(CGMainDisplayID())
+        hideCursor()
         CGAssociateMouseAndMouseCursorPosition(0)   // the Mac pointer stays put
         lastMove = Date()
         escapes = []
@@ -224,7 +248,10 @@ final class MultiControlController {
         tapSource = nil
         anchor = nil
         CGAssociateMouseAndMouseCursorPosition(1)
-        CGDisplayShowCursor(CGMainDisplayID())
+        while cursorHides > 0 {
+            CGDisplayShowCursor(CGMainDisplayID())
+            cursorHides -= 1
+        }
         // Put the Mac pointer just inside the right edge.
         if let screen = NSScreen.screens.max(by: { $0.frame.maxX < $1.frame.maxX }) {
             let point = CGPoint(x: screen.frame.maxX - 20, y: NSScreen.screens[0].frame.maxY - NSEvent.mouseLocation.y)
@@ -316,8 +343,13 @@ final class MultiControlController {
         let location = event.location
         if abs(location.x - anchor.x) > 1 || abs(location.y - anchor.y) > 1 {
             CGWarpMouseCursorPosition(anchor)
-            CGDisplayHideCursor(CGMainDisplayID())
+            hideCursor()
         }
+    }
+
+    private func hideCursor() {
+        CGDisplayHideCursor(CGMainDisplayID())
+        cursorHides += 1
     }
 
     /// A small banner so it is obvious where the keyboard and mouse are going.
@@ -354,6 +386,7 @@ final class MultiControlController {
         }
         stopCapture()
         state = .ready
+        flashEdgeBar()
         return true
     }
 }

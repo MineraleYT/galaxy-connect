@@ -429,7 +429,7 @@ final class AppModel {
         guard let profile else { return }
         if multiControlDeviceID != id, multiControl != .off { multi.disconnect() }
         multiControlDeviceID = id
-        multi.connect(using: connection, local: profile.localAddress)
+        multi.connect(using: connection, local: profile.localAddress, kind: devices.first { $0.id == id }?.kind ?? .phone)
     }
 
     func disconnectMultiControl() {
