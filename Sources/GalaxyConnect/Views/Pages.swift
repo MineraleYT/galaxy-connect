@@ -322,7 +322,7 @@ struct BudsPage: View {
             }
             .frame(maxWidth: .infinity, minHeight: 320)
         } else {
-            SettingsSection {
+            SettingsSection(title: "Galaxy Buds") {
                 SettingsGroup {
                     if model.pairedBuds.count > 1 {
                         SettingsRow("Cuffie") {
@@ -577,17 +577,19 @@ struct AboutPage: View {
     }
 
     var body: some View {
-        SettingsGroup {
-            SettingsRow("Galaxy Connect", detail: LocalizedStringKey("Versione \(version)")) { EmptyView() }
-            SettingsRow("Codice sorgente", detail: "Licenza MIT") {
-                Link("GitHub", destination: URL(string: "https://github.com/MineraleYT/galaxy-connect")!)
-                    .font(.system(size: 12.5))
+        SettingsSection(title: "Galaxy Connect") {
+            SettingsGroup {
+                SettingsRow("Versione", detail: LocalizedStringKey(version)) { EmptyView() }
+                SettingsRow("Codice sorgente", detail: "Licenza MIT") {
+                    Link("GitHub", destination: URL(string: "https://github.com/MineraleYT/galaxy-connect")!)
+                        .font(.system(size: 12.5))
+                }
             }
+            Text("Galaxy Connect non è affiliato a Samsung. Galaxy è un marchio di Samsung Electronics.")
+                .font(.rowDetail)
+                .foregroundStyle(Theme.faint)
+                .padding(.horizontal, 12)
         }
-        Text("Galaxy Connect non è affiliato a Samsung. Galaxy è un marchio di Samsung Electronics.")
-            .font(.rowDetail)
-            .foregroundStyle(Theme.faint)
-            .padding(.horizontal, 12)
 
     }
 }
