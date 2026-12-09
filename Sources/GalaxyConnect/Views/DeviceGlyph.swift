@@ -2,9 +2,9 @@ import SwiftUI
 
 /// One UI's device pictograms rather than Apple's: a phone is a tall rounded
 /// slab with a punch-hole camera, a tablet a wide one with the camera centred
-/// on its long edge, a computer a rounded screen over a separate base bar.
-/// Outlined where a device waits (tray, menus), filled inside an orb, as on
-/// Galaxy devices. Buds use SF Symbols.
+/// on its long edge: outlined where a device waits (tray, menus), filled
+/// inside an orb, as on Galaxy devices. A computer is a rounded screen over a
+/// separate base bar, always outlined. Buds use SF Symbols.
 struct DeviceGlyph: View {
     let kind: Device.Kind
     /// The glyph's longest side, in points.
@@ -20,25 +20,23 @@ struct DeviceGlyph: View {
         }
     }
 
+    /// Always outlined: One UI never fills it (a filled screen reads as a blank
+    /// slab). Proportions measured on the phone's own hub.
     private var laptop: some View {
-        let screen = CGSize(width: size * 0.84, height: size * 0.6)
-        let line = max(1.2, size * 0.075)
-        let gap = size * 0.09
-        let height = screen.height + gap + line
+        let screen = CGSize(width: size, height: size * 0.67)
+        let line = max(1.2, size * 0.073)
+        let gap = size * 0.089
+        let bar = max(1.2, size * 0.083)
+        let corner = size * 0.19
         return Canvas { context, _ in
-            let rect = CGRect(x: (size - screen.width) / 2, y: 0, width: screen.width, height: screen.height)
-            let corner = screen.height * 0.24
-            if filled {
-                context.fill(Path(roundedRect: rect, cornerRadius: corner, style: .continuous), with: .foreground)
-            } else {
-                context.stroke(Path(roundedRect: rect.insetBy(dx: line / 2, dy: line / 2), cornerRadius: corner - line / 2, style: .continuous),
-                               with: .foreground, lineWidth: line)
-            }
+            let rect = CGRect(origin: .zero, size: screen)
+            context.stroke(Path(roundedRect: rect.insetBy(dx: line / 2, dy: line / 2), cornerRadius: corner - line / 2, style: .continuous),
+                           with: .foreground, lineWidth: line)
             // The base: a separate bar as wide as the screen, with round ends.
-            let base = CGRect(x: rect.minX, y: screen.height + gap, width: screen.width, height: line)
-            context.fill(Path(roundedRect: base, cornerRadius: line / 2), with: .foreground)
+            let base = CGRect(x: 0, y: screen.height + gap, width: screen.width, height: bar)
+            context.fill(Path(roundedRect: base, cornerRadius: bar / 2), with: .foreground)
         }
-        .frame(width: size, height: height)
+        .frame(width: size, height: screen.height + gap + bar)
         .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
