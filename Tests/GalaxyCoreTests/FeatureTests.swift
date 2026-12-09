@@ -22,7 +22,7 @@ import Crypto
         #expect(FeatureProtocol.reply(Command(id: 1, kind: .response, payload: Data([10, 12, 6])), appID: 10) == .refused("dispositivi su reti diverse"))
         // Code 4 from Storage Share: the feature is off on the phone (no listener in MCFDs).
         #expect(FeatureProtocol.reply(Command(id: 1, kind: .response, payload: Data([10, 12, 4])), appID: 10)
-            == .refused("attiva Condivisione archiviazione sul dispositivo (Impostazioni › Dispositivi connessi)"))
+            == .refused("attiva Condivisione archiviazione sul dispositivo (Impostazioni > Dispositivi connessi)"))
         #expect(FeatureProtocol.reply(Command(id: 1, kind: .response, payload: Data([1, 12, 4])), appID: 1) == .refused("sessione non disponibile"))
     }
 

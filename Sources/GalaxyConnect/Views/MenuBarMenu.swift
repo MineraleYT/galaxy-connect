@@ -290,7 +290,7 @@ private struct DeviceMenuRow: View {
             menu.add("Non raggiungibile", symbol: "antenna.radiowaves.left.and.right.slash", enabled: false) {}
         }
         menu.addItem(.separator())
-        menu.add("Impostazioni del dispositivo…", symbol: "gearshape") {
+        menu.add("Impostazioni dispositivo…", symbol: "gearshape") {
             model.page = .devices
             model.presentedDeviceID = device.id
             openWindow(id: WindowID.main)
