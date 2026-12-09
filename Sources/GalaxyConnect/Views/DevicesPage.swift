@@ -755,7 +755,13 @@ private struct DeviceSheet: View {
 
     @ViewBuilder private func rows(_ device: Device) -> some View {
         let multiHere = model.multiControlDeviceID == device.id
-        FeatureRow(symbol: "cursorarrow.motionlines", title: "Multi Control", detail: "Condividi tastiera e mouse",
+        // How to use it goes in the row itself while it is on, not in a note below.
+        let multiDetail: LocalizedStringKey = switch multiHere ? model.multiControl : .off {
+        case .ready: "Spingi il puntatore oltre il bordo destro dello schermo. Esc tre volte per tornare al Mac."
+        case .controlling: "Stai controllando \(device.name). Esc tre volte per tornare al Mac."
+        default: "Condividi tastiera e mouse"
+        }
+        FeatureRow(symbol: "cursorarrow.motionlines", title: "Multi Control", detail: multiDetail,
                    busy: multiHere && model.multiControl == .connecting,
                    isOn: multiHere && (model.multiControl == .ready || model.multiControl == .controlling)) { on in
             on ? model.connectMultiControl(on: device) : model.disconnectMultiControl()
@@ -837,8 +843,6 @@ private struct DeviceSheet: View {
     private func note(_ device: Device) -> (text: String, isError: Bool)? {
         if model.multiControlDeviceID == device.id {
             switch model.multiControl {
-            case .ready: return (String(localized: "Multi Control: spingi il puntatore oltre il bordo destro dello schermo. Esc tre volte per tornare al Mac."), false)
-            case .controlling: return (String(localized: "Stai controllando \(device.name). Esc tre volte per tornare al Mac."), false)
             case .failed(let reason): return (reason, true)
             default: break
             }
