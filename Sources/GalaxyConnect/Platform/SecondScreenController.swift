@@ -25,6 +25,9 @@ final class SecondScreenController {
 
     var onState: ((State) -> Void)?
     private(set) var state: State = .off { didSet { onState?(state) } }
+    /// The tablet took SOURCE_READY but never connected for RTSP. Return true
+    /// when the caller restarts the whole session (asking the tablet again).
+    var onStalled: (() -> Bool)?
 
     /// Size of the virtual display and stream. Overridable while we look for
     /// the tablet's native 16:10 mode: `experimental.secondScreen.size` = "2560x1600".
@@ -221,11 +224,30 @@ final class SecondScreenController {
             let listening = tunnel != nil ? true : await ADBBridge.isListening(port: Self.micePort)
             if listening, await sendSourceReady() {
                 Log.link.info("Second screen: SOURCE_READY sent (attempt \(attempt, privacy: .public))")
-                return
+                if await waitForRTSP() { return }
+                // A MICE server left over from the previous session (the app quit
+                // mid-session) accepts SOURCE_READY and then goes away: the tablet
+                // has to be asked again.
+                Log.link.error("Second screen: no RTSP after SOURCE_READY")
+                if onStalled?() == true { return }
+                mice?.cancel()
+                mice = nil
+                continue
             }
             try? await Task.sleep(for: .milliseconds(750))
         }
         if case .starting = state { state = .failed(String(localized: "Il tablet non ha aperto il secondo schermo. Conferma sul tablet e riprova.")) }
+    }
+
+    /// The tablet connects for RTSP within a second of SOURCE_READY.
+    private func waitForRTSP(timeout: Duration = .seconds(5)) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            guard case .starting = state else { return true }
+            if rtsp != nil { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return rtsp != nil
     }
 
     private func sendSourceReady() async -> Bool {
