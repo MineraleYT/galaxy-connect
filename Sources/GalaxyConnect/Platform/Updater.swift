@@ -268,9 +268,12 @@ final class Updater {
 
     /// Called when the app quits: with an update ready, a script waits for this process to end,
     /// puts the new bundle in place (the old one comes back if that fails) and, after
-    /// restart(), opens it.
+    /// restart(), opens it. First the Keychain items go to a file the new version stores again as
+    /// its own (KeychainHandoff), so macOS does not ask for the password after the update; if the
+    /// new bundle does not get in place, this build takes them back at its next start.
     func finishOnQuit() {
         guard case .ready = status, FileManager.default.fileExists(atPath: newBundleURL.path) else { return }
+        KeychainHandoffSupport.handOver()
         let script = """
         pid="$1"; app="$2"; new="$3"; relaunch="$4"
         while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done

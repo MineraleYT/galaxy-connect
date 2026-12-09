@@ -553,8 +553,9 @@ final class AppModel {
     // MARK: Account
 
     private func restore() async {
-        // Keychain reads run off the main thread: while macOS asks for the login
-        // password (after every update of an ad-hoc signed build) the window stays usable.
+        // Keychain reads run off the main thread: while macOS asks for the login password
+        // (after a manual update of an ad-hoc signed build; the ones the app installs carry
+        // the items over, see KeychainHandoff) the window stays usable.
         guard let login = await samsung.signedInLogin() else {
             if account == .loading { account = .signedOut }
             return
