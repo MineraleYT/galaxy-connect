@@ -37,6 +37,23 @@ public enum MultiControlWire {
     }
 
     public static var focusReleaseMarker: Data { motion(dx: -100, dy: -100) }
+
+    /// Media keys. The phone (`com.samsung.android.inputshare`) writes the code of a
+    /// `K` packet unchanged to a uinput keyboard, so these are Linux input codes;
+    /// Android's key layout turns them into media keys for the playing app. The
+    /// phone ignores keys while it does not have the focus.
+    public enum MediaKey: UInt16, Sendable, CaseIterable {
+        case playPause = 164    // KEY_PLAYPAUSE
+        case next = 163         // KEY_NEXTSONG
+        case previous = 165     // KEY_PREVIOUSSONG
+        case volumeUp = 115     // KEY_VOLUMEUP
+        case volumeDown = 114   // KEY_VOLUMEDOWN
+    }
+
+    /// Press and release of a media key.
+    public static func press(_ key: MediaKey) -> [Data] {
+        [self.key(scanCode: key.rawValue, down: true), self.key(scanCode: key.rawValue, down: false)]
+    }
 }
 
 /// Control-plane state: device information exchange, layout, focus.
