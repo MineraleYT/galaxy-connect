@@ -28,7 +28,8 @@ include_list_view_settings = False
 icon_size = 112
 text_size = 13
 arrange_by = None
-hide_extensions = [app_name]
+# No hide_extensions: it writes com.apple.FinderInfo on the app, and
+# `codesign --verify --strict` (used by the in-app updater) rejects that.
 icon_locations = {
     app_name: (170, 170),
     "Applications": (490, 170),
