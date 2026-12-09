@@ -151,7 +151,7 @@ final class StorageShareController {
         if case .failed = state { disconnect() }
         guard connection == nil else { return }
         state = .connecting(String(localized: "Chiedo al telefono di condividere i file…"))
-        Task {
+        Task { [self] in
             do {
                 let (ip, port, keys) = try await phone.startFeature(appID: StorageShareSession.appID)
                 let connection = FeatureConnection(ip: ip, port: port, keys: keys)

@@ -59,7 +59,7 @@ final class MultiControlController {
         }
         let screen = NSScreen.main?.frame.size ?? CGSize(width: 1440, height: 900)
         state = .connecting
-        Task {
+        Task { [self] in
             do {
                 let (ip, port, keys) = try await phone.startFeature(appID: MultiControlWire.appID)
                 let connection = FeatureConnection(ip: ip, port: port, keys: keys)

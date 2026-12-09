@@ -37,7 +37,7 @@ final class CameraPreviewWindow: NSObject, NSWindowDelegate {
         window?.delegate = nil
         window?.close()
         window = nil
-        display.flushAndRemoveImage()
+        display.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
     }
 
     func enqueue(_ sample: CMSampleBuffer) {

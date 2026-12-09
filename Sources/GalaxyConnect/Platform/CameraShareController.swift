@@ -35,7 +35,7 @@ final class CameraShareController {
     func connect(using phone: PhoneConnection) {
         guard connection == nil else { return }
         state = .connecting
-        Task {
+        Task { [self] in
             do {
                 let (ip, port, keys) = try await phone.startFeature(appID: CameraShare.appID)
                 let connection = FeatureConnection(ip: ip, port: port, keys: keys)
@@ -147,6 +147,8 @@ final class CameraShareController {
         teardownStream()
         do {
             let stream = try CameraStream { [weak self] sample in
+                // Handed straight to the main queue and never touched again here.
+                nonisolated(unsafe) let sample = sample
                 DispatchQueue.main.async {
                     guard let self else { return }
                     if self.state == .starting { self.state = .streaming }
