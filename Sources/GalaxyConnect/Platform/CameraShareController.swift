@@ -218,8 +218,8 @@ final class RTSPClient {
         try await open()
         _ = try await send("OPTIONS", base)
         let response = try await send("DESCRIBE", base, [("Accept", "application/sdp")])
-        guard let sdp = H264SDP(response.body) else { throw GalaxyError.malformed("Il telefono non ha descritto il video.") }
-        if sdp.secure { throw GalaxyError.rejected("Flusso cifrato (SRTP) non supportato.") }
+        guard let sdp = H264SDP(response.body) else { throw GalaxyError.malformed(String(localized: "Il telefono non ha descritto il video.")) }
+        if sdp.secure { throw GalaxyError.rejected(String(localized: "Flusso cifrato (SRTP) non supportato.")) }
         return sdp
     }
 
@@ -241,7 +241,7 @@ final class RTSPClient {
         } else {
             connection.cancel()
         }
-        fail(GalaxyError.rejected("RTSP chiuso."))
+        fail(GalaxyError.rejected(String(localized: "RTSP chiuso.")))
     }
 
     private func open() async throws {
@@ -274,7 +274,7 @@ final class RTSPClient {
             connection.send(content: request.encoded, completion: .contentProcessed { _ in })
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(10))
-                self?.fail(GalaxyError.rejected("Il telefono non risponde a \(method)."))
+                self?.fail(GalaxyError.rejected(String(localized: "Il telefono non risponde a \(method).")))
             }
         }
         Log.camera.info("RTSP \(method, privacy: .public): \(response.status, privacy: .public)")
@@ -296,7 +296,7 @@ final class RTSPClient {
                     self.fail(error)
                     return
                 }
-                if done || error != nil { self.fail(GalaxyError.rejected("Il telefono ha chiuso RTSP.")) } else { self.receive() }
+                if done || error != nil { self.fail(GalaxyError.rejected(String(localized: "Il telefono ha chiuso RTSP."))) } else { self.receive() }
             }
         }
     }

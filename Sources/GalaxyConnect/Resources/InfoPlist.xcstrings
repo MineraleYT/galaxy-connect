@@ -1,0 +1,86 @@
+{
+  "sourceLanguage" : "it",
+  "strings" : {
+    "NSBluetoothAlwaysUsageDescription" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect usa il Bluetooth per trovare e collegare il tuo telefono Galaxy."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect uses Bluetooth to find and connect your Galaxy phone."
+          }
+        }
+      }
+    },
+    "NSLocalNetworkUsageDescription" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect usa la rete locale per trasferire immagini e file con il tuo telefono Galaxy."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect uses the local network to transfer images and files with your Galaxy phone."
+          }
+        }
+      }
+    },
+    "NSLocationUsageDescription" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS richiede la posizione per cercare la rete Wi‑Fi dell'hotspot del telefono."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS requires Location to look for your phone's hotspot Wi‑Fi network."
+          }
+        }
+      }
+    },
+    "NSLocationWhenInUseUsageDescription" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS richiede la posizione per cercare la rete Wi‑Fi dell'hotspot del telefono."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS requires Location to look for your phone's hotspot Wi‑Fi network."
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect usa il microfono per le chiamate fatte e ricevute con il tuo telefono Galaxy."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect uses the microphone for calls made and received with your Galaxy phone."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

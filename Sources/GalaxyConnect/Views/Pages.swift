@@ -17,6 +17,7 @@ struct GeneralPage: View {
     @AppStorage(Prefs.notifyBattery) private var notifyBattery = false
     @AppStorage(Prefs.notifyMissedCalls) private var notifyMissedCalls = false
     @FocusState private var nameFocused: Bool
+    @State private var language = AppLanguage.saved
 
     var body: some View {
         SettingsSection(title: "Account Samsung") {
@@ -136,6 +137,25 @@ struct GeneralPage: View {
                     .labelsHidden()
                     .pickerStyle(.segmented)
                     .fixedSize()
+                }
+                SettingsRow("Lingua", detail: language == AppLanguage.atLaunch
+                            ? "Sistema segue la lingua di macOS."
+                            : "La nuova lingua si applica al riavvio di Galaxy Connect.") {
+                    HStack(spacing: 10) {
+                        if language != AppLanguage.atLaunch {
+                            Button("Riavvia ora") { Updater.shared.relaunch() }
+                                .buttonStyle(PrimaryButtonStyle())
+                        }
+                        Picker("Lingua", selection: Binding(
+                            get: { language },
+                            set: { language = $0; AppLanguage.save($0) }
+                        )) {
+                            ForEach(AppLanguage.allCases) { Text($0.title).tag($0) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                    }
                 }
             }
         }
@@ -679,7 +699,7 @@ struct AboutPage: View {
     private var versionDetail: String {
         var text = updater.currentVersionString
         if let build = updater.buildNumber, updater.isReleaseBuild { text += " (build \(build))" }
-        if !updater.isReleaseBuild { text += " · compilata dal codice sorgente" }
+        if !updater.isReleaseBuild { text = String(localized: "\(text) · compilata dal codice sorgente") }
         return text
     }
 
@@ -753,30 +773,30 @@ private struct UpdateRow: View {
     private var detail: String {
         switch updater.status {
         case .idle:
-            return updater.lastCheck == nil ? "Cerca una nuova versione su GitHub." : "Nessun controllo recente."
+            return updater.lastCheck == nil ? String(localized: "Cerca una nuova versione su GitHub.") : String(localized: "Nessun controllo recente.")
         case .checking:
-            return "Controllo in corso…"
+            return String(localized: "Controllo in corso…")
         case .upToDate:
-            return "Hai già l'ultima versione."
+            return String(localized: "Hai già l'ultima versione.")
         case .available(let offer):
             if offer.download != nil && updater.canInstall {
-                return "È disponibile Galaxy Connect \(offer.version.description)."
+                return String(localized: "È disponibile Galaxy Connect \(offer.version.description).")
             }
             if !updater.isReleaseBuild {
-                return "È disponibile Galaxy Connect \(offer.version.description). Questa copia è compilata dal codice sorgente: aggiornala da lì o scarica la release."
+                return String(localized: "È disponibile Galaxy Connect \(offer.version.description). Questa copia è compilata dal codice sorgente: aggiornala da lì o scarica la release.")
             }
             if !updater.canInstall {
-                return "È disponibile Galaxy Connect \(offer.version.description). Galaxy Connect non può scrivere nella cartella dell'app: scaricalo da GitHub."
+                return String(localized: "È disponibile Galaxy Connect \(offer.version.description). Galaxy Connect non può scrivere nella cartella dell'app: scaricalo da GitHub.")
             }
-            return "È disponibile Galaxy Connect \(offer.version.description). Scaricalo da GitHub."
+            return String(localized: "È disponibile Galaxy Connect \(offer.version.description). Scaricalo da GitHub.")
         case .downloading(let offer, let progress):
-            return "Scarico Galaxy Connect \(offer.version.description)… \(Int(progress * 100))%"
+            return String(localized: "Scarico Galaxy Connect \(offer.version.description)… \(Int(progress * 100))%")
         case .installing(let offer):
-            return "Controllo e preparo Galaxy Connect \(offer.version.description)…"
+            return String(localized: "Controllo e preparo Galaxy Connect \(offer.version.description)…")
         case .ready(let offer):
-            return "Galaxy Connect \(offer.version.description) è pronto: prende il posto di questa versione quando riavvii o chiudi l'app."
+            return String(localized: "Galaxy Connect \(offer.version.description) è pronto: prende il posto di questa versione quando riavvii o chiudi l'app.")
         case .failed(let message):
-            return "Aggiornamento non riuscito: \(message)"
+            return String(localized: "Aggiornamento non riuscito: \(message)")
         }
     }
 }

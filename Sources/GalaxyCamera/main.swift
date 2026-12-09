@@ -4,7 +4,7 @@ import Foundation
 import IOKit.audio
 import os
 
-// Galaxy Connect's camera extension: a system camera ("Fotocamera Galaxy")
+// Galaxy Connect's camera extension: a system camera ("Galaxy Camera")
 // whose frames come from the Galaxy Connect app. The app finds the device,
 // starts its sink stream and enqueues decoded phone frames; we pass them to
 // the source stream that video apps read. Without frames we show black.
@@ -233,7 +233,7 @@ final class GalaxyCameraProvider: NSObject, CMIOExtensionProviderSource {
     init(clientQueue: DispatchQueue?) {
         super.init()
         provider = CMIOExtensionProvider(source: self, clientQueue: clientQueue)
-        device = GalaxyCameraDevice(localizedName: "Fotocamera Galaxy")
+        device = GalaxyCameraDevice(localizedName: "Galaxy Camera")
         do {
             try provider.addDevice(device.device)
         } catch {

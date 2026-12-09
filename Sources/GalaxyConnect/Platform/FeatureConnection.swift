@@ -87,17 +87,17 @@ final class FeatureConnection {
                         return
                     }
                 }
-                throw GalaxyError.rejected("Nessuna chiave valida per la funzione.")
+                throw GalaxyError.rejected(String(localized: "Nessuna chiave valida per la funzione."))
             } else if packet.handler == 5, var connector, let key {
                 try connector.finish(packet)
                 self.connector = connector
-                guard let iv = connector.iv else { throw GalaxyError.rejected("Handshake incompleto.") }
+                guard let iv = connector.iv else { throw GalaxyError.rejected(String(localized: "Handshake incompleto.")) }
                 ready(key: key, iv: iv)
             } else if packet.handler == 4, var acceptor, let key {
                 let fin = try acceptor.finish(packet)
                 self.acceptor = acceptor
                 socket.send(fin.encoded)
-                guard let iv = acceptor.iv else { throw GalaxyError.rejected("Handshake incompleto.") }
+                guard let iv = acceptor.iv else { throw GalaxyError.rejected(String(localized: "Handshake incompleto.")) }
                 ready(key: key, iv: iv)
             }
         } catch {
@@ -310,7 +310,7 @@ enum SMBMount {
         components.scheme = "smb"
         components.host = ip
         components.path = "/" + share
-        guard let url = components.url else { throw GalaxyError.rejected("Indirizzo SMB non valido.") }
+        guard let url = components.url else { throw GalaxyError.rejected(String(localized: "Indirizzo SMB non valido.")) }
         var points: Unmanaged<CFArray>?
         let options = NSMutableDictionary(dictionary: [kNAUIOptionKey: kNAUIOptionNoUI, kNetFSForceNewSessionKey: true])
         let result = NetFSMountURLSync(url as CFURL, nil, user as CFString, password as CFString, options, nil, &points)

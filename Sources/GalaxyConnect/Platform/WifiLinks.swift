@@ -22,7 +22,7 @@ final class FramedSocket {
             switch state {
             case .ready: onReady()
             case .failed(let error): self?.close("TCP: \(error)")
-            case .waiting(let error): self?.close("TCP in attesa: \(error)")
+            case .waiting(let error): self?.close(String(localized: "TCP in attesa: \(String(describing: error))"))
             default: break
             }
         }
@@ -33,7 +33,7 @@ final class FramedSocket {
     func send(_ message: Data) {
         guard !closed else { return }
         connection.send(content: FrameReader.frame(message), completion: .contentProcessed { [weak self] error in
-            if let error { self?.close("Invio TCP: \(error)") }
+            if let error { self?.close(String(localized: "Invio TCP: \(String(describing: error))")) }
         })
     }
 
@@ -52,12 +52,12 @@ final class FramedSocket {
                 do {
                     while let frame = try self.reader.next() { self.onFrame?(frame) }
                 } catch {
-                    self.close("Dati non validi.")
+                    self.close(String(localized: "Dati non validi."))
                     return
                 }
             }
-            if let error { self.close("Ricezione TCP: \(error)"); return }
-            if complete { self.close("Il telefono ha chiuso la connessione."); return }
+            if let error { self.close(String(localized: "Ricezione TCP: \(String(describing: error))")); return }
+            if complete { self.close(String(localized: "Il telefono ha chiuso la connessione.")); return }
             self.receive()
         }
     }
@@ -126,7 +126,7 @@ final class CommandLink {
         }
     }
 
-    func close() { socket.close("Chiuso.") }
+    func close() { socket.close(String(localized: "Chiuso.")) }
 
     private func closed(_ reason: String) {
         keepAlive?.invalidate()
@@ -204,7 +204,7 @@ final class UploadConnection {
         deadline = Task { [weak self] in
             try? await Task.sleep(for: .seconds(60))
             guard !Task.isCancelled else { return }
-            self?.finish(.failure(GalaxyError.rejected("Invio dell'immagine scaduto.")))
+            self?.finish(.failure(GalaxyError.rejected(String(localized: "Invio dell'immagine scaduto."))))
         }
         socket.onFrame = { [weak self] frame in MainActor.assumeIsolated { self?.handle(frame) } }
         socket.onClose = { [weak self] reason in MainActor.assumeIsolated { self?.finish(.failure(GalaxyError.rejected(reason))) } }

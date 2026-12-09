@@ -450,7 +450,7 @@ final class AppModel {
         cameraShareDeviceID = id
         if !camera.isConnected { camera.connect(using: connection) }
         // With the system camera installed the phone's camera wakes only while an
-        // app uses "Fotocamera Galaxy"; without it, the preview window shows it.
+        // app uses "Galaxy Camera"; without it, the preview window shows it.
         webcam = virtualCamera.connect() ? virtualCamera.target : nil
         refreshWebcam()
         if webcam != nil { updateCameraStream() } else { showCameraPreview() }
@@ -483,7 +483,7 @@ final class AppModel {
     /// Looks again for a system camera (OBS's appears once its virtual camera was started).
     func refreshWebcam() { webcamAvailable = virtualCamera.available }
 
-    /// Installs the "Fotocamera Galaxy" camera extension (asks for approval in System Settings).
+    /// Installs the "Galaxy Camera" camera extension (asks for approval in System Settings).
     func installVirtualCamera() { virtualCamera.activate() }
 
     // MARK: Second screen

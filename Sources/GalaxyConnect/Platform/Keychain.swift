@@ -15,7 +15,7 @@ struct KeychainItem<Value: Codable> {
         let status = SecItemCopyMatching(request as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else {
-            throw GalaxyError.rejected("Sblocca il Portachiavi per usare Galaxy Connect (errore \(status)).")
+            throw GalaxyError.rejected(String(localized: "Sblocca il Portachiavi per usare Galaxy Connect (errore \(status))."))
         }
         return try JSONDecoder().decode(Value.self, from: data)
     }
@@ -23,14 +23,14 @@ struct KeychainItem<Value: Codable> {
     func save(_ value: Value) throws {
         KeychainHandoffSupport.takeBackOnce()
         let status = Keychain.store(try JSONEncoder().encode(value), account: account)
-        guard status == errSecSuccess else { throw GalaxyError.rejected("Non riesco a salvare nel Portachiavi (errore \(status)).") }
+        guard status == errSecSuccess else { throw GalaxyError.rejected(String(localized: "Non riesco a salvare nel Portachiavi (errore \(status)).")) }
     }
 
     func delete() throws {
         KeychainHandoffSupport.takeBackOnce()
         let status = Keychain.delete(account)
         guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw GalaxyError.rejected("Non riesco a rimuovere i dati dal Portachiavi (errore \(status)).")
+            throw GalaxyError.rejected(String(localized: "Non riesco a rimuovere i dati dal Portachiavi (errore \(status))."))
         }
     }
 }

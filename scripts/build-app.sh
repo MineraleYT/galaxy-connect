@@ -25,6 +25,14 @@ if [ -n "${APP_VERSION:-}" ]; then
   plutil -replace GalaxyConnectInstallsUpdates -bool YES "$PLIST"
 fi
 cp LICENSE NOTICE.md Resources/AppIcon.icns "$APP/Contents/Resources/"
+# Translations: SwiftPM compiles the String Catalogs into the target's resource bundle. The
+# .lproj folders go straight into the app so Bundle.main (SwiftUI's default) finds them.
+STRINGS="$(dirname "$BIN")/GalaxyConnect_GalaxyConnect.bundle"
+if [ -d "$STRINGS/Contents/Resources" ]; then STRINGS="$STRINGS/Contents/Resources"; fi
+cp -R "$STRINGS/"*.lproj "$APP/Contents/Resources/"
+# Italian is the source language, so its keys are the text and the catalog has no Italian table.
+# An empty one stops macOS from falling back to the English table (the development region).
+[ -f "$APP/Contents/Resources/it.lproj/Localizable.strings" ] || : > "$APP/Contents/Resources/it.lproj/Localizable.strings"
 # Development helper for Second screen: UDP relay pushed to the tablet with adb.
 if command -v go >/dev/null 2>&1; then
   (cd tools/udprelay && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o udprelay-arm64 .)
