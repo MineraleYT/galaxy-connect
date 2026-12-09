@@ -32,26 +32,45 @@ final class PhoneMediaController: NSObject, IOBluetoothL2CAPChannelDelegate {
     private var retry: DispatchWorkItem?
     private var openTimeout: DispatchWorkItem?
     private var refresh: Timer?
+    /// Frames waiting to be written, one at a time (see `perform`).
+    private var outbox: [Data] = []
+    private var pacing: Timer?
+    /// Frames written back to back can reach the phone merged into one L2CAP packet
+    /// (macOS hands the channel to bluetoothd as a byte stream): the phone then rejects
+    /// the first ("Request packet is not valid") and never sees the rest.
+    private static let frameGap: TimeInterval = 0.05
 
     init(address: String) {
         self.address = address
     }
 
-    /// Opens the channel, and opens it again whenever it closes, until `stop()`.
+    /// Opens the channel, and opens it again whenever it closes, until `stop()` or `pause()`.
     func start() {
-        guard !wanted else { return }
+        guard !wanted else { reconnectSoon(); return }
         wanted = true
         failures = 0
         open()
     }
 
-    func stop() {
+    /// The phone's continuity link went down: close the channel and the Bluetooth classic
+    /// link, and wait for `start()`. While a classic link to the phone is up, macOS cannot
+    /// open the continuity BLE channel to it ("No such L2CAP connection"), so keeping
+    /// this one would stop the phone from coming back.
+    func pause() {
         wanted = false
         retry?.cancel()
         retry = nil
+        let hadLink = channel != nil || IOBluetoothDevice(addressString: address)?.isConnected() == true
         close()
+        if hadLink, let device = IOBluetoothDevice(addressString: address), device.isConnected() {
+            Log.link.info("Phone media: closing the Bluetooth classic link for the continuity link")
+            _ = device.closeConnection()
+        }
         state = .off
     }
+
+    /// Switch turned off: like `pause()`, the classic link must not outlive the channel.
+    func stop() { pause() }
 
     /// Opens the channel again now (the phone came back in range).
     func reconnectSoon() {
@@ -101,6 +120,9 @@ final class PhoneMediaController: NSObject, IOBluetoothL2CAPChannelDelegate {
         openTimeout = nil
         refresh?.invalidate()
         refresh = nil
+        pacing?.invalidate()
+        pacing = nil
+        outbox = []
         if let channel {
             _ = channel.setDelegate(nil)
             _ = channel.close()
@@ -115,7 +137,7 @@ final class PhoneMediaController: NSObject, IOBluetoothL2CAPChannelDelegate {
         guard wanted else { return }
         failures += 1
         if failures >= 3 {
-            state = .failed(String(localized: "Il telefono non risponde via Bluetooth. Riprovo tra poco."))
+            state = .failed(String(localized: "Il telefono non risponde via Bluetooth. Riprovo tra poco; se continua, spegni e riaccendi il Bluetooth del telefono."))
         } else {
             state = .connecting
         }
@@ -133,12 +155,27 @@ final class PhoneMediaController: NSObject, IOBluetoothL2CAPChannelDelegate {
         for output in outputs {
             switch output {
             case .send(let data):
-                guard let channel else { return }
-                var bytes = [UInt8](data)
-                let result = channel.writeSync(&bytes, length: UInt16(bytes.count))
-                if result != kIOReturnSuccess { Log.link.info("Phone media: write failed \(String(format: "0x%x", result), privacy: .public)") }
+                outbox.append(data)
             case .changed(let nowPlaying):
                 onNowPlaying?(nowPlaying)
+            }
+        }
+        if pacing == nil { writeNext() }
+    }
+
+    /// Writes one frame, then the next after `frameGap`, until the outbox is empty.
+    private func writeNext() {
+        guard let channel, !outbox.isEmpty else {
+            pacing?.invalidate()
+            pacing = nil
+            return
+        }
+        var bytes = [UInt8](outbox.removeFirst())
+        let result = channel.writeSync(&bytes, length: UInt16(bytes.count))
+        if result != kIOReturnSuccess { Log.link.info("Phone media: write failed \(String(format: "0x%x", result), privacy: .public)") }
+        if pacing == nil {
+            pacing = Timer.scheduledTimer(withTimeInterval: Self.frameGap, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.writeNext() }
             }
         }
     }

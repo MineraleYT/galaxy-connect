@@ -42,6 +42,9 @@ DistributedNotificationCenter.default().postNotificationName(
 | `storage`, `storageStop` | `phone`, `tablet` or none | Phone files in Finder |
 | `multiControl`, `multiControlStop` | `phone`, `tablet` or none | Multi Control |
 | `hotspot` | – | Auto Hotspot: ask the phone and join it |
+| `phoneMedia` | `<kind>:on` or `<kind>:off` | The device panel's Media control switch |
+| `showDevice` | `phone`, `tablet` | Opens that device's panel in the main window |
+| `nowPlaying` | – | Prints what the phone media switch shows (track, status, position, errors) to stdout |
 | `mediaKey` | `<kind>:<key>`, key `playPause`, `next`, `previous`, `volumeUp`, `volumeDown` | Phone media control: the key as the Now playing buttons send it |
 | `remoteMedia` | `phone:1` photo, `phone:4` scan, `phone:0` cancel | Take photo / scan document |
 | `rawCommand` | `<kind>:<handler>:<command>:<1 req, 2 resp, 3 event>:<hex>` | Sends any command |
@@ -125,6 +128,30 @@ Events supported: 1, 2, 5, 8, 9, 0x0A, 0x0B.
 - Right after connecting the phone registers for `VOLUME_CHANGED` on the Mac (macOS's
   own SDP record says AVRCP 1.5 with category 2); without an answer it logs
   `VolumeEventTimeout` and `DisableAVC`. The Mac answers every command NOT IMPLEMENTED.
+- **Byte stream, not packets.** macOS 27 hands an app's L2CAP channel to bluetoothd
+  as a stream (`packetBased:0` in its log): frames written back to back reach the phone
+  merged into one L2CAP packet (it rejects the first, "Request packet is not valid", and
+  never sees the rest), and two frames from the phone may arrive in one read (on a player
+  switch: playback status and track changed together). The app writes one frame every
+  50 ms and splits what it reads by the AV/C lengths (vendor: parameter length,
+  passthrough: operand length).
+- **Volume keys count twice.** One UI adjusts the volume on the press and again on the
+  release (`sendMediaKeyEvent` checks the key before the key state), so the app sends
+  only the press: one step per click. Volume keys do not wake the phone's screen.
+- **Stale channel.** If the app's Bluetooth session ends while a channel is opening
+  (seen with a command line test tool), bluetoothd keeps the L2CAP channel with no owner
+  ("Could not find a session, endpoint or pipe for cid"): the phone keeps one AVRCP
+  device, refuses new channels, and even the continuity BLE link fails ("No such L2CAP
+  connection"). `IOBluetoothDevice.closeConnection()` does not clear it; turning the
+  phone's Bluetooth off and on does. A normal quit closes the channel cleanly.
+- **Classic link blocks the continuity link.** While a Bluetooth classic link (ACL) to
+  the phone is up, even without channels, CoreBluetooth cannot open the continuity BLE
+  L2CAP channel to the same phone ("No such L2CAP connection"); opened in the other
+  order (BLE first) both live together. So the AVRCP channel opens only while the
+  continuity link is up, and when that link drops (or the switch goes off) the app
+  closes the channel and the classic link (`IOBluetoothDevice.closeConnection()`).
+- **Coming back.** Phone's Bluetooth off and on: the channel closes at once, the
+  continuity link returns ~10 s after Bluetooth is back and AVRCP ~2 s later.
 - **Passthrough keys.** Samsung's `AvrcpTargetService.sendMediaKeyEvent` forwards
   VOLUME_UP/DOWN as `adjustSuggestedStreamVolume` on the music stream (works), but
   drops every other key unless the sender is a connected A2DP sink
@@ -150,7 +177,8 @@ phone, waits ~0.4 s (the injector resumes ~0.1 s after the message), sends the k
 gives the focus back. That turns the phone's screen on (also from the lock screen).
 While a Multi Control session is open the phone shows a "Connesso al PC" notification:
 the app opens one only for keys and closes it after 20 s without keys. Opening takes
-~0.35 s. Basic Windows Set 1 scan codes equal Linux codes; extended ones (`E0xx`, as
+~0.35 s. Keys pressed while it opens are queued and all delivered; with Multi Control
+already on, the keys use that session. Basic Windows Set 1 scan codes equal Linux codes; extended ones (`E0xx`, as
 `ScanCodes` sends arrows, Home/End, Cmd) are outside Linux's range (untested).
 
 ### Remote media data channel

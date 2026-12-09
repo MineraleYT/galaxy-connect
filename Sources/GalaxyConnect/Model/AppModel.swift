@@ -480,9 +480,14 @@ final class AppModel {
             nowPlaying[id] = nil
             phoneMediaState[id] = nil
         }
-        for device in devices where wanted.contains(device.id) && device.connected {
+        for device in devices where wanted.contains(device.id) {
+            // Only while the continuity link is up: see PhoneMediaController.pause().
+            guard device.connected else {
+                mediaControllers[device.id]?.pause()
+                continue
+            }
             if let controller = mediaControllers[device.id] {
-                controller.reconnectSoon()
+                controller.start()
                 continue
             }
             let id = device.id
@@ -1029,7 +1034,7 @@ final class AppModel {
         guard let index = devices.firstIndex(where: { $0.id == id }) else { return }
         let changed = devices[index].connected != connected
         devices[index].connected = connected
-        if changed, connected, phoneMediaDevices.contains(id) { applyPhoneMedia() }
+        if changed, phoneMediaDevices.contains(id) { applyPhoneMedia() }
     }
 
     // MARK: Demo

@@ -47,7 +47,9 @@ struct NowPlayingView: View {
 
     private func subtitle(_ value: NowPlaying) -> String {
         if !value.isEmpty {
-            let text = [value.artist, value.album].filter { !$0.isEmpty }.joined(separator: " · ")
+            // YouTube puts the channel in both fields.
+            let album = value.album == value.artist ? "" : value.album
+            let text = [value.artist, album].filter { !$0.isEmpty }.joined(separator: " · ")
             return text.isEmpty ? device.name : text
         }
         switch model.phoneMediaState[device.id] {

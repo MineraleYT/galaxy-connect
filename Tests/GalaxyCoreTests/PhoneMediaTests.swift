@@ -84,6 +84,38 @@ import Testing
         #expect(end.last?.title == "ABCDE")
     }
 
+    /// macOS delivers the channel as a byte stream: the phone's two notifications on a
+    /// player switch came in one read, and long answers may come in pieces.
+    @Test func byteStream() {
+        var session = PhoneMediaSession()
+        _ = session.start()
+        _ = session.receive(hex("12 11 0e 0f 48 00 00 19 58 31 00 00 02 01 01"))
+        let merged = hex("52 11 0e 0d 48 00 00 19 58 31 00 00 02 01 02") + hex("62 11 0e 0d 48 00 00 19 58 31 00 00 09 02 00 00 00 00 00 00 00 00")
+        let out = session.receive(merged)
+        #expect(changes(out).last?.status == .paused)
+        // Both events registered again, and the new track asked for.
+        let pdus = sent(out).map { [UInt8]($0) }.map { ($0[9], $0.count > 13 ? $0[13] : 0) }
+        #expect(pdus.filter { $0.0 == 0x31 }.map(\.1) == [0x01, 0x02])
+        #expect(pdus.contains { $0.0 == 0x20 })
+
+        let status = [UInt8](hex("72 11 0e 0c 48 00 00 19 58 30 00 00 09 00 02 f6 7d 00 02 43 01 01"))
+        #expect(session.receive(Data(status[..<7])).isEmpty)
+        #expect(session.receive(Data(status[7..<15])).isEmpty)
+        #expect(changes(session.receive(Data(status[15...]))).last?.status == .playing)
+    }
+
+    @Test func rejectedRegistration() {
+        var session = PhoneMediaSession()
+        _ = session.start()
+        // Addressed player changed (0x16): register again and read the track and status.
+        let out = sent(session.receive(hex("12 11 0e 0a 48 00 00 19 58 31 00 00 01 16"))).map { [UInt8]($0)[9] }
+        #expect(out == [0x31, 0x31, 0x20, 0x30])
+        // Any other rejection is left alone.
+        #expect(session.receive(hex("22 11 0e 0a 48 00 00 19 58 31 00 00 01 01")).isEmpty)
+        // The periodic refresh reads the track too.
+        #expect(sent(session.refresh()).map { [UInt8]($0)[9] } == [0x20, 0x30])
+    }
+
     @Test func answersThePhone() {
         var session = PhoneMediaSession()
         // The phone registers for VOLUME_CHANGED on the Mac right after connecting.
@@ -97,12 +129,13 @@ import Testing
 
     @Test func volumeKeys() {
         var session = PhoneMediaSession()
-        #expect(sent(session.press(.volumeUp)) == [hex("10 11 0e 00 48 7c 41 00"), hex("20 11 0e 00 48 7c c1 00")])
-        #expect(sent(session.press(.volumeDown)).first == hex("30 11 0e 00 48 7c 42 00"))
+        // Press only: One UI steps the volume on the release too.
+        #expect(sent(session.press(.volumeUp)) == [hex("10 11 0e 00 48 7c 41 00")])
+        #expect(sent(session.press(.volumeDown)) == [hex("20 11 0e 00 48 7c 42 00")])
         // Labels wrap at 16.
-        for _ in 0..<5 { _ = session.press(.volumeUp) }
+        for _ in 0..<12 { _ = session.press(.volumeUp) }
         #expect([UInt8](sent(session.press(.volumeUp))[0])[0] == 0xF0)
-        #expect([UInt8](sent(session.press(.volumeUp))[0])[0] == 0x10)
+        #expect([UInt8](sent(session.press(.volumeUp))[0])[0] == 0x00)
     }
 
     @Test func multiControlMediaKeys() {

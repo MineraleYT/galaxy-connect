@@ -11,6 +11,10 @@ import Foundation
 /// disconnected device"): those go over Multi Control instead
 /// (`MultiControlWire.MediaKey`). Volume up and down passthrough keys work.
 ///
+/// Right after connecting the phone registers for VOLUME_CHANGED on the Mac; the
+/// "not implemented" answer makes it log `VolumeEventTimeout`/`DisableAVC`, which
+/// only turns off absolute volume towards the Mac (it is no audio output anyway).
+///
 /// Every frame: AVCTP header (`label << 4 | C/R << 1`, profile `0x110E`), then
 /// an AV/C frame (ctype, subunit `0x48` panel, opcode). Vendor dependent
 /// commands (opcode 0) carry the Bluetooth SIG company id, a PDU id, a packet
@@ -120,6 +124,27 @@ public enum AVRCP {
         }
     }
 
+    /// Length of the AVCTP frame at the start of `b`, from the AV/C header; nil until
+    /// enough bytes are there to tell. Frames this Mac does not know run to the end.
+    static func frameLength(_ b: ArraySlice<UInt8>) -> Int? {
+        let s = b.startIndex
+        guard b.count >= 6 else { return nil }
+        // A fragmented AVCTP packet (never seen from Android) or a foreign profile: take it all.
+        guard (b[s] >> 2) & 0x03 == 0, UInt16(b[s + 1]) << 8 | UInt16(b[s + 2]) == profileID else { return b.count }
+        switch b[s + 5] {
+        case Opcode.vendor.rawValue:
+            guard b.count >= 13 else { return nil }
+            return 13 + (Int(b[s + 11]) << 8 | Int(b[s + 12]))
+        case Opcode.passthrough.rawValue:
+            guard b.count >= 8 else { return nil }
+            return 8 + Int(b[s + 7])
+        case 0x30, 0x31:   // UNIT INFO, SUBUNIT INFO: five operand bytes
+            return 11
+        default:
+            return b.count
+        }
+    }
+
     static func uint32(_ b: ArraySlice<UInt8>) -> UInt32 {
         b.prefix(4).reduce(0) { $0 << 8 | UInt32($1) }
     }
@@ -184,6 +209,9 @@ public struct PhoneMediaSession: Sendable {
     private var label: UInt8 = 0
     /// Parameters of a `GetElementAttributes` answer split over several packets.
     private var pendingAttributes: [UInt8] = []
+    /// Bytes of the channel not yet split into frames: macOS delivers the L2CAP
+    /// channel as a byte stream, so one read may hold several frames or part of one.
+    private var inbound: [UInt8] = []
     /// Longest answer accepted before giving up on a fragmented one.
     private static let attributeLimit = 64 * 1024
 
@@ -194,16 +222,29 @@ public struct PhoneMediaSession: Sendable {
         [register(.playbackStatusChanged), register(.trackChanged), requestTrack(), requestStatus()]
     }
 
-    /// Asks for the play status again (position drifts while seeking or buffering).
-    public mutating func refresh() -> [Output] { [requestStatus()] }
+    /// Asks for the track and the play status again (position drifts while seeking or
+    /// buffering, and a missed notification heals here).
+    public mutating func refresh() -> [Output] { [requestTrack(), requestStatus()] }
 
-    /// Press and release of a passthrough key.
+    /// One volume step. Only the press is sent: One UI changes the volume on the
+    /// press and again on the release, so a release would make every click two steps.
     public mutating func press(_ key: AVRCP.Key) -> [Output] {
-        [.send(frame(AVRCP.CType.control, [AVRCP.panel, AVRCP.Opcode.passthrough.rawValue, key.rawValue, 0])),
-         .send(frame(AVRCP.CType.control, [AVRCP.panel, AVRCP.Opcode.passthrough.rawValue, 0x80 | key.rawValue, 0]))]
+        [.send(frame(AVRCP.CType.control, [AVRCP.panel, AVRCP.Opcode.passthrough.rawValue, key.rawValue, 0]))]
     }
 
     public mutating func receive(_ data: Data, now: Date = Date()) -> [Output] {
+        inbound += data
+        var out: [Output] = []
+        while let length = AVRCP.frameLength(inbound[...]), length <= inbound.count {
+            out += handle(Data(inbound[..<length]), now: now)
+            inbound.removeFirst(length)
+        }
+        // A frame never grows this big: drop garbage instead of waiting forever.
+        if inbound.count > Self.attributeLimit { inbound = [] }
+        return out
+    }
+
+    private mutating func handle(_ data: Data, now: Date) -> [Output] {
         guard let frame = AVRCP.Frame(data), !frame.body.isEmpty else { return [] }
         guard frame.isResponse else { return [answer(frame)] }
         guard let vendor = AVRCP.Vendor(frame), let ctype = AVRCP.CType(rawValue: frame.ctype) else { return [] }
@@ -214,6 +255,11 @@ public struct PhoneMediaSession: Sendable {
             return playStatus(vendor.parameters, now: now)
         case (.registerNotification, .interim), (.registerNotification, .changed):
             return notification(vendor.parameters, changed: ctype == .changed, now: now)
+        case (.registerNotification, .rejected):
+            // The phone cancels pending notifications when its addressed player changes
+            // (error 0x16): register again and read everything anew.
+            guard vendor.parameters.first == 0x16 else { return [] }
+            return [register(.playbackStatusChanged), register(.trackChanged), requestTrack(), requestStatus()]
         default:
             return []
         }
@@ -236,7 +282,8 @@ public struct PhoneMediaSession: Sendable {
             next.title = values[AVRCP.Attribute.title.rawValue] ?? ""
             next.artist = values[AVRCP.Attribute.artist.rawValue] ?? ""
             next.album = values[AVRCP.Attribute.album.rawValue] ?? ""
-            if let ms = values[AVRCP.Attribute.duration.rawValue].flatMap(Double.init), ms > 0 { next.duration = ms / 1000 }
+            let ms = values[AVRCP.Attribute.duration.rawValue].flatMap(Double.init) ?? 0
+            next.duration = ms > 0 ? ms / 1000 : nil
             return update(next)
         }
     }

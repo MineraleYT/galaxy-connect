@@ -2211,12 +2211,12 @@
         }
       }
     },
-    "Il telefono non risponde via Bluetooth. Riprovo tra poco." : {
+    "Il telefono non risponde via Bluetooth. Riprovo tra poco; se continua, spegni e riaccendi il Bluetooth del telefono." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The phone does not answer over Bluetooth. Trying again shortly."
+            "value" : "The phone does not answer over Bluetooth. Trying again shortly; if it goes on, turn the phone's Bluetooth off and on."
           }
         }
       }
