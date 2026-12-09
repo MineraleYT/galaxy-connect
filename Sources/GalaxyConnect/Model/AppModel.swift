@@ -962,6 +962,8 @@ enum Prefs {
     static let notifyMissedCalls = "general.notify.missedCalls"
     /// The phone or tablet features use when none is chosen; empty means automatic.
     static let defaultDevice = "general.defaultDevice"
+    /// A release build looks for updates by itself (Informazioni).
+    static let autoUpdateCheck = "about.autoUpdateCheck"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, files, multiControl,

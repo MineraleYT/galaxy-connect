@@ -50,12 +50,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         ThemeSwitcher.applySaved()
         DebugLog.shared.start()
+        Updater.shared.start()
         guard UserDefaults.standard.object(forKey: Prefs.openWindowAtLaunch) as? Bool ?? true else {
             // SwiftUI may still restore the window; close it so only the menu bar item stays.
             DispatchQueue.main.async { NSApp.windows.filter { $0.identifier?.rawValue == WindowID.main }.forEach { $0.close() } }
             return
         }
         DispatchQueue.main.async { NotificationCenter.default.post(name: .showMainWindow, object: nil) }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        Updater.shared.finishOnQuit()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

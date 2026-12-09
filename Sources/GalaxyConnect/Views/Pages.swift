@@ -470,13 +470,32 @@ struct NoDeviceView: View {
 }
 
 struct AboutPage: View {
-    private var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    @State private var updater = Updater.shared
+
+    private var versionDetail: String {
+        var text = "Versione \(updater.currentVersionString)"
+        if let build = updater.buildNumber, updater.isReleaseBuild { text += " (build \(build))" }
+        if !updater.isReleaseBuild { text += " · compilata dal codice sorgente" }
+        return text
     }
 
     var body: some View {
         SettingsGroup {
-            SettingsRow("Galaxy Connect", detail: LocalizedStringKey("Versione \(version)")) { EmptyView() }
+            SettingsRow("Galaxy Connect", detail: LocalizedStringKey(versionDetail)) {
+                Button("Copia") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString("Galaxy Connect \(updater.currentVersionString)"
+                                                   + (updater.buildNumber.map { " (\($0))" } ?? ""), forType: .string)
+                }
+                .buttonStyle(OutlineButtonStyle())
+                .help("Copia la versione, utile per le segnalazioni di bug")
+            }
+            UpdateRow(updater: updater)
+            if updater.isReleaseBuild {
+                SettingsToggleRow("Controlla automaticamente",
+                                  detail: "Cerca una nuova versione all'avvio e ogni sei ore e ti avvisa. La scarica solo quando premi Installa.",
+                                  isOn: $updater.autoCheck)
+            }
             SettingsRow("Codice sorgente", detail: "Licenza MIT") {
                 Link("GitHub", destination: URL(string: "https://github.com/MineraleYT/galaxy-connect")!)
                     .font(.system(size: 12.5))
@@ -488,6 +507,72 @@ struct AboutPage: View {
             .padding(.horizontal, 12)
 
         DebugSection()
+    }
+}
+
+/// What the updates are doing, and the button for the next step.
+private struct UpdateRow: View {
+    let updater: Updater
+
+    var body: some View {
+        SettingsRow("Aggiornamenti", detail: LocalizedStringKey(detail)) {
+            HStack(spacing: 8) {
+                switch updater.status {
+                case .idle, .upToDate, .failed:
+                    Button("Controlla aggiornamenti") { updater.check() }
+                        .buttonStyle(OutlineButtonStyle())
+                case .checking:
+                    ProgressView().controlSize(.small)
+                case .available(let offer):
+                    Link("Novità", destination: offer.page)
+                        .font(.system(size: 12.5))
+                    if offer.download != nil && updater.canInstall {
+                        Button("Installa") { updater.install() }
+                            .buttonStyle(PrimaryButtonStyle())
+                    } else {
+                        Link("Scarica", destination: offer.page)
+                            .buttonStyle(OutlineButtonStyle())
+                    }
+                case .downloading(_, let progress):
+                    ProgressView(value: progress).frame(width: 90)
+                case .installing:
+                    ProgressView().controlSize(.small)
+                case .ready:
+                    Button("Riavvia ora") { updater.restart() }
+                        .buttonStyle(PrimaryButtonStyle())
+                }
+            }
+        }
+    }
+
+    private var detail: String {
+        switch updater.status {
+        case .idle:
+            return updater.lastCheck == nil ? "Cerca una nuova versione su GitHub." : "Nessun controllo recente."
+        case .checking:
+            return "Controllo in corso…"
+        case .upToDate:
+            return "Hai già l'ultima versione."
+        case .available(let offer):
+            if offer.download != nil && updater.canInstall {
+                return "È disponibile Galaxy Connect \(offer.version.description)."
+            }
+            if !updater.isReleaseBuild {
+                return "È disponibile Galaxy Connect \(offer.version.description). Questa copia è compilata dal codice sorgente: aggiornala da lì o scarica la release."
+            }
+            if !updater.canInstall {
+                return "È disponibile Galaxy Connect \(offer.version.description). Galaxy Connect non può scrivere nella cartella dell'app: scaricalo da GitHub."
+            }
+            return "È disponibile Galaxy Connect \(offer.version.description). Scaricalo da GitHub."
+        case .downloading(let offer, let progress):
+            return "Scarico Galaxy Connect \(offer.version.description)… \(Int(progress * 100))%"
+        case .installing(let offer):
+            return "Controllo e preparo Galaxy Connect \(offer.version.description)…"
+        case .ready(let offer):
+            return "Galaxy Connect \(offer.version.description) è pronto: prende il posto di questa versione quando riavvii o chiudi l'app."
+        case .failed(let message):
+            return "Aggiornamento non riuscito: \(message)"
+        }
     }
 }
 

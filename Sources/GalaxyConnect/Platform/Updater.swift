@@ -1,0 +1,331 @@
+import AppKit
+import CryptoKit
+import Foundation
+import GalaxyCore
+import Observation
+import os
+
+/// Looks for a newer Galaxy Connect on GitHub and, for a release build, installs it.
+///
+/// The releases come from the GitHub API (UpdateFeed). A release build (Info.plist
+/// GalaxyConnectInstallsUpdates, set by .github/workflows/release.yml) in a folder the user can
+/// write to installs an update when asked: it downloads the release's GalaxyConnect.dmg, checks
+/// its size and SHA-256 against what GitHub reports, opens it, checks the app's identifier and
+/// signature, and copies it next to itself as ".Galaxy Connect.app.new". When Galaxy Connect quits
+/// a small script waits for it to end, puts the new bundle in place and, after "Riavvia", opens it.
+/// Anything else (a build from source) only says that an update exists, with a link to it.
+@MainActor @Observable
+final class Updater {
+    static let shared = Updater()
+    private static let log = Logger(subsystem: DebugLog.subsystem, category: "update")
+    static let bundleIdentifier = "io.github.mineraleyt.galaxyconnect"
+
+    enum Status: Equatable {
+        case idle
+        case checking
+        case upToDate
+        case available(UpdateOffer)
+        case downloading(UpdateOffer, progress: Double)
+        case installing(UpdateOffer)
+        /// The new version waits next to this one and takes its place when the app quits.
+        case ready(UpdateOffer)
+        case failed(String)
+    }
+
+    private(set) var status: Status = .idle
+    private(set) var lastCheck: Date?
+
+    /// The full version ("0.2.0-beta"): GalaxyConnectVersion, else CFBundleShortVersionString.
+    let currentVersionString: String = {
+        let info = Bundle.main.infoDictionary ?? [:]
+        return (info["GalaxyConnectVersion"] as? String) ?? (info["CFBundleShortVersionString"] as? String) ?? "0.0.0"
+    }()
+    let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    /// A build of a published release (not one made from source).
+    let isReleaseBuild = Bundle.main.object(forInfoDictionaryKey: "GalaxyConnectInstallsUpdates") as? Bool ?? false
+
+    var currentVersion: AppVersion { AppVersion(currentVersionString) ?? AppVersion("0.0.0")! }
+
+    /// This copy can replace itself: a release build, as an .app, in a folder the user can write to.
+    var canInstall: Bool {
+        let bundle = Bundle.main.bundleURL
+        return isReleaseBuild && bundle.pathExtension == "app"
+            && FileManager.default.isWritableFile(atPath: bundle.deletingLastPathComponent().path)
+    }
+
+    var autoCheck = UserDefaults.standard.object(forKey: Prefs.autoUpdateCheck) as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(autoCheck, forKey: Prefs.autoUpdateCheck)
+            schedule()
+        }
+    }
+
+    private var timer: Timer?
+    private var checkTask: Task<Void, Never>?
+    private var installTask: Task<Void, Never>?
+    private var restartAfterQuit = false
+    private static let firstCheckDelay: TimeInterval = 60
+    private static let checkInterval: TimeInterval = 6 * 60 * 60
+
+    private var bundleURL: URL { Bundle.main.bundleURL }
+    private var newBundleURL: URL {
+        bundleURL.deletingLastPathComponent().appendingPathComponent(".\(bundleURL.lastPathComponent).new")
+    }
+
+    private init() {}
+
+    /// At launch: removes what an interrupted update left, and starts the automatic checks.
+    func start() {
+        if FileManager.default.fileExists(atPath: newBundleURL.path) {
+            try? FileManager.default.removeItem(at: newBundleURL)
+        }
+        schedule()
+    }
+
+    /// Release builds look by themselves a minute after launch and every six hours; builds from
+    /// source only when asked.
+    private func schedule() {
+        timer?.invalidate()
+        timer = nil
+        guard autoCheck, isReleaseBuild else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: Self.firstCheckDelay, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.automaticCheck() }
+        }
+    }
+
+    private func automaticCheck() {
+        timer = Timer.scheduledTimer(withTimeInterval: Self.checkInterval, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.automaticCheck() }
+        }
+        switch status {
+        case .idle, .upToDate, .failed, .available: check(quietly: true)
+        case .checking, .downloading, .installing, .ready: break
+        }
+    }
+
+    /// Looks for a newer release. `quietly`: an automatic check, which never shows an error and
+    /// posts a notification (once per version) when it finds one.
+    func check(quietly: Bool = false) {
+        switch status {
+        case .checking, .downloading, .installing, .ready: return
+        default: break
+        }
+        let previous = status
+        if !quietly { status = .checking }
+        checkTask = Task {
+            do {
+                var request = URLRequest(url: UpdateFeed.releasesAPI, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+                request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+                request.setValue("GalaxyConnect/\(currentVersionString)", forHTTPHeaderField: "User-Agent")
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                guard code == 200 else {
+                    throw UpdateError(code == 403 || code == 429
+                                      ? "GitHub ha limitato le richieste: riprova tra un po'."
+                                      : "GitHub ha risposto con l'errore \(code).")
+                }
+                let offer = try UpdateFeed.newest(in: data, newerThan: currentVersion)
+                lastCheck = Date()
+                if let offer {
+                    Self.log.notice("Update available: \(offer.version.description, privacy: .public)")
+                    status = .available(offer)
+                    if quietly { notifyOnce(offer) }
+                } else {
+                    Self.log.info("Up to date (\(self.currentVersionString, privacy: .public))")
+                    status = .upToDate
+                }
+            } catch {
+                let message = (error as? UpdateError)?.message ?? error.localizedDescription
+                Self.log.error("Update check failed: \(message, privacy: .public)")
+                // An automatic check that fails keeps what was shown before.
+                status = quietly ? previous : .failed(message)
+            }
+        }
+    }
+
+    private func notifyOnce(_ offer: UpdateOffer) {
+        let key = "update.notifiedVersion"
+        guard UserDefaults.standard.string(forKey: key) != offer.version.description else { return }
+        UserDefaults.standard.set(offer.version.description, forKey: key)
+        Notifier.post(title: "Aggiornamento disponibile",
+                      body: "Galaxy Connect \(offer.version.description) è disponibile. Installalo da Informazioni.")
+    }
+
+    /// Forgets an error, so the row goes back to the check button.
+    func dismissError() {
+        if case .failed = status { status = .idle }
+    }
+
+    // MARK: Install
+
+    func install() {
+        guard case .available(let offer) = status, let download = offer.download, canInstall else { return }
+        status = .downloading(offer, progress: 0)
+        installTask = Task {
+            let work = FileManager.default.temporaryDirectory.appendingPathComponent("galaxy-update-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: work) }
+            do {
+                try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+                let dmg = try await self.download(download, offer: offer, into: work)
+                status = .installing(offer)
+                try await put(dmg, mountingIn: work.appendingPathComponent("mount"))
+                Self.log.notice("Update \(offer.version.description, privacy: .public) ready; it takes over when the app quits")
+                status = .ready(offer)
+            } catch is CancellationError {
+                status = .available(offer)
+            } catch {
+                let message = (error as? UpdateError)?.message ?? error.localizedDescription
+                Self.log.error("Update failed: \(message, privacy: .public)")
+                try? FileManager.default.removeItem(at: newBundleURL)
+                status = .failed(message)
+            }
+        }
+    }
+
+    private func download(_ download: UpdateOffer.Download, offer: UpdateOffer, into work: URL) async throws -> URL {
+        let destination = work.appendingPathComponent(UpdateFeed.diskImageName)
+        var observation: NSKeyValueObservation?
+        defer { observation?.invalidate() }
+        let file: URL = try await withCheckedThrowingContinuation { continuation in
+            let task = URLSession.shared.downloadTask(with: download.url) { location, response, error in
+                if let error { return continuation.resume(throwing: UpdateError("Download non riuscito: \(error.localizedDescription)")) }
+                guard let location, (response as? HTTPURLResponse)?.statusCode == 200 else {
+                    return continuation.resume(throwing: UpdateError("Download non riuscito: risposta inattesa da GitHub."))
+                }
+                do {
+                    try FileManager.default.moveItem(at: location, to: destination)
+                    continuation.resume(returning: destination)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+            observation = task.progress.observe(\.fractionCompleted) { progress, _ in
+                let fraction = progress.fractionCompleted
+                Task { @MainActor in
+                    if case .downloading(let current, _) = self.status, current == offer {
+                        self.status = .downloading(offer, progress: fraction)
+                    }
+                }
+            }
+            task.resume()
+        }
+        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? -1
+        guard size == download.size, try Self.sha256(of: file) == download.sha256 else {
+            throw UpdateError("L'aggiornamento scaricato è danneggiato e non è stato installato.")
+        }
+        return file
+    }
+
+    private nonisolated static func sha256(of file: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Opens the disk image, checks its app and copies it next to this one.
+    private func put(_ dmg: URL, mountingIn mount: URL) async throws {
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        let attach = await Self.run("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount.path, dmg.path], timeout: 120)
+        guard attach.ok else {
+            _ = await Self.run("/usr/bin/hdiutil", ["detach", mount.path, "-force"], timeout: 30)
+            throw UpdateError("Impossibile aprire l'immagine disco scaricata: \(attach.output)")
+        }
+        do {
+            let app = mount.appendingPathComponent("Galaxy Connect.app")
+            guard Bundle(url: app)?.bundleIdentifier == Self.bundleIdentifier else {
+                throw UpdateError("L'immagine disco scaricata non contiene Galaxy Connect.")
+            }
+            let verify = await Self.run("/usr/bin/codesign",
+                                        ["--verify", "--deep", "--strict", "-R=identifier \"\(Self.bundleIdentifier)\"", app.path], timeout: 120)
+            guard verify.ok else { throw UpdateError("La firma del Galaxy Connect scaricato non è valida: \(verify.output)") }
+            try? FileManager.default.removeItem(at: newBundleURL)
+            let copy = await Self.run("/usr/bin/ditto", [app.path, newBundleURL.path], timeout: 300)
+            guard copy.ok, FileManager.default.fileExists(atPath: newBundleURL.appendingPathComponent("Contents/Info.plist").path) else {
+                throw UpdateError("Impossibile copiare l'aggiornamento accanto all'app: \(copy.output)")
+            }
+            _ = await Self.run("/usr/bin/xattr", ["-cr", newBundleURL.path], timeout: 60)
+        } catch {
+            await detach(mount)
+            throw error
+        }
+        await detach(mount)
+    }
+
+    private func detach(_ mount: URL) async {
+        if await !Self.run("/usr/bin/hdiutil", ["detach", mount.path], timeout: 30).ok {
+            _ = await Self.run("/usr/bin/hdiutil", ["detach", mount.path, "-force"], timeout: 30)
+        }
+    }
+
+    /// Quits and opens the new version.
+    func restart() {
+        guard case .ready = status else { return }
+        restartAfterQuit = true
+        NSApp.terminate(nil)
+    }
+
+    /// Called when the app quits: with an update ready, a script waits for this process to end,
+    /// puts the new bundle in place (the old one comes back if that fails) and, after
+    /// restart(), opens it.
+    func finishOnQuit() {
+        guard case .ready = status, FileManager.default.fileExists(atPath: newBundleURL.path) else { return }
+        let script = """
+        pid="$1"; app="$2"; new="$3"; relaunch="$4"
+        while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
+        old="$(dirname "$app")/.$(basename "$app").old"
+        rm -rf "$old"
+        if mv "$app" "$old"; then
+          if mv "$new" "$app"; then rm -rf "$old"; else mv "$old" "$app"; fi
+        fi
+        [ "$relaunch" = 1 ] && open "$app"
+        """
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", script, "galaxy-update", String(ProcessInfo.processInfo.processIdentifier),
+                             bundleURL.path, newBundleURL.path, restartAfterQuit ? "1" : "0"]
+        do {
+            try process.run()
+            Self.log.notice("Installing the update after quit")
+        } catch {
+            Self.log.error("Could not start the update script: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    // MARK: Helpers
+
+    private nonisolated static func run(_ tool: String, _ arguments: [String], timeout: TimeInterval) async -> (ok: Bool, output: String) {
+        await withCheckedContinuation { continuation in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: tool)
+            process.arguments = arguments
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            let finished = OSAllocatedUnfairLock(initialState: false)
+            process.terminationHandler = { process in
+                guard finished.withLock({ let was = $0; $0 = true; return !was }) else { return }
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                // hdiutil warns that its commands are deprecated: not the reason anything failed.
+                let firstLine = text.split(separator: "\n").first { !$0.contains("WARNING:") }.map(String.init) ?? ""
+                continuation.resume(returning: (process.terminationStatus == 0, firstLine))
+            }
+            do {
+                try process.run()
+            } catch {
+                finished.withLock { $0 = true }
+                return continuation.resume(returning: (false, error.localizedDescription))
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                if process.isRunning { process.terminate() }
+            }
+        }
+    }
+}
+
+private struct UpdateError: Error {
+    let message: String
+    init(_ message: String) { self.message = message }
+}
