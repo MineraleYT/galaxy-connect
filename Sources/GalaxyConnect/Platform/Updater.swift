@@ -252,15 +252,21 @@ final class Updater {
             guard Bundle(url: app)?.bundleIdentifier == Self.bundleIdentifier else {
                 throw UpdateError(String(localized: "L'immagine disco scaricata non contiene Galaxy Connect."))
             }
-            let verify = await Self.run("/usr/bin/codesign",
-                                        ["--verify", "--deep", "--strict", "-R=identifier \"\(Self.bundleIdentifier)\"", app.path], timeout: 120)
-            guard verify.ok else { throw UpdateError(String(localized: "La firma del Galaxy Connect scaricato non è valida: \(verify.output)")) }
             try? FileManager.default.removeItem(at: newBundleURL)
-            let copy = await Self.run("/usr/bin/ditto", [app.path, newBundleURL.path], timeout: 300)
+            // Extended attributes are not part of the signature, but Finder metadata the
+            // disk image puts on the app (com.apple.FinderInfo) makes `codesign --strict`
+            // fail, so copy without them and verify the copy that will be installed.
+            let copy = await Self.run("/usr/bin/ditto", ["--noextattr", "--noqtn", app.path, newBundleURL.path], timeout: 300)
             guard copy.ok, FileManager.default.fileExists(atPath: newBundleURL.appendingPathComponent("Contents/Info.plist").path) else {
                 throw UpdateError(String(localized: "Impossibile copiare l'aggiornamento accanto all'app: \(copy.output)"))
             }
             _ = await Self.run("/usr/bin/xattr", ["-cr", newBundleURL.path], timeout: 60)
+            let verify = await Self.run("/usr/bin/codesign",
+                                        ["--verify", "--deep", "--strict", "-R=identifier \"\(Self.bundleIdentifier)\"", newBundleURL.path], timeout: 120)
+            guard verify.ok else {
+                try? FileManager.default.removeItem(at: newBundleURL)
+                throw UpdateError(String(localized: "La firma del Galaxy Connect scaricato non è valida: \(verify.output)"))
+            }
         } catch {
             await detach(mount)
             throw error
