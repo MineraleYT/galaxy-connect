@@ -101,13 +101,9 @@ private struct DeviceHub: View {
             }
             .frame(maxWidth: .infinity, minHeight: 360, maxHeight: .infinity)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { sky = $0 }
-            // ⓘ and ⚙ in the corner, as in the phone's hub.
+            // ⓘ in the corner, as in the phone's hub.
             .overlay(alignment: .topTrailing) {
-                HStack(spacing: 4) {
-                    HubInfoButton()
-                    HubIconButton(symbol: "gearshape", help: "Impostazioni") { model.page = .general }
-                }
-                .padding(12)
+                HubInfoButton().padding(12)
             }
 
             Text(hint)
