@@ -2,21 +2,33 @@ import SwiftUI
 
 /// Port of T3 Code's SettingsSection / SettingsGroup / SettingsRow.
 
-struct SettingsSection<Content: View>: View {
+struct SettingsSection<Content: View, Accessory: View>: View {
     var title: LocalizedStringKey?
     @ViewBuilder var content: Content
+    /// Shown at the right of the title, e.g. a button acting on the whole section.
+    @ViewBuilder var accessory: Accessory
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let title {
-                Text(title)
-                    .font(.sectionTitle)
-                    .foregroundStyle(Theme.foreground)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 28)
+                HStack {
+                    Text(title)
+                        .font(.sectionTitle)
+                        .foregroundStyle(Theme.foreground)
+                    Spacer(minLength: 12)
+                    accessory
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 28)
             }
             content
         }
+    }
+}
+
+extension SettingsSection where Accessory == EmptyView {
+    init(title: LocalizedStringKey? = nil, @ViewBuilder content: () -> Content) {
+        self.init(title: title, content: content, accessory: { EmptyView() })
     }
 }
 
@@ -166,6 +178,20 @@ struct OutlineButtonStyle: ButtonStyle {
     }
 }
 
+/// A square, bordered button for a single icon (its label stays for VoiceOver and the tooltip).
+struct IconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(Theme.foreground)
+            .frame(width: Theme.rowHeight, height: Theme.rowHeight)
+            .background(configuration.isPressed ? Theme.hover : Theme.card,
+                        in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).strokeBorder(Theme.input))
+            .contentShape(Rectangle())
+    }
+}
+
 struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -224,4 +250,42 @@ struct RevealableText: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { withAnimation { revealed.toggle() } }
     }
+}
+
+/// A button that opens macOS's share menu under itself, with the items `items`
+/// returns when it is clicked (so files are only written when really shared).
+struct SharePickerButton<Label: View>: View {
+    let items: () -> [Any]
+    @ViewBuilder let label: Label
+    @State private var anchor = ShareAnchor()
+
+    init(items: @escaping () -> [Any], @ViewBuilder label: () -> Label) {
+        self.items = items
+        self.label = label()
+    }
+
+    var body: some View {
+        Button {
+            guard let view = anchor.view else { return }
+            let shared = items()
+            guard !shared.isEmpty else { return }
+            NSSharingServicePicker(items: shared).show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+        } label: { label }
+        .background(ShareAnchorView(anchor: anchor))
+    }
+}
+
+/// Holds the AppKit view the share menu points at.
+final class ShareAnchor {
+    weak var view: NSView?
+}
+
+private struct ShareAnchorView: NSViewRepresentable {
+    let anchor: ShareAnchor
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
 }

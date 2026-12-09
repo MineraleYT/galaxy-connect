@@ -39,6 +39,8 @@ final class CallsController {
         let id = UUID()
         /// Name or number as the network gave it; empty when hidden.
         let caller: String
+        /// Just the phone number (empty when hidden), for the Copy button.
+        var number = ""
         let endedAt: Date
         /// How long it lasted when answered on this Mac; nil if it wasn't.
         let duration: TimeInterval?
@@ -244,20 +246,22 @@ final class CallsController {
 
     private func remember(_ call: IncomingCall) {
         let now = Date.now
-        recentCalls.insert(RecentCall(caller: call.caller.label, endedAt: now,
+        recentCalls.insert(RecentCall(caller: call.caller.label, number: call.caller.number, endedAt: now,
                                       duration: call.connectedAt.map { now.timeIntervalSince($0) }), at: 0)
         if recentCalls.count > 10 { recentCalls.removeLast(recentCalls.count - 10) }
     }
 
     func clearRecentCalls() { recentCalls = [] }
 
+    func removeRecentCall(_ call: RecentCall) { recentCalls.removeAll { $0.id == call.id } }
+
     /// Example state for screenshots only (GALAXY_CONNECT_DEMO=1); nothing is registered.
     func loadDemo() {
         isOn = true
         readySince = .now.addingTimeInterval(-2 * 3600)
         recentCalls = [
-            RecentCall(caller: "Mamma", endedAt: .now.addingTimeInterval(-25 * 60), duration: 192),
-            RecentCall(caller: "+39 333 000 0000", endedAt: .now.addingTimeInterval(-3 * 3600), duration: nil),
+            RecentCall(caller: "Mamma (+39 333 111 2222)", number: "+39 333 111 2222", endedAt: .now.addingTimeInterval(-25 * 60), duration: 192),
+            RecentCall(caller: "+39 333 000 0000", number: "+39 333 000 0000", endedAt: .now.addingTimeInterval(-3 * 3600), duration: nil),
         ]
     }
 

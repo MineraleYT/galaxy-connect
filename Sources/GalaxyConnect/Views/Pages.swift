@@ -243,8 +243,8 @@ struct ClipboardPage: View {
         }
 
         if history > 0 {
-            SettingsSection(title: "Recenti") {
-                let clips = Array(model.recentClips.prefix(history))
+            let clips = Array(model.recentClips.prefix(history))
+            SettingsSection(title: "Cronologia") {
                 if clips.isEmpty {
                     Text("Ancora niente: quello che copi sul Mac o sui tuoi dispositivi compare qui.")
                         .font(.rowDetail)
@@ -261,15 +261,11 @@ struct ClipboardPage: View {
                             }
                         }
                     }
-                    HStack {
-                        Text("Restano solo finché Galaxy Connect è aperto. Quello che copi sul Mac da un gestore di password non compare mai.")
-                            .font(.rowDetail)
-                            .foregroundStyle(Theme.faint)
-                        Spacer(minLength: 12)
-                        Button("Svuota") { model.clearClipHistory() }
-                            .buttonStyle(OutlineButtonStyle())
-                    }
-                    .padding(.horizontal, 12)
+                }
+            } accessory: {
+                if !clips.isEmpty {
+                    Button("Svuota") { model.clearClipHistory() }
+                        .buttonStyle(OutlineButtonStyle())
                 }
             }
         }
@@ -299,19 +295,62 @@ private struct ClipHistoryRow: View {
                     .monospacedDigit()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                model.copyAgain(clip)
-                copied = true
-            } label: {
-                Label(copied ? "Copiato" : "Copia", systemImage: copied ? "checkmark" : "doc.on.doc")
+            HStack(spacing: 6) {
+                Button {
+                    model.copyAgain(clip)
+                    copied = true
+                } label: {
+                    Label(copied ? "Copiato" : "Copia", systemImage: copied ? "checkmark" : "doc.on.doc")
+                }
+                .help("Copia di nuovo negli appunti del Mac")
+                share
+                Button {
+                    withAnimation(.smooth(duration: 0.25)) { model.removeClip(clip) }
+                } label: {
+                    Label("Elimina", systemImage: "trash")
+                }
+                .help("Togli dalla cronologia")
             }
-            .buttonStyle(OutlineButtonStyle())
-            .help("Copia di nuovo negli appunti del Mac")
+            .labelStyle(.iconOnly)
+            .buttonStyle(IconButtonStyle())
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(minHeight: 52)
         .textSelection(.enabled)
+    }
+
+    /// The system share menu (AirDrop, Messages, Notes…) with the text or the image itself.
+    /// SwiftUI's ShareLink only offered a few services; AppKit's picker, given plain
+    /// strings, URLs and files, lists every extension the user has turned on.
+    private var share: some View {
+        SharePickerButton {
+            switch clip.content {
+            case .text(let text, _):
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+                   ["http", "https"].contains(scheme), !trimmed.contains(where: \.isWhitespace) {
+                    return [url]
+                }
+                return [text as NSString]
+            case .image(let data, let name):
+                // A real file with its own name and format, as if shared from the Finder.
+                let folder = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("GalaxyConnect-share", isDirectory: true)
+                    .appendingPathComponent(clip.id.uuidString, isDirectory: true)
+                let file = folder.appendingPathComponent(name.isEmpty ? "Immagine.png" : name)
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try data.write(to: file)
+                    return [file]
+                } catch {
+                    return clip.thumbnail.map { [$0] } ?? []
+                }
+            }
+        } label: {
+            Label("Condividi", systemImage: "square.and.arrow.up")
+        }
+        .help("Condividi")
     }
 
     @ViewBuilder private var preview: some View {
@@ -448,26 +487,22 @@ struct CallsPage: View {
             }
 
             if !calls.recentCalls.isEmpty {
-                SettingsSection(title: "Su questo Mac") {
+                SettingsSection(title: "Cronologia") {
                     SettingsGroup {
                         TimelineView(.periodic(from: .now, by: 30)) { context in
                             VStack(spacing: 0) {
                                 ForEach(Array(calls.recentCalls.enumerated()), id: \.element.id) { index, call in
                                     if index > 0 { Rectangle().fill(Theme.borderSoft).frame(height: 1) }
-                                    RecentCallRow(call: call, now: context.date)
+                                    RecentCallRow(call: call, now: context.date) {
+                                        withAnimation(.smooth(duration: 0.25)) { calls.removeRecentCall(call) }
+                                    }
                                 }
                             }
                         }
                     }
-                    HStack {
-                        Text("Le chiamate che hanno squillato qui da quando Galaxy Connect è aperto. Non vengono salvate.")
-                            .font(.rowDetail)
-                            .foregroundStyle(Theme.faint)
-                        Spacer(minLength: 12)
-                        Button("Svuota") { calls.clearRecentCalls() }
-                            .buttonStyle(OutlineButtonStyle())
-                    }
-                    .padding(.horizontal, 12)
+                } accessory: {
+                    Button("Svuota") { calls.clearRecentCalls() }
+                        .buttonStyle(OutlineButtonStyle())
                 }
             }
 
@@ -506,6 +541,8 @@ private struct CallsStatusRow: View {
 private struct RecentCallRow: View {
     let call: CallsController.RecentCall
     let now: Date
+    let remove: () -> Void
+    @State private var copied = false
 
     var body: some View {
         HStack(spacing: 14) {
@@ -525,6 +562,26 @@ private struct RecentCallRow: View {
                 .font(.rowDetail)
                 .foregroundStyle(Theme.mutedForeground)
                 .monospacedDigit()
+            // Same icon buttons as the clipboard history. Copy always takes the number
+            // (also when a name is shown); a hidden number has nothing to copy.
+            HStack(spacing: 6) {
+                if !call.number.isEmpty {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(call.number, forType: .string)
+                        copied = true
+                    } label: {
+                        Label(copied ? "Copiato" : "Copia", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    }
+                    .help("Copia il numero")
+                }
+                Button(action: remove) {
+                    Label("Elimina", systemImage: "trash")
+                }
+                .help("Togli dalla cronologia")
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(IconButtonStyle())
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

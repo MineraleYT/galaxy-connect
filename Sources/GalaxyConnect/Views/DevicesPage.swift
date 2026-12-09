@@ -14,9 +14,8 @@ struct DevicesPage: View {
         if model.devices.isEmpty {
             NoDeviceView()
         } else {
+            // Fills the whole page, edge to edge, like the full-screen One UI hub.
             DeviceHub()
-                // Fills the page (like the full-screen One UI hub), never shorter than 560 pt.
-                .containerRelativeFrame(.vertical) { length, _ in max(560, length - 34) }
                 .sheet(item: Binding(
                     get: { model.devices.first { $0.id == model.presentedDeviceID } },
                     set: { model.presentedDeviceID = $0?.id }
@@ -45,6 +44,10 @@ private struct DeviceHub: View {
     /// A docked device dragged out of the bubble, waiting for confirmation.
     @State private var releasing: Device?
     @State private var message: String?
+    /// Bumped with every new message, so a timer only clears the one it was started for.
+    @State private var messageVersion = 0
+    /// Bumped with every drop on the orb, so a late timer from an earlier try does nothing.
+    @State private var attempt = 0
     @State private var flare = Date.distantPast
     /// When the bubble last opened or closed (the particles gather into it).
     @State private var bubbleChange = Date.distantPast
@@ -101,10 +104,6 @@ private struct DeviceHub: View {
             }
             .frame(maxWidth: .infinity, minHeight: 360, maxHeight: .infinity)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { sky = $0 }
-            // ⓘ in the corner, as in the phone's hub.
-            .overlay(alignment: .topTrailing) {
-                HubInfoButton().padding(12)
-            }
 
             Text(hint)
                 .font(.system(size: 13))
@@ -142,8 +141,9 @@ private struct DeviceHub: View {
         }
         .coordinateSpace(.named(Self.space))
         .background { WallpaperBackground() }
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.08)))
+        // Follows the window's own rounded corners, a margin inside them.
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.08)))
         .environment(\.colorScheme, .dark)
         .animation(.spring(duration: 0.5, bounce: 0.25), value: docked.map(\.id))
         .animation(.spring(duration: 0.45, bounce: 0.2), value: bubbleOpen)
@@ -157,8 +157,7 @@ private struct DeviceHub: View {
             Button("Annulla", role: .cancel) {}
             Button("Disconnetti", role: .destructive) {
                 model.disconnectAll(from: device)
-                message = String(localized: "\(device.name) scollegato")
-                clearMessage(after: 3)
+                show(String(localized: "\(device.name) scollegato"), for: 3)
             }
         } message: { _ in
             Text("Multi Control e le altre funzioni in uso con questo dispositivo non saranno più disponibili.")
@@ -190,7 +189,7 @@ private struct DeviceHub: View {
         let inside = overBubble
         guard inside, device.connected else {
             withAnimation(.spring(duration: 0.35, bounce: 0.2)) { self.drag = nil }
-            if inside { message = String(localized: "\(device.name) non è raggiungibile."); clearMessage(after: 3) }
+            if inside { show(String(localized: "\(device.name) non è raggiungibile."), for: 3) }
             return
         }
         let landing = offset(of: drag.location)
@@ -248,24 +247,32 @@ private struct DeviceHub: View {
 
     /// Dropping a device starts Multi Control with it, as on Galaxy devices.
     private func connect(_ device: Device) {
+        attempt += 1
+        let thisAttempt = attempt
         pendingID = device.id
-        message = String(localized: "Mi collego a \(device.name)…")
+        show(String(localized: "Mi collego a \(device.name)…"))
         model.connectMultiControl(on: device)
-        // Never leave a device hanging by the orb if no answer comes.
+        // Never leave a device hanging by the orb if no answer comes. Only for this try:
+        // dropping the same device again starts a new 30 s wait.
         Task {
             try? await Task.sleep(for: .seconds(30))
-            if pendingID == device.id, model.session(with: device) == .none {
+            if attempt == thisAttempt, pendingID == device.id, model.session(with: device) == .none {
                 withAnimation(.spring(duration: 0.45, bounce: 0.2)) { pendingID = nil }
-                message = nil
+                show(nil)
             }
         }
     }
 
-    private func clearMessage(after seconds: Double) {
-        let current = message
+    /// Shows a message under the orb, cleared after `seconds` unless another one replaced
+    /// it meanwhile (even with the same text, like a second "Multi Control attivato").
+    private func show(_ text: String?, for seconds: Double? = nil) {
+        messageVersion += 1
+        message = text
+        guard let seconds else { return }
+        let version = messageVersion
         Task {
             try? await Task.sleep(for: .seconds(seconds))
-            if message == current { message = nil }
+            if messageVersion == version { message = nil }
         }
     }
 
@@ -276,52 +283,50 @@ private struct DeviceHub: View {
             guard model.multiControlDeviceID == id else { return }
             pendingID = nil
             flare = .now
-            message = String(localized: "Multi Control attivato")
+            show(String(localized: "Multi Control attivato"), for: 3.5)
+            let thisAttempt = attempt
             Task {
                 try? await Task.sleep(for: .seconds(1.4))
+                // Only if nothing changed meanwhile: still on the hub, still connected to
+                // this device, no other try started and no panel opened by hand.
+                let live = model.multiControl == .ready || model.multiControl == .controlling
+                guard attempt == thisAttempt, live, model.multiControlDeviceID == id,
+                      model.page == .devices, model.presentedDeviceID == nil else { return }
                 model.presentedDeviceID = id
             }
-            clearMessage(after: 3.5)
         case .failed(let reason):
             // Back to the tray.
             withAnimation(.spring(duration: 0.45, bounce: 0.2)) { pendingID = nil }
-            message = reason
-            clearMessage(after: 4)
+            show(reason, for: 4)
         default:
             break
         }
     }
 }
 
-/// A round, quiet icon button for the hub's corner.
-private struct HubIconButton: View {
-    let symbol: String
-    let help: LocalizedStringKey
-    let action: () -> Void
+/// ⓘ: how the hub works, in a popover. It sits in the hub's top-right corner, level
+/// with the title bubble and drawn the same way.
+struct HubInfoButton: View {
+    @State private var shown = false
     @State private var hovering = false
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 15))
-                .foregroundStyle(.white.opacity(hovering ? 1 : 0.8))
-                .frame(width: 30, height: 30)
-                .background(Circle().fill(.white.opacity(hovering ? 0.14 : 0)))
+        Button { shown.toggle() } label: {
+            Image(systemName: "info")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(hovering ? Theme.foreground : Theme.mutedForeground)
+                .frame(width: TitleBarMetrics.controlSize, height: TitleBarMetrics.controlSize)
+                .background {
+                    Circle()
+                        .fill(.regularMaterial)
+                        .overlay(Circle().strokeBorder(Theme.foreground.opacity(0.08)))
+                }
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(help)
-        .accessibilityLabel(Text(help))
-    }
-}
-
-/// ⓘ: how the hub works, in a popover.
-private struct HubInfoButton: View {
-    @State private var shown = false
-
-    var body: some View {
-        HubIconButton(symbol: "info.circle", help: "Come funziona") { shown.toggle() }
+        .help("Come funziona")
+        .accessibilityLabel(Text("Come funziona"))
             .popover(isPresented: $shown, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Come funziona").font(.system(size: 13, weight: .semibold))

@@ -4,6 +4,7 @@ import AppKit
 struct MainWindow: View {
     @Environment(AppModel.self) private var model
     @SceneStorage("sidebarVisible") private var sidebarVisible = true
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var titleBar = TitleBarMetrics()
     @AppStorage("window.sidebarWidth") private var storedWidth = Double(MainWindow.defaultSidebarWidth)
@@ -13,6 +14,13 @@ struct MainWindow: View {
 
     static let defaultSidebarWidth: CGFloat = 280
     static let maxSidebarWidth: CGFloat = 420
+
+    /// The page is the device hub, which runs up under the title bar.
+    private var overHub: Bool { model.page == .devices && !model.devices.isEmpty }
+    /// Where the title bubble starts, just after the traffic lights.
+    private var bubbleLeading: CGFloat { titleBar.lightsEnd + 12 }
+    /// Where the hub's left edge is: past the sidebar (while shown) and the margin.
+    private var hubLeading: CGFloat { (sidebarVisible ? sidebarWidth : 0) + PageContainer.hubInset }
 
     private var minSidebarWidth: CGFloat { max(220, titleEnd + 20) }
     private var sidebarWidth: CGFloat { min(max(CGFloat(storedWidth), minSidebarWidth), Self.maxSidebarWidth) }
@@ -38,16 +46,53 @@ struct MainWindow: View {
         .background(Theme.ground.ignoresSafeArea())
         .overlay(alignment: .topLeading) {
             // Same row as the traffic lights, centred on them.
-            HStack(spacing: 14) {
+            // In a small bubble while over the hub, so they stay readable on its wallpaper.
+            HStack(spacing: 10) {
                 SidebarToggle(visible: $sidebarVisible)
                 AppTitle()
             }
-            .padding(.leading, titleBar.lightsEnd + 16)
+            .padding(.leading, 5)
+            .padding(.trailing, 14)
+            .frame(height: TitleBarMetrics.controlSize)
+            .background {
+                Capsule()
+                    .fill(.regularMaterial)
+                    .overlay(Capsule().strokeBorder(Theme.foreground.opacity(0.08)))
+                    // The bubble only shows where the hub is underneath: as the sidebar slides
+                    // away, the hub's edge sweeps under it and draws it in (and wipes it out
+                    // again as the sidebar comes back), in step with the slide. Other pages
+                    // have no hub, so no bubble.
+                    .mask(alignment: .leading) {
+                        Rectangle().padding(.leading, max(0, hubLeading - bubbleLeading))
+                    }
+                    .opacity(overHub ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            // Over the hub (sidebar hidden) it takes the hub's dark look, whatever the theme.
+            .environment(\.colorScheme, overHub && !sidebarVisible ? .dark : colorScheme)
+            .padding(.leading, bubbleLeading)
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .local).maxX } action: { titleEnd = $0 }
             .frame(height: titleBar.height)
-            .offset(y: -titleBar.height)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea(edges: .top)
+        }
+        // The hub's ⓘ, on the same row as the title bubble, above the hub's right edge.
+        .overlay(alignment: .topTrailing) {
+            if overHub {
+                HubInfoButton()
+                    .environment(\.colorScheme, .dark)
+                    // As far from the window's right edge as from its top, so it pairs with the title bubble.
+                    .padding(.trailing, titleBar.controlInset)
+                    .frame(height: titleBar.height)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .ignoresSafeArea(edges: .top)
+            }
         }
         .background(WindowChrome(metrics: $titleBar))
+        .onAppear {
+            // Demo screenshots: start with the sidebar shown or hidden.
+            if let shown = ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO_SIDEBAR"] { sidebarVisible = shown != "0" }
+        }
     }
 
     /// Drag the sidebar's edge to resize it; double-click puts it back to the default width.
@@ -74,6 +119,11 @@ struct MainWindow: View {
 struct TitleBarMetrics: Equatable {
     var height: CGFloat = 52
     var lightsEnd: CGFloat = 78
+
+    /// Height of the title bubble and of the hub's ⓘ beside it.
+    static let controlSize: CGFloat = 30
+    /// How far those controls sit from the window's top edge (they are centred on the traffic lights).
+    var controlInset: CGFloat { (height - Self.controlSize) / 2 }
 }
 
 /// Gives the window a tall, transparent title bar (an empty unified toolbar), so
@@ -85,22 +135,103 @@ private struct WindowChrome: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ view: NSView, context: Context) {
-        DispatchQueue.main.async { configure(view.window) }
+        let doubleClick = context.coordinator
+        DispatchQueue.main.async { configure(view.window, doubleClick: doubleClick) }
     }
 
-    private func configure(_ window: NSWindow?) {
+    func makeCoordinator() -> TitleBarDoubleClick { TitleBarDoubleClick() }
+
+    static func dismantleNSView(_ view: NSView, coordinator: TitleBarDoubleClick) { coordinator.stop() }
+
+    private func configure(_ window: NSWindow?, doubleClick: TitleBarDoubleClick) {
         guard let window else { return }
+        var changed = false
         if window.toolbar == nil {
             window.toolbar = NSToolbar(identifier: "GalaxyConnect.main")
             window.toolbarStyle = .unified
+            changed = true
         }
+        if doubleClick.applyDemoSize(to: window) { changed = true }
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        let height = window.frame.height - window.contentLayoutRect.height
-        let lightsEnd = window.standardWindowButton(.zoomButton)?.frame.maxX ?? metrics.lightsEnd
-        let measured = TitleBarMetrics(height: height, lightsEnd: lightsEnd)
+        // Measured from the traffic lights themselves: the row is twice as tall as the
+        // distance to their centre, so whatever sits in it is centred on them.
+        guard let zoom = window.standardWindowButton(.zoomButton) else { return }
+        let lights = zoom.convert(zoom.bounds, to: nil)
+        let measured = TitleBarMetrics(height: ((window.frame.height - lights.midY) * 2).rounded(), lightsEnd: lights.maxX)
         if measured != metrics { metrics = measured }
+        doubleClick.track(window, metrics: measured)
+        // The toolbar (or a new size) moves the traffic lights only once AppKit lays the
+        // title bar out again: measure once more after that.
+        if changed { DispatchQueue.main.async { configure(window, doubleClick: doubleClick) } }
+    }
+}
+
+/// Double-clicking the title bar zooms (or minimises) the window, as in any Mac app.
+/// The SwiftUI content runs under the transparent title bar and takes its clicks, so
+/// macOS never saw the double-click there: it is handled here instead.
+@MainActor
+final class TitleBarDoubleClick {
+    private var monitor: Any?
+    private weak var window: NSWindow?
+    private var metrics = TitleBarMetrics()
+
+    func track(_ window: NSWindow, metrics: TitleBarMetrics) {
+        self.window = window
+        self.metrics = metrics
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, self.handles(event) else { return event }
+            self.perform()
+            return nil
+        }
+    }
+
+    private var demoSized = false
+
+    /// Demo screenshots: GALAXY_CONNECT_DEMO_SIZE=full fills the screen, WxH sets the window's size.
+    func applyDemoSize(to window: NSWindow) -> Bool {
+        guard !demoSized, let size = ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO_SIZE"],
+              let screen = window.screen ?? NSScreen.main else { return false }
+        demoSized = true
+        let visible = screen.visibleFrame
+        if size == "full" { window.setFrame(visible, display: true); return true }
+        let parts = size.split(separator: "x").compactMap { Double($0) }
+        guard parts.count == 2 else { return false }
+        window.setFrame(NSRect(x: visible.midX - parts[0] / 2, y: visible.midY - parts[1] / 2, width: parts[0], height: parts[1]), display: true)
+        return true
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    private func handles(_ event: NSEvent) -> Bool {
+        guard event.clickCount == 2, let window, event.window === window,
+              !window.styleMask.contains(.fullScreen) else { return false }
+        let point = event.locationInWindow
+        // Only the title bar band, and not the traffic lights or the sidebar button beside them.
+        guard point.y >= window.contentLayoutRect.maxY else { return false }
+        let x = point.x
+        let toggle = (metrics.lightsEnd + 17)...(metrics.lightsEnd + 17 + 28) // SidebarToggle, inside the title bubble
+        // The hub's ⓘ at the other end of the row.
+        let info = (window.frame.width - metrics.controlInset - TitleBarMetrics.controlSize)...(window.frame.width - metrics.controlInset)
+        return x > metrics.lightsEnd && !toggle.contains(x) && !info.contains(x)
+    }
+
+    /// Follows System Settings → Desktop & Dock → "Double-click a window's title bar to".
+    private func perform() {
+        guard let window else { return }
+        let defaults = UserDefaults.standard
+        switch defaults.string(forKey: "AppleActionOnDoubleClick") {
+        case "None": return
+        case "Minimize": window.performMiniaturize(nil)
+        case "Maximize": window.performZoom(nil)
+        default:
+            if defaults.bool(forKey: "AppleMiniaturizeOnDoubleClick") { window.performMiniaturize(nil) } else { window.performZoom(nil) }
+        }
     }
 }
 
@@ -252,10 +383,29 @@ private struct NavRow: View {
 // MARK: Detail
 
 struct PageContainer: View {
+    /// The margin around the hub, which also lines the ⓘ up with its right edge.
+    /// The margin around the hub, the same on every side: at the top the hub runs up
+    /// under the transparent title bar, and the title bar's controls sit inside it.
+    static let hubInset: CGFloat = 8
+
+    @Environment(AppModel.self) private var model
     let page: Page
     @State private var viewport: CGFloat = 0
 
     var body: some View {
+        if page == .devices, !model.devices.isEmpty {
+            // The hub fills the page, whatever the window's size, inside the usual margin.
+            DevicesPage()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(Self.hubInset)
+                .ignoresSafeArea(edges: .top)
+                .background(Theme.ground)
+        } else {
+            scrolling
+        }
+    }
+
+    private var scrolling: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 PageContent(page: page)

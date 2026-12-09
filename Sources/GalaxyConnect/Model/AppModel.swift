@@ -409,9 +409,12 @@ final class AppModel {
             // Demo: pretend to connect, so the hub's animation can be seen.
             multiControlDeviceID = device.id
             multiControl = .connecting
+            demoConnection += 1
+            let thisConnection = demoConnection
             Task {
                 try? await Task.sleep(for: .seconds(1.5))
-                if multiControlDeviceID == device.id, multiControl == .connecting { multiControl = .ready }
+                // A disconnect and a new connect within 1.5 s start their own wait.
+                if demoConnection == thisConnection, multiControlDeviceID == device.id, multiControl == .connecting { multiControl = .ready }
             }
             return
         }
@@ -780,12 +783,18 @@ final class AppModel {
     /// Forgets every entry (the Mac pasteboard itself is left alone).
     func clearClipHistory() { recentClips = [] }
 
+    /// Forgets one entry (the Mac pasteboard itself is left alone).
+    func removeClip(_ clip: ClipItem) { recentClips.removeAll { $0.id == clip.id } }
+
     /// Copies a history entry again (text or image). The connections then share it as a new Mac copy.
     func copyAgain(_ clip: ClipItem) {
         clip.write(to: .general)
         seenChangeCount = NSPasteboard.general.changeCount
+        // The same entry moves to the top (keeping its identity, so its row can show "Copiato").
+        var moved = clip
+        moved.receivedAt = .now
         recentClips.removeAll { $0.id == clip.id }
-        recentClips.insert(ClipItem(content: clip.content, source: clip.source), at: 0)
+        recentClips.insert(moved, at: 0)
     }
 
     /// Adds what is copied on this Mac to the history. Writes made by the devices are
@@ -933,6 +942,9 @@ final class AppModel {
     }
 
     // MARK: Demo
+
+    /// Counts the demo's pretend Multi Control connections (see connectMultiControl).
+    @ObservationIgnored private var demoConnection = 0
 
     private var isDemo: Bool { ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO"] == "1" }
 
