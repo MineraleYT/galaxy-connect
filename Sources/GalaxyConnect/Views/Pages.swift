@@ -770,6 +770,9 @@ struct AboutPage: View {
                                       detail: "Cerca una nuova versione all'avvio e ogni sei ore e ti avvisa. La scarica solo quando premi Installa.",
                                       isOn: $updater.autoCheck)
                 }
+                SettingsToggleRow("Ricevi versioni beta",
+                                  detail: "Una nuova versione a ogni modifica, prima della release stabile. Può avere qualche problema in più.",
+                                  isOn: $updater.receiveBetas)
                 SettingsRow("Codice sorgente", detail: "Licenza MIT") {
                     Link("GitHub", destination: URL(string: "https://github.com/MineraleYT/galaxy-connect")!)
                         .font(.system(size: 12.5))

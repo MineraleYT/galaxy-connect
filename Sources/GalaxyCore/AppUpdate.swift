@@ -125,20 +125,25 @@ public enum UpdateFeed {
     }
 
     /// The newest release newer than `current`, or nil when `current` is the newest. Pre-releases
-    /// are offered only to a pre-release (a beta user gets the next beta and the final release; a
-    /// final release only final ones). Throws when `data` is not a list of releases.
-    public static func newest(in data: Data, newerThan current: AppVersion) throws -> UpdateOffer? {
+    /// are offered only with `betas` (the "Ricevi versioni beta" switch); without it a beta user
+    /// waits for the next final release. Throws when `data` is not a list of releases.
+    public static func newest(in data: Data, newerThan current: AppVersion, betas: Bool) throws -> UpdateOffer? {
         let releases = try JSONDecoder().decode([Release].self, from: data)
         var best: (AppVersion, Release)?
         for release in releases where release.draft != true {
             guard let version = AppVersion(release.tag_name), version > current else { continue }
-            if version.isPreRelease && !current.isPreRelease { continue }
+            if version.isPreRelease && !betas { continue }
             if let (top, _) = best, top >= version { continue }
             best = (version, release)
         }
         guard let (version, release) = best else { return nil }
         let page = release.html_url.flatMap(URL.init(string:)).flatMap(projectURL(_:)) ?? releasesPage
         return UpdateOffer(version: version, page: page, download: download(of: release))
+    }
+
+    /// Betas only for a beta: what a copy that never chose gets.
+    public static func newest(in data: Data, newerThan current: AppVersion) throws -> UpdateOffer? {
+        try newest(in: data, newerThan: current, betas: current.isPreRelease)
     }
 
     private static func download(of release: Release) -> UpdateOffer.Download? {

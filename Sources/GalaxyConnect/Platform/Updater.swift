@@ -36,7 +36,8 @@ final class Updater {
     private(set) var lastCheck: Date?
 
     /// The full version ("0.2.0-beta"): GalaxyConnectVersion, else CFBundleShortVersionString.
-    let currentVersionString: String = {
+    let currentVersionString = Updater.installedVersionString
+    private static let installedVersionString: String = {
         let info = Bundle.main.infoDictionary ?? [:]
         return (info["GalaxyConnectVersion"] as? String) ?? (info["CFBundleShortVersionString"] as? String) ?? "0.0.0"
     }()
@@ -57,6 +58,20 @@ final class Updater {
         didSet {
             UserDefaults.standard.set(autoCheck, forKey: Prefs.autoUpdateCheck)
             schedule()
+        }
+    }
+
+    /// Offer betas too: a build of every change on main. Off by default on a final release, on for
+    /// a beta. Switching looks again, so the row shows what the new choice offers.
+    var receiveBetas = UserDefaults.standard.object(forKey: Prefs.updateBetas) as? Bool
+        ?? (AppVersion(Updater.installedVersionString)?.isPreRelease ?? false) {
+        didSet {
+            guard receiveBetas != oldValue else { return }
+            UserDefaults.standard.set(receiveBetas, forKey: Prefs.updateBetas)
+            switch status {
+            case .idle, .upToDate, .failed, .available: check()
+            case .checking, .downloading, .installing, .ready: break
+            }
         }
     }
 
@@ -124,7 +139,7 @@ final class Updater {
                                       ? String(localized: "GitHub ha limitato le richieste: riprova tra un po'.")
                                       : String(localized: "GitHub ha risposto con l'errore \(code)."))
                 }
-                let offer = try UpdateFeed.newest(in: data, newerThan: currentVersion)
+                let offer = try UpdateFeed.newest(in: data, newerThan: currentVersion, betas: receiveBetas)
                 lastCheck = Date()
                 if let offer {
                     Self.log.notice("Update available: \(offer.version.description, privacy: .public)")
