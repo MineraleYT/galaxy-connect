@@ -40,10 +40,21 @@ struct GeneralPage: View {
                         }
                     }
                 case .signedIn(let login):
-                    SettingsRow(LocalizedStringKey(login), detail: "Account Samsung collegato") {
+                    HStack(spacing: 14) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Account Samsung collegato").font(.rowTitle).foregroundStyle(Theme.foreground)
+                            HStack(spacing: 4) {
+                                Text("Accesso come").font(.rowDetail).foregroundStyle(Theme.mutedForeground)
+                                RevealableText(text: login)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         Button("Esci…") { confirmSignOut = true }
                             .buttonStyle(OutlineButtonStyle())
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 52)
                 }
             }
             if let error = model.accountError {
