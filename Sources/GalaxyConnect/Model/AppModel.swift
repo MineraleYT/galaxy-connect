@@ -772,6 +772,9 @@ final class AppModel {
         if recentClips.count > Self.historyLimit { recentClips.removeLast(recentClips.count - Self.historyLimit) }
     }
 
+    /// Forgets every entry (the Mac pasteboard itself is left alone).
+    func clearClipHistory() { recentClips = [] }
+
     /// Copies a history entry again (text or image). The connections then share it as a new Mac copy.
     func copyAgain(_ clip: ClipItem) {
         clip.write(to: .general)
