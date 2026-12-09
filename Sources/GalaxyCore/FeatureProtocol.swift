@@ -46,8 +46,8 @@ public enum FeatureProtocol {
     static func reason(_ code: UInt8, appID: UInt8) -> String {
         if code == 4 {
             switch appID {
-            case 10: return "attiva Condivisione archiviazione sul dispositivo (Impostazioni › Dispositivi connessi)"
-            case 6: return "attiva Condivisione fotocamera sul telefono (Impostazioni › Dispositivi connessi)"
+            case 10: return "attiva Condivisione archiviazione sul dispositivo (Impostazioni > Dispositivi connessi)"
+            case 6: return "attiva Condivisione fotocamera sul telefono (Impostazioni > Dispositivi connessi)"
             default: break
             }
         }

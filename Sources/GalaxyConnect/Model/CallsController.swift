@@ -100,7 +100,7 @@ final class CallsController {
         callError = nil
         Task {
             guard await CallAudioEngine.requestMicrophone() else {
-                callError = String(localized: "Consenti l'uso del microfono a Galaxy Connect in Impostazioni di Sistema › Privacy e sicurezza.")
+                callError = String(localized: "Consenti l'uso del microfono a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Microfono.")
                 return
             }
             guard call.isRinging else { return } // answered elsewhere while the permission prompt was open

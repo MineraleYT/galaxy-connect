@@ -210,7 +210,7 @@ struct GeneralPage: View {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             loginError = nil
         } catch {
-            loginError = String(localized: "macOS non ha permesso di cambiare l'avvio automatico. Controlla Impostazioni di Sistema > Generali > Elementi login.")
+            loginError = String(localized: "macOS non ha permesso di cambiare l'avvio automatico. Controlla Impostazioni di Sistema > Generali > Elementi login ed estensioni.")
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
@@ -763,15 +763,7 @@ struct AboutPage: View {
     var body: some View {
         SettingsSection(title: "Galaxy Connect") {
             SettingsGroup {
-                SettingsRow("Versione", detail: LocalizedStringKey(versionDetail)) {
-                    Button("Copia") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString("Galaxy Connect \(updater.currentVersionString)"
-                                                       + (updater.buildNumber.map { " (\($0))" } ?? ""), forType: .string)
-                    }
-                    .buttonStyle(OutlineButtonStyle())
-                    .help("Copia la versione, utile per le segnalazioni di bug")
-                }
+                SettingsRow("Versione", detail: LocalizedStringKey(versionDetail)) { EmptyView() }
                 UpdateRow(updater: updater)
                 if updater.isReleaseBuild {
                     SettingsToggleRow("Controlla automaticamente",

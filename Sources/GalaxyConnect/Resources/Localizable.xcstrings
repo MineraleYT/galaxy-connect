@@ -1301,12 +1301,12 @@
         }
       }
     },
-    "Consenti l'uso del microfono a Galaxy Connect in Impostazioni di Sistema › Privacy e sicurezza." : {
+    "Consenti l'uso del microfono a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Microfono." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Allow Galaxy Connect to use the microphone in System Settings › Privacy & Security."
+            "value" : "Allow Galaxy Connect to use the microphone in System Settings > Privacy & Security > Microphone."
           }
         }
       }
@@ -1407,16 +1407,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copy the number"
-          }
-        }
-      }
-    },
-    "Copia la versione, utile per le segnalazioni di bug" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copy the version, useful for bug reports"
           }
         }
       }
@@ -2261,7 +2251,7 @@
         }
       }
     },
-    "Impostazioni del dispositivo…" : {
+    "Impostazioni dispositivo…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -4171,12 +4161,12 @@
         }
       }
     },
-    "macOS non ha permesso di cambiare l'avvio automatico. Controlla Impostazioni di Sistema > Generali > Elementi login." : {
+    "macOS non ha permesso di cambiare l'avvio automatico. Controlla Impostazioni di Sistema > Generali > Elementi login ed estensioni." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS didn't allow changing the login item. Check System Settings > General > Login Items."
+            "value" : "macOS didn't allow changing the login item. Check System Settings > General > Login Items & Extensions."
           }
         }
       }
