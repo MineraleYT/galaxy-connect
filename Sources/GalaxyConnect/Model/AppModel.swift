@@ -790,8 +790,11 @@ final class AppModel {
     func copyAgain(_ clip: ClipItem) {
         clip.write(to: .general)
         seenChangeCount = NSPasteboard.general.changeCount
+        // The same entry moves to the top (keeping its identity, so its row can show "Copiato").
+        var moved = clip
+        moved.receivedAt = .now
         recentClips.removeAll { $0.id == clip.id }
-        recentClips.insert(ClipItem(content: clip.content, source: clip.source), at: 0)
+        recentClips.insert(moved, at: 0)
     }
 
     /// Adds what is copied on this Mac to the history. Writes made by the devices are
