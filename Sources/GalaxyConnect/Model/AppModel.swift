@@ -409,9 +409,12 @@ final class AppModel {
             // Demo: pretend to connect, so the hub's animation can be seen.
             multiControlDeviceID = device.id
             multiControl = .connecting
+            demoConnection += 1
+            let thisConnection = demoConnection
             Task {
                 try? await Task.sleep(for: .seconds(1.5))
-                if multiControlDeviceID == device.id, multiControl == .connecting { multiControl = .ready }
+                // A disconnect and a new connect within 1.5 s start their own wait.
+                if demoConnection == thisConnection, multiControlDeviceID == device.id, multiControl == .connecting { multiControl = .ready }
             }
             return
         }
@@ -933,6 +936,9 @@ final class AppModel {
     }
 
     // MARK: Demo
+
+    /// Counts the demo's pretend Multi Control connections (see connectMultiControl).
+    @ObservationIgnored private var demoConnection = 0
 
     private var isDemo: Bool { ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO"] == "1" }
 
