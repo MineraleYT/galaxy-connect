@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
@@ -29,10 +29,10 @@ jobs:
           swift --version
           echo "hash=$(swift --version 2>&1 | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
-      # SwiftPM's build folder from the newest push to main: the dependencies (swift-crypto and its
+      # SwiftPM's build folder from the newest push to main or dev: the dependencies (swift-crypto and its
       # BoringSSL above all) do not compile again, only what changed. The key carries the compiler
       # and Package.resolved, so a new Xcode or a dependency update starts from scratch. Only pushes
-      # to main save it (last step), so there is one build folder, and pull requests read it too.
+      # to main and dev save it (last step); pull requests read the one of the branch they target.
       # The call audio libraries have their own cache below.
       - name: Restore the SwiftPM build folder
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -70,7 +70,7 @@ jobs:
           retention-days: 14
 
       - name: Save the SwiftPM build folder
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

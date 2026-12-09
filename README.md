@@ -49,7 +49,8 @@ press **Restart Now** or quit the app. Builds made from source only say that an 
 
 Stable releases (0.1.1, 0.1.2, …) are published by hand. Turn on **About > Receive beta
 versions** to also get a beta built from every change on `main` (e.g. `0.1.1-beta.42`);
-turn it off to stay on stable releases.
+turn it off to stay on stable releases. Pull requests go to `dev`, which is merged into
+`main` from time to time, so each beta collects several changes.
 
 ### Second screen (beta)
 
