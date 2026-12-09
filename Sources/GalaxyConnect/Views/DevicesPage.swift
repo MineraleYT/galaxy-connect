@@ -677,17 +677,51 @@ private struct TrayItem: View {
                     .opacity(lifted ? 0 : 1)
             }
             .frame(width: 54, height: 54)
-            Text(device.name)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.white.opacity(0.9))
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .frame(width: 96)
+            VStack(spacing: 3) {
+                Text(device.name)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                status
+            }
+            .frame(width: 96)
         }
         .opacity(device.connected ? 1 : 0.45)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .help(device.connected ? "Trascinalo sul cerchio per collegarlo" : "Non raggiungibile: accendi il Bluetooth sul dispositivo")
+    }
+
+    /// Battery when it is known, or why the device can't be dragged in. Drawn in
+    /// the hub's own light-on-dark colours, whatever the app's theme.
+    @ViewBuilder private var status: some View {
+        if !device.connected {
+            Text("Non raggiungibile")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.white.opacity(0.75))
+        } else if let battery = device.battery {
+            HStack(spacing: 3) {
+                Image(systemName: Self.batterySymbol(battery))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(battery <= 20 ? Color(red: 1, green: 0.42, blue: 0.4) : .white.opacity(0.85), .white.opacity(0.45))
+                Text("\(battery)%").monospacedDigit()
+            }
+            .font(.system(size: 10.5))
+            .foregroundStyle(.white.opacity(0.65))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("Batteria \(battery)%"))
+        }
+    }
+
+    private static func batterySymbol(_ percent: Int) -> String {
+        switch percent {
+        case ..<13: "battery.0percent"
+        case ..<38: "battery.25percent"
+        case ..<63: "battery.50percent"
+        case ..<88: "battery.75percent"
+        default: "battery.100percent"
+        }
     }
 }
 
