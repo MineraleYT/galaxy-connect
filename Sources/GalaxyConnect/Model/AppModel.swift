@@ -1006,6 +1006,8 @@ enum Prefs {
     static let defaultDevice = "general.defaultDevice"
     /// A release build looks for updates by itself (Informazioni).
     static let autoUpdateCheck = "about.autoUpdateCheck"
+    /// Updates include betas (Informazioni); unset follows the installed version.
+    static let updateBetas = "about.updateBetas"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, files, multiControl,

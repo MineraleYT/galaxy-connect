@@ -3351,6 +3351,16 @@
         }
       }
     },
+    "Ricevi versioni beta" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Receive beta versions"
+          }
+        }
+      }
+    },
     "Ricevuto dal server: %@." : {
       "localizations" : {
         "en" : {
@@ -3947,6 +3957,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "All"
+          }
+        }
+      }
+    },
+    "Una nuova versione a ogni modifica, prima della release stabile. Può avere qualche problema in più." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A new version with every change, ahead of the stable release. It may have a few more rough edges."
           }
         }
       }

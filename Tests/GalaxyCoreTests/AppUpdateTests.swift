@@ -63,6 +63,19 @@ import Testing
         #expect(try newest([release("v0.1.0")], current: "0.1.0-beta")?.version.description == "0.1.0")
     }
 
+    @Test func betasFollowTheSwitch() throws {
+        let feed = try JSONSerialization.data(withJSONObject: [release("v0.1.1-beta.7", pre: true), release("v0.1.0")])
+        // A final release that asks for betas gets the build of main; a beta that turns them off waits for the final one.
+        #expect(try UpdateFeed.newest(in: feed, newerThan: AppVersion("0.1.0")!, betas: true)?.version.description == "0.1.1-beta.7")
+        #expect(try UpdateFeed.newest(in: feed, newerThan: AppVersion("0.1.0")!, betas: false) == nil)
+        #expect(try UpdateFeed.newest(in: feed, newerThan: AppVersion("0.1.1-beta.3")!, betas: false) == nil)
+        #expect(try UpdateFeed.newest(in: feed, newerThan: AppVersion("0.1.1-beta.3")!, betas: true)?.version.description == "0.1.1-beta.7")
+        // The automatic betas sort after a hand-made "-beta" and before the final release.
+        #expect(AppVersion("0.1.1-beta")! < AppVersion("0.1.1-beta.2")!)
+        #expect(AppVersion("0.1.1-beta.9")! < AppVersion("0.1.1-beta.10")!)
+        #expect(AppVersion("0.1.1-beta.10")! < AppVersion("0.1.1")!)
+    }
+
     @Test func reportsOnlyWithoutATrustedDiskImage() throws {
         #expect(try newest([release("v0.2.0", dmg: false)], current: "0.1.0")?.download == nil)
         #expect(try newest([release("v0.2.0", digest: "md5:abc")], current: "0.1.0")?.download == nil)
