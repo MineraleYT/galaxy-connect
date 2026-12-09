@@ -178,3 +178,50 @@ struct PrimaryButtonStyle: ButtonStyle {
             .contentShape(Rectangle())
     }
 }
+
+/// Text that stays blurred until clicked, for things like the account email
+/// that should not show up in screenshots or screen shares by accident.
+/// Hovering shows a hint; clicking again hides it.
+struct RevealableText: View {
+    let text: String
+    var hint: LocalizedStringKey = "Clic per mostrare l'email"
+    @State private var revealed = false
+    @State private var hovering = false
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.system(size: 12, weight: .medium, design: .monospaced))
+            .foregroundStyle(revealed ? Theme.foreground : Theme.mutedForeground)
+            .blur(radius: revealed ? 0 : 4)
+            .opacity(revealed ? 1 : 0.75)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.easeOut(duration: 0.25)) { revealed.toggle() }
+            }
+            .onHover { inside in
+                withAnimation(.easeOut(duration: 0.12)) { hovering = inside }
+            }
+            .pointerStyle(.link)
+            .overlay(alignment: .top) {
+                if hovering && !revealed {
+                    Text(hint)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.foreground)
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.border))
+                        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+                        .offset(y: -28)
+                        .transition(.opacity.combined(with: .offset(y: 3)))
+                        .allowsHitTesting(false)
+                }
+            }
+            .zIndex(hovering ? 1 : 0)
+            .accessibilityLabel(revealed ? Text(verbatim: text) : Text("Email nascosta"))
+            .accessibilityHint(revealed ? Text("Nascondi l'email") : Text(hint))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { withAnimation { revealed.toggle() } }
+    }
+}

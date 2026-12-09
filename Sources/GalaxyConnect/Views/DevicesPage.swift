@@ -663,18 +663,15 @@ private struct DeviceSheet: View {
         if device.kind == .tablet {
             let starting = { if case .starting = model.secondScreen { true } else { false } }()
             let screenOn = model.secondScreen == .streaming
-            let supported = model.secondScreenSupported
-            // Second screen runs over the cable (through adb for now): offered only
-            // once adb is installed and a cable is really plugged in.
+            // Second screen runs over the cable (Samsung's USB channel, adb as a
+            // fallback): offered once a cable is really plugged in.
             FeatureRow(symbol: "display.2", title: "Secondo schermo",
-                       detail: !supported
-                           ? "Per ora richiede adb (Android platform-tools) sul Mac e il debug USB attivo sul tablet"
-                           : model.usbCableAttached || screenOn
+                       detail: model.usbCableAttached || screenOn
                            ? "Usa \(device.name) come schermo del Mac, con un cavo USB"
                            : "Collega \(device.name) al Mac con un cavo USB per usarlo come schermo",
                        busy: starting,
                        isOn: screenOn,
-                       enabled: screenOn || starting || (supported && model.usbCableAttached)) { on in
+                       enabled: screenOn || starting || model.usbCableAttached) { on in
                 on ? model.requestSecondScreen() : model.stopSecondScreen()
             }
         }

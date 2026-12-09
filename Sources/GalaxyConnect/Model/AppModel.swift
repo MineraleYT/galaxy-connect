@@ -353,8 +353,6 @@ final class AppModel {
     var tabletConnected: Bool { devices.contains { $0.kind == .tablet && $0.connected } }
     /// Whether a Samsung device is plugged into this Mac with a USB cable (Second screen needs one).
     var usbCableAttached = false
-    /// Second screen runs over adb for now: it needs Android platform-tools on this Mac.
-    var secondScreenSupported: Bool { ADBBridge.adb != nil }
     @ObservationIgnored private let usbWatcher = USBWatcher()
 
     init() {
@@ -393,6 +391,7 @@ final class AppModel {
             self?.updateCameraStream()
         }
         secondScreenController.onState = { [weak self] state in self?.secondScreen = state }
+        secondScreenController.onStalled = { [weak self] in self?.restartStalledSecondScreen() ?? false }
         usbWatcher.onChange = { [weak self] attached in self?.usbCableAttached = attached }
         usbWatcher.start()
         SMBMount.recover()
@@ -488,12 +487,32 @@ final class AppModel {
     /// Asks the connected tablet to start Second screen over USB, then streams to it.
     /// (Wi-Fi needs Wi-Fi Direct, which macOS does not offer to apps.)
     func requestSecondScreen() {
+        secondScreenRestarted = false
+        askForSecondScreen()
+    }
+
+    /// Set once a stalled start was retried, so a tablet that never answers fails instead of looping.
+    @ObservationIgnored private var secondScreenRestarted = false
+
+    /// After the app quit mid-session the tablet may still be closing the old
+    /// session: it takes our SOURCE_READY, then drops it. Stop and ask again, once.
+    private func restartStalledSecondScreen() -> Bool {
+        guard !secondScreenRestarted, connection(kind: .tablet)?.1 == true else { return false }
+        secondScreenRestarted = true
+        Log.link.notice("Second screen: tablet did not follow up, asking it again")
+        stopSecondScreen()
+        secondScreen = .starting(String(localized: "Aspetto il tablet…"))
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, case .starting = self.secondScreen else { return }
+            self.askForSecondScreen()
+        }
+        return true
+    }
+
+    private func askForSecondScreen() {
         guard let (connection, connected) = connection(kind: .tablet), connected else {
             secondScreen = .failed(String(localized: "Il tablet non è collegato."))
-            return
-        }
-        guard secondScreenSupported else {
-            secondScreen = .failed(String(localized: "Installa gli strumenti Android (adb) e attiva il debug USB sul tablet."))
             return
         }
         guard usbCableAttached else {
@@ -753,6 +772,9 @@ final class AppModel {
         if recentClips.count > Self.historyLimit { recentClips.removeLast(recentClips.count - Self.historyLimit) }
     }
 
+    /// Forgets every entry (the Mac pasteboard itself is left alone).
+    func clearClipHistory() { recentClips = [] }
+
     /// Copies a history entry again (text or image). The connections then share it as a new Mac copy.
     func copyAgain(_ clip: ClipItem) {
         clip.write(to: .general)
@@ -925,6 +947,7 @@ final class AppModel {
             multiControl = .ready
             presentedDeviceID = ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO_SHEET"] == "1" ? "tab" : nil
         }
+        callsController.loadDemo()
         let demoImage = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)?.tiffRepresentation
             .flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) } ?? Data()
         recentClips = [

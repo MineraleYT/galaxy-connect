@@ -16,6 +16,7 @@ struct GeneralPage: View {
     @AppStorage(Prefs.hideDockIcon) private var hideDockIcon = false
     @AppStorage(Prefs.notifyBattery) private var notifyBattery = false
     @AppStorage(Prefs.notifyMissedCalls) private var notifyMissedCalls = false
+    @FocusState private var nameFocused: Bool
 
     var body: some View {
         SettingsSection(title: "Account Samsung") {
@@ -40,10 +41,21 @@ struct GeneralPage: View {
                         }
                     }
                 case .signedIn(let login):
-                    SettingsRow(LocalizedStringKey(login), detail: "Account Samsung collegato") {
+                    HStack(spacing: 14) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Account Samsung collegato").font(.rowTitle).foregroundStyle(Theme.foreground)
+                            HStack(spacing: 4) {
+                                Text("Accesso come").font(.rowDetail).foregroundStyle(Theme.mutedForeground)
+                                RevealableText(text: login)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         Button("Esci…") { confirmSignOut = true }
                             .buttonStyle(OutlineButtonStyle())
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 52)
                 }
             }
             if let error = model.accountError {
@@ -64,6 +76,11 @@ struct GeneralPage: View {
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 200)
+                        .focused($nameFocused)
+                        // macOS puts the first text field in the window in focus when
+                        // the window opens: the name is edited only when clicked.
+                        .defaultFocus($nameFocused, false)
+                        .onAppear { DispatchQueue.main.async { nameFocused = false } }
                         .onSubmit {
                             deviceName = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
                             NSApp.keyWindow?.makeFirstResponder(nil)
@@ -163,6 +180,9 @@ struct GeneralPage: View {
         } message: {
             Text("Appunti, Buds, notifiche, tema e cronologia tornano ai valori iniziali.")
         }
+
+        // Last, after Avanzate: only needed when something goes wrong.
+        DebugSection()
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
@@ -183,12 +203,12 @@ struct ClipboardPage: View {
     @AppStorage(Prefs.clipboardHistory) private var history = 5
 
     var body: some View {
-        SettingsSection {
+        SettingsSection(title: "Condivisione") {
             SettingsGroup {
                 SettingsToggleRow("Appunti condivisi", detail: "Copia sul telefono, incolla sul Mac. E viceversa.", isOn: $clipboard)
                 SettingsToggleRow("Includi immagini", detail: "Le immagini passano via Wi‑Fi e usano più batteria sul telefono.", isOn: $images)
                     .disabled(!clipboard)
-                SettingsRow("Cronologia", detail: "Elementi mostrati nel menu della barra dei menu.") {
+                SettingsRow("Cronologia", detail: "Elementi mostrati qui sotto e nel menu della barra dei menu.") {
                     Picker("Cronologia", selection: $history) {
                         Text("Nessuno").tag(0)
                         Text("3 elementi").tag(3)
@@ -201,6 +221,99 @@ struct ClipboardPage: View {
                 }
             }
         }
+
+        if history > 0 {
+            SettingsSection(title: "Recenti") {
+                let clips = Array(model.recentClips.prefix(history))
+                if clips.isEmpty {
+                    Text("Ancora niente: quello che copi sul Mac o sui tuoi dispositivi compare qui.")
+                        .font(.rowDetail)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .padding(.horizontal, 12)
+                } else {
+                    SettingsGroup {
+                        TimelineView(.periodic(from: .now, by: 30)) { context in
+                            VStack(spacing: 0) {
+                                ForEach(Array(clips.enumerated()), id: \.element.id) { index, clip in
+                                    if index > 0 { Rectangle().fill(Theme.borderSoft).frame(height: 1) }
+                                    ClipHistoryRow(clip: clip, now: context.date)
+                                }
+                            }
+                        }
+                    }
+                    HStack {
+                        Text("Restano solo finché Galaxy Connect è aperto. Quello che copi sul Mac da un gestore di password non compare mai.")
+                            .font(.rowDetail)
+                            .foregroundStyle(Theme.faint)
+                        Spacer(minLength: 12)
+                        Button("Svuota") { model.clearClipHistory() }
+                            .buttonStyle(OutlineButtonStyle())
+                    }
+                    .padding(.horizontal, 12)
+                }
+            }
+        }
+    }
+}
+
+/// One entry of the clipboard history: a preview, where and when it was copied,
+/// and a button to copy it again. The text is shown as it is, never as Markdown.
+private struct ClipHistoryRow: View {
+    @Environment(AppModel.self) private var model
+    let clip: ClipItem
+    let now: Date
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            preview
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: clip.title)
+                    .font(.rowTitle)
+                    .foregroundStyle(Theme.foreground)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                Text(verbatim: subtitle)
+                    .font(.rowDetail)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .monospacedDigit()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                model.copyAgain(clip)
+                copied = true
+            } label: {
+                Label(copied ? "Copiato" : "Copia", systemImage: copied ? "checkmark" : "doc.on.doc")
+            }
+            .buttonStyle(OutlineButtonStyle())
+            .help("Copia di nuovo negli appunti del Mac")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 52)
+        .textSelection(.enabled)
+    }
+
+    @ViewBuilder private var preview: some View {
+        if let thumbnail = clip.thumbnail {
+            Image(nsImage: thumbnail)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .frame(width: 36, height: 36)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.border))
+        } else {
+            IconTile(systemName: clip.isImage ? "photo" : "text.alignleft")
+                .frame(width: 36)
+        }
+    }
+
+    private var subtitle: String {
+        let source = clip.source ?? String(localized: "Questo Mac")
+        let when = now.timeIntervalSince(clip.receivedAt) < 60
+            ? String(localized: "adesso")
+            : clip.receivedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
+        return "\(source) · \(when)"
     }
 }
 
@@ -220,7 +333,7 @@ struct BudsPage: View {
             }
             .frame(maxWidth: .infinity, minHeight: 320)
         } else {
-            SettingsSection {
+            SettingsSection(title: "Galaxy Buds") {
                 SettingsGroup {
                     if model.pairedBuds.count > 1 {
                         SettingsRow("Cuffie") {
@@ -290,6 +403,9 @@ struct CallsPage: View {
                             .disabled(!model.isSignedIn && !calls.isOn && !calls.isRunning)
                         }
                     }
+                    if calls.isOn {
+                        CallsStatusRow(readySince: calls.readySince)
+                    }
                 }
                 if model.account == .signedOut {
                     Text("Accedi con Samsung in Generale per usare le chiamate.")
@@ -311,6 +427,30 @@ struct CallsPage: View {
                 }
             }
 
+            if !calls.recentCalls.isEmpty {
+                SettingsSection(title: "Su questo Mac") {
+                    SettingsGroup {
+                        TimelineView(.periodic(from: .now, by: 30)) { context in
+                            VStack(spacing: 0) {
+                                ForEach(Array(calls.recentCalls.enumerated()), id: \.element.id) { index, call in
+                                    if index > 0 { Rectangle().fill(Theme.borderSoft).frame(height: 1) }
+                                    RecentCallRow(call: call, now: context.date)
+                                }
+                            }
+                        }
+                    }
+                    HStack {
+                        Text("Le chiamate che hanno squillato qui da quando Galaxy Connect è aperto. Non vengono salvate.")
+                            .font(.rowDetail)
+                            .foregroundStyle(Theme.faint)
+                        Spacer(minLength: 12)
+                        Button("Svuota") { calls.clearRecentCalls() }
+                            .buttonStyle(OutlineButtonStyle())
+                    }
+                    .padding(.horizontal, 12)
+                }
+            }
+
             if case .failed(let message) = calls.phase {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.rowDetail)
@@ -320,6 +460,70 @@ struct CallsPage: View {
             }
         }
         .task { calls.recoverLeftover() }
+    }
+}
+
+/// Whether calls already ring here, or this Mac is still registering with Samsung.
+private struct CallsStatusRow: View {
+    let readySince: Date?
+
+    var body: some View {
+        if let readySince {
+            SettingsRow(title: "Pronto a ricevere chiamate",
+                        detail: LocalizedStringKey("Le chiamate in arrivo squillano anche qui · dalle \(readySince.formatted(date: .omitted, time: .shortened))")) {
+                IconTile(systemName: "checkmark")
+            } accessory: { EmptyView() }
+        } else {
+            SettingsRow(title: "Collegamento a Samsung…", detail: "Può volerci qualche secondo.") {
+                IconTile(systemName: "phone.connection")
+            } accessory: { ProgressView().controlSize(.small) }
+        }
+    }
+}
+
+/// A call that rang on this Mac: who, when, and whether it was answered here.
+/// The caller is shown as given, never as Markdown.
+private struct RecentCallRow: View {
+    let call: CallsController.RecentCall
+    let now: Date
+
+    var body: some View {
+        HStack(spacing: 14) {
+            IconTile(systemName: call.duration == nil ? "phone.down" : "phone.arrow.down.left")
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: call.caller.isEmpty ? String(localized: "Numero sconosciuto") : call.caller)
+                    .font(.rowTitle)
+                    .foregroundStyle(Theme.foreground)
+                    .lineLimit(1)
+                Text(verbatim: detail)
+                    .font(.rowDetail)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .monospacedDigit()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(verbatim: when)
+                .font(.rowDetail)
+                .foregroundStyle(Theme.mutedForeground)
+                .monospacedDigit()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 52)
+    }
+
+    private var detail: String {
+        guard let duration = call.duration else {
+            // The network doesn't say whether it was answered on the phone instead.
+            return String(localized: "Non risposta su questo Mac")
+        }
+        let seconds = Int(duration)
+        return String(localized: "Risposta su questo Mac · \(String(format: "%d:%02d", seconds / 60, seconds % 60))")
+    }
+
+    private var when: String {
+        now.timeIntervalSince(call.endedAt) < 60
+            ? String(localized: "adesso")
+            : call.endedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
     }
 }
 
@@ -473,40 +677,41 @@ struct AboutPage: View {
     @State private var updater = Updater.shared
 
     private var versionDetail: String {
-        var text = "Versione \(updater.currentVersionString)"
+        var text = updater.currentVersionString
         if let build = updater.buildNumber, updater.isReleaseBuild { text += " (build \(build))" }
         if !updater.isReleaseBuild { text += " · compilata dal codice sorgente" }
         return text
     }
 
     var body: some View {
-        SettingsGroup {
-            SettingsRow("Galaxy Connect", detail: LocalizedStringKey(versionDetail)) {
-                Button("Copia") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString("Galaxy Connect \(updater.currentVersionString)"
-                                                   + (updater.buildNumber.map { " (\($0))" } ?? ""), forType: .string)
+        SettingsSection(title: "Galaxy Connect") {
+            SettingsGroup {
+                SettingsRow("Versione", detail: LocalizedStringKey(versionDetail)) {
+                    Button("Copia") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString("Galaxy Connect \(updater.currentVersionString)"
+                                                       + (updater.buildNumber.map { " (\($0))" } ?? ""), forType: .string)
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                    .help("Copia la versione, utile per le segnalazioni di bug")
                 }
-                .buttonStyle(OutlineButtonStyle())
-                .help("Copia la versione, utile per le segnalazioni di bug")
+                UpdateRow(updater: updater)
+                if updater.isReleaseBuild {
+                    SettingsToggleRow("Controlla automaticamente",
+                                      detail: "Cerca una nuova versione all'avvio e ogni sei ore e ti avvisa. La scarica solo quando premi Installa.",
+                                      isOn: $updater.autoCheck)
+                }
+                SettingsRow("Codice sorgente", detail: "Licenza MIT") {
+                    Link("GitHub", destination: URL(string: "https://github.com/MineraleYT/galaxy-connect")!)
+                        .font(.system(size: 12.5))
+                }
             }
-            UpdateRow(updater: updater)
-            if updater.isReleaseBuild {
-                SettingsToggleRow("Controlla automaticamente",
-                                  detail: "Cerca una nuova versione all'avvio e ogni sei ore e ti avvisa. La scarica solo quando premi Installa.",
-                                  isOn: $updater.autoCheck)
-            }
-            SettingsRow("Codice sorgente", detail: "Licenza MIT") {
-                Link("GitHub", destination: URL(string: "https://github.com/MineraleYT/galaxy-connect")!)
-                    .font(.system(size: 12.5))
-            }
+            Text("Galaxy Connect non è affiliato a Samsung. Galaxy è un marchio di Samsung Electronics.")
+                .font(.rowDetail)
+                .foregroundStyle(Theme.faint)
+                .padding(.horizontal, 12)
         }
-        Text("Galaxy Connect non è affiliato a Samsung. Galaxy è un marchio di Samsung Electronics.")
-            .font(.rowDetail)
-            .foregroundStyle(Theme.faint)
-            .padding(.horizontal, 12)
 
-        DebugSection()
     }
 }
 

@@ -25,12 +25,21 @@ final class SecondScreenController {
 
     var onState: ((State) -> Void)?
     private(set) var state: State = .off { didSet { onState?(state) } }
+    /// The tablet took SOURCE_READY but never connected for RTSP. Return true
+    /// when the caller restarts the whole session (asking the tablet again).
+    var onStalled: (() -> Bool)?
 
     /// Size of the virtual display and stream. Overridable while we look for
     /// the tablet's native 16:10 mode: `experimental.secondScreen.size` = "2560x1600".
     static var size: (width: Int, height: Int) {
         let parts = (UserDefaults.standard.string(forKey: "experimental.secondScreen.size") ?? "").split(separator: "x").compactMap { Int($0) }
         return parts.count == 2 ? (parts[0], parts[1]) : (1920, 1080)
+    }
+    /// Frames per second of the virtual display, capture and encoder.
+    /// `experimental.secondScreen.fps` (the Tab S9 panel runs at up to 120).
+    nonisolated static var fps: Int {
+        let value = UserDefaults.standard.integer(forKey: "experimental.secondScreen.fps")
+        return (30...120).contains(value) ? value : 60
     }
     static var width: Int { size.width }
     static var height: Int { size.height }
@@ -51,7 +60,10 @@ final class SecondScreenController {
     private var streamer: SecondScreenStreamer?
     private var keepAlive: Timer?
     private var videoTarget: SecondScreenStreamer.Target?
+    /// Samsung's USB channel, when it replaces adb.
+    private var tunnel: USBTunnelLink?
     private var sourceID = UUID()
+    private var loggedSinkParameters = false
     /// Set while the virtual display is coming online; cleared by `stop()`.
     private var displayRequest: UUID?
 
@@ -59,9 +71,11 @@ final class SecondScreenController {
     func start(tabletIP: String?) {
         stop()
         source = WFDSource()
+        loggedSinkParameters = false
         let defaults = UserDefaults.standard
         if let format = defaults.string(forKey: "experimental.secondScreen.videoFormat") { source.videoFormat = format }
         source.extraParameters = defaults.stringArray(forKey: "experimental.secondScreen.m4") ?? []
+        if let audio = defaults.string(forKey: "experimental.secondScreen.audioCodecs") { source.audioCodecs = audio }
         source.uibcPort = Int(Self.uibcPort)
         sourceID = UUID()
         state = .starting(String(localized: "Aspetto il tablet…"))
@@ -73,6 +87,14 @@ final class SecondScreenController {
             return
         }
         Task {
+            if Self.prefersUSBTunnel, let link = await openTunnel() {
+                tunnel = link
+                videoTarget = .tunnel(link)
+                Log.link.notice("Second screen: video over USB (Samsung channel)")
+                await connectMICE()
+                return
+            }
+            guard case .starting = state else { return }
             // The tablet re-enumerates on USB when it switches to its Second
             // screen mode: wait until adb sees it again.
             await ADBBridge.waitForDevice()
@@ -122,33 +144,126 @@ final class SecondScreenController {
         uibcListener = nil
         releaseTouch()
         ADBBridge.stopRelay()
+        tunnel?.onEnd = nil
+        tunnel?.stop()
+        tunnel = nil
         displayRequest = nil
         display = nil
         if state != .off { state = .off }
+    }
+
+    // MARK: Samsung USB channel
+
+    /// Samsung's USB channel comes first; adb is the fallback when the channel
+    /// does not open. `experimental.secondScreen.usbTunnel` = NO skips the
+    /// channel while adb is installed.
+    static var prefersUSBTunnel: Bool {
+        ADBBridge.adb == nil || UserDefaults.standard.object(forKey: "experimental.secondScreen.usbTunnel") as? Bool ?? true
+    }
+
+    /// Opens Samsung's USB channel with our ports forwarded. The tablet may
+    /// re-enumerate while it switches USB mode, so keep trying for a while.
+    private func openTunnel() async -> USBTunnelLink? {
+        var resetTried = false
+        let deadline = Date().addingTimeInterval(15)
+        while Date() < deadline {
+            guard case .starting = state else { return nil }
+            guard USBTunnelLink.interfaceService().map({ IOObjectRelease($0); return true }) ?? false else {
+                try? await Task.sleep(for: .milliseconds(500))
+                continue
+            }
+            let link = USBTunnelLink(ports: [
+                .init(.toDevice, .tcp, Self.micePort),
+                .init(.fromDevice, .tcp, Self.rtspPort),
+                .init(.fromDevice, .tcp, Self.uibcPort),
+            ])
+            switch await Self.waitUntilReady(link) {
+            case .ready:
+                link.onEnd = { [weak self] reason in
+                    guard let self, self.tunnel === link else { return }
+                    self.fail(String(localized: "Collegamento USB interrotto: \(reason)"))
+                }
+                return link
+            case .ended(let reason):
+                Log.link.error("Second screen: USB channel failed: \(reason, privacy: .public)")
+                link.stop()
+            case .silent:
+                // A daemon restarted by Android reads nothing until the gadget binds again.
+                link.stop()
+                guard !resetTried else { return nil }
+                resetTried = true
+                Log.link.error("Second screen: USB channel silent, resetting the device")
+                _ = USBTunnelLink.resetDevice()
+                try? await Task.sleep(for: .seconds(3))
+                continue
+            }
+            try? await Task.sleep(for: .milliseconds(700))
+        }
+        return nil
+    }
+
+    private enum TunnelStart { case ready, ended(String), silent }
+
+    private static func waitUntilReady(_ link: USBTunnelLink) async -> TunnelStart {
+        await withCheckedContinuation { continuation in
+            var done = false
+            let finish: (TunnelStart) -> Void = { result in
+                guard !done else { return }
+                done = true
+                link.onReady = nil
+                continuation.resume(returning: result)
+            }
+            link.onReady = { finish(.ready) }
+            link.onEnd = { finish(.ended($0)) }
+            do { try link.start() } catch { finish(.ended(String(describing: error))) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { finish(.silent) }
+        }
     }
 
     // MARK: MS-MICE
 
     /// The tablet opens its MICE server a moment after the user's confirmation; retry.
     private func connectMICE() async {
-        await ADBBridge.prepare(micePort: Self.micePort, reverse: [Self.rtspPort, Self.uibcPort])
+        if tunnel == nil { await ADBBridge.prepare(micePort: Self.micePort, reverse: [Self.rtspPort, Self.uibcPort]) }
         for attempt in 0..<40 {
             guard case .starting = state else { return }
             // adb accepts the forwarded connection even when nothing listens on
             // the tablet, so first check that its MICE server is really up.
-            if await ADBBridge.isListening(port: Self.micePort), await sendSourceReady() {
+            // The USB channel closes the connection at once in that case.
+            let listening = tunnel != nil ? true : await ADBBridge.isListening(port: Self.micePort)
+            if listening, await sendSourceReady() {
                 Log.link.info("Second screen: SOURCE_READY sent (attempt \(attempt, privacy: .public))")
-                return
+                if await waitForRTSP() { return }
+                // A MICE server left over from the previous session (the app quit
+                // mid-session) accepts SOURCE_READY and then goes away: the tablet
+                // has to be asked again.
+                Log.link.error("Second screen: no RTSP after SOURCE_READY")
+                if onStalled?() == true { return }
+                mice?.cancel()
+                mice = nil
+                continue
             }
             try? await Task.sleep(for: .milliseconds(750))
         }
         if case .starting = state { state = .failed(String(localized: "Il tablet non ha aperto il secondo schermo. Conferma sul tablet e riprova.")) }
     }
 
+    /// The tablet connects for RTSP within a second of SOURCE_READY.
+    private func waitForRTSP(timeout: Duration = .seconds(5)) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            guard case .starting = state else { return true }
+            if rtsp != nil { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return rtsp != nil
+    }
+
     private func sendSourceReady() async -> Bool {
         let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.micePort)!, using: .tcp)
         let name = MacName.current
         let message = MICE.sourceReady(name: name, rtspPort: Self.rtspPort, sourceID: sourceID)
+        var closedByPeer = false
         let ok: Bool = await withCheckedContinuation { continuation in
             var resumed = false
             let finish: @Sendable (Bool) -> Void = { value in
@@ -161,6 +276,10 @@ final class SecondScreenController {
             connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
+                    // A dead end (nothing listening behind the forwarder) closes right away.
+                    connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, complete, error in
+                        if complete || error != nil { DispatchQueue.main.async { closedByPeer = true } }
+                    }
                     connection.send(content: message, completion: .contentProcessed { error in finish(error == nil) })
                 case .failed, .waiting:
                     finish(false)
@@ -173,7 +292,7 @@ final class SecondScreenController {
         // adb accepts the forwarded connection even when nothing listens on the tablet;
         // a real server keeps it open, a dead end closes it at once.
         if ok { try? await Task.sleep(for: .milliseconds(300)) }
-        if ok, connection.state == .ready {
+        if ok, connection.state == .ready, !closedByPeer {
             mice?.cancel()
             mice = connection
             return true
@@ -234,12 +353,19 @@ final class SecondScreenController {
             case .send(let data):
                 let line = String(decoding: data.prefix(60), as: UTF8.self).components(separatedBy: "\r\n").first ?? ""
                 Log.link.info("Second screen RTSP TX: \(line, privacy: .public)")
+                if !loggedSinkParameters, !source.sinkParameters.isEmpty {
+                    loggedSinkParameters = true
+                    for (key, value) in source.sinkParameters.sorted(by: { $0.key < $1.key }) {
+                        Log.link.info("Second screen sink: \(key, privacy: .public) = \(value, privacy: .public)")
+                    }
+                }
                 rtsp?.send(content: data, completion: .idempotent)
             case .play(let port):
                 startStreaming(port: port)
             case .keyFrameRequested:
                 streamer?.requestKeyFrame()
             case .teardown:
+                Log.link.info("Second screen: the tablet ended the session (RTSP teardown)")
                 stop()
             }
         }
@@ -339,6 +465,12 @@ final class SecondScreenController {
         let request = UUID()
         displayRequest = request
         Task {
+            if case .tunnel(let link) = videoTarget {
+                guard await link.open(.init(.toDevice, .udp, UInt16(port))) else {
+                    if displayRequest == request { fail(String(localized: "Il tablet non ha aperto la porta video sul cavo USB.")) }
+                    return
+                }
+            }
             let display = await Self.makeDisplay()
             // Stopped (or restarted) while macOS was bringing the display up.
             guard displayRequest == request, let videoTarget else { return }
@@ -390,7 +522,7 @@ final class SecondScreenController {
         guard let display = CGVirtualDisplay(descriptor: descriptor) else { return nil }
         let settings = CGVirtualDisplaySettings()
         settings.hiDPI = 0
-        settings.modes = [CGVirtualDisplayMode(width: UInt32(width), height: UInt32(height), refreshRate: 60)]
+        settings.modes = [CGVirtualDisplayMode(width: UInt32(width), height: UInt32(height), refreshRate: Double(fps))]
         guard display.apply(settings) else { return nil }
         // macOS brings the display online asynchronously: until then it
         // reports 0x0 and has no modes to select. Wait for it (up to ~3 s).
@@ -428,25 +560,49 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         case relay(port: UInt16)
         /// Straight UDP over the network.
         case udp(host: String)
+        /// Datagrams through Samsung's USB channel.
+        case tunnel(USBTunnelLink)
     }
 
-    private let udp: NWConnection
+    private let udp: NWConnection?
+    private let tunnel: USBTunnelLink?
+    private let port: UInt16
     private let framed: Bool
     private var stream: SCStream?
     private var encoder: VTCompressionSession?
-    private var packetizer = MPEGTSPacketizer()
+    private var packetizer: MPEGTSPacketizer = {
+        var packetizer = MPEGTSPacketizer()
+        if let delay = UserDefaults.standard.object(forKey: "experimental.secondScreen.ptsDelayMs") as? Int, (0...500).contains(delay) {
+            packetizer.presentationDelay = UInt64(delay) * 90
+        }
+        return packetizer
+    }()
     private var forceKeyFrame = true
     private var lastPixelBuffer: CVPixelBuffer?
     private var lastFrameAt = Date.distantPast
     private var refresh: DispatchSourceTimer?
     private var start = CACurrentMediaTime()
     private var frames = 0
+    /// Per-stage timings, logged every 2 s with `experimental.secondScreen.stats`.
+    private let statsEnabled = UserDefaults.standard.bool(forKey: "experimental.secondScreen.stats")
+    private var stats = PipelineStats()
+    private var lastStamp = 0.0
+    /// How far PTS ends up behind real time (`experimental.secondScreen.ptsLagMs`, 0 turns it off).
+    private let ptsLag: Double = {
+        guard let value = UserDefaults.standard.object(forKey: "experimental.secondScreen.ptsLagMs") as? Int else { return 0.5 }
+        return Double(min(2000, max(0, value))) / 1000
+    }()
 
     init(displayID: CGDirectDisplayID, width: Int, height: Int, target: Target, port: UInt16) {
         self.displayID = displayID
         self.width = width
         self.height = height
+        self.port = port
+        tunnel = if case .tunnel(let link) = target { link } else { nil }
         switch target {
+        case .tunnel:
+            udp = nil
+            framed = false
         case .relay(let relayPort):
             let options = NWProtocolTCP.Options()
             options.noDelay = true
@@ -463,10 +619,10 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
     func start() async throws {
         // If the USB relay (or the Wi-Fi path) goes away, stop pretending to
         // stream: the caller shows the error instead of a frozen picture.
-        udp.stateUpdateHandler = { [weak self] state in
+        udp?.stateUpdateHandler = { [weak self] state in
             if case .failed(let error) = state { self?.onError?("Video: \(error.localizedDescription)") }
         }
-        udp.start(queue: queue)
+        udp?.start(queue: queue)
         try makeEncoder()
         // The display needs a moment before ScreenCaptureKit lists it.
         var target: SCDisplay?
@@ -480,7 +636,10 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         let configuration = SCStreamConfiguration()
         configuration.width = width
         configuration.height = height
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+        // Half the display's frame period: at exactly 1/60 ScreenCaptureKit skips
+        // a refresh now and then (57-58 fps, a visible stutter on the tablet);
+        // the display itself still caps delivery at its refresh rate.
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(SecondScreenController.fps * 2))
         configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         configuration.showsCursor = true
         configuration.queueDepth = 4
@@ -507,7 +666,7 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         queue.async { [self] in
             if let encoder { VTCompressionSessionInvalidate(encoder) }
             encoder = nil
-            udp.cancel()
+            udp?.cancel()
         }
     }
 
@@ -526,7 +685,9 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
               let status = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: status) == .complete,
               let buffer = sampleBuffer.imageBuffer else { return }
         lastPixelBuffer = buffer
-        encode(buffer)
+        // ScreenCaptureKit stamps frames with the host clock: how long since the display composed it.
+        let captured = sampleBuffer.presentationTimeStamp.seconds
+        encode(buffer, capturedAt: captured > 0 ? captured : nil)
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -545,15 +706,24 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         // 0.18 bit per pixel at 30 fps: 12 Mbps at 1080p, ~22 Mbps at 2560x1600.
         // The old fixed 10 Mbps is below what a 2560x1600 desktop needs, and the
         // tablet compensates by smearing chroma ("colours change").
+        // A key frame every second (~120 KB for a busy 2560x1600 desktop) took
+        // ~15-20 ms through the tablet's USB daemon and made the picture skip.
+        // Nothing is lost on the USB channel, and the sink asks for one when it
+        // needs it (wfd_idr_request), so a long interval is enough.
+        let keyFrameSeconds = 10
         let bitrate = min(40_000_000, max(12_000_000, Int(Double(width * height) * 30 * 0.18)))
         let properties: [CFString: Any] = [
             kVTCompressionPropertyKey_RealTime: true,
             kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_ConstrainedHigh_AutoLevel,
             kVTCompressionPropertyKey_AllowFrameReordering: false,
-            kVTCompressionPropertyKey_MaxKeyFrameInterval: 60,
-            kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: 1,
+            // One reference frame: the SPS then declares max_dec_frame_buffering 1.
+            // With VideoToolbox's default (11) the tablet's Qualcomm decoder
+            // sizes its output delay to 17 frames and holds pictures back.
+            kVTCompressionPropertyKey_ReferenceBufferCount: 1,
+            kVTCompressionPropertyKey_MaxKeyFrameInterval: SecondScreenController.fps * keyFrameSeconds,
+            kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: keyFrameSeconds,
             kVTCompressionPropertyKey_AverageBitRate: bitrate,
-            kVTCompressionPropertyKey_ExpectedFrameRate: 60,
+            kVTCompressionPropertyKey_ExpectedFrameRate: SecondScreenController.fps,
             // ScreenCaptureKit hands us BT.709 video-range 4:2:0. Without
             // these the SPS leaves the colour space unspecified and the sink
             // guesses (green/magenta casts).
@@ -566,10 +736,25 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         encoder = session
     }
 
-    private func encode(_ buffer: CVPixelBuffer) {
+    /// `capturedAt`: the display's composition time (host clock), evenly spaced
+    /// at the refresh rate. Repeats of the last frame have none and use "now".
+    private func encode(_ buffer: CVPixelBuffer, capturedAt: Double? = nil) {
         guard let encoder else { return }
+        let submitted = CACurrentMediaTime()
         lastFrameAt = Date()
-        let now = CACurrentMediaTime() - start
+        // PTS from the composition time, not from when the frame reached us:
+        // callback jitter put two frames in one tablet refresh now and then
+        // (a dropped frame, then a gap). Strictly increasing for the sink.
+        let stamp = max(capturedAt ?? submitted, lastStamp + 0.001)
+        lastStamp = stamp
+        let captureDelay = capturedAt.map { submitted - $0 }
+        // Samsung's sink shows each frame at PTS + (arrival - PTS of the first
+        // frame), which held decoded frames ~57 ms on a Tab S9. Letting PTS fall
+        // behind real time (5% until it lags by `ptsLag`, then steady) makes every
+        // frame late for that schedule: the sink shows it as soon as it is decoded.
+        // PTS stays monotonic, so the sink never resets its offset.
+        let elapsed = stamp - start
+        let now = elapsed - min(elapsed * 0.05, ptsLag)
         let pts = CMTime(seconds: now, preferredTimescale: 90_000)
         var options: CFDictionary?
         if forceKeyFrame {
@@ -579,7 +764,15 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         VTCompressionSessionEncodeFrame(encoder, imageBuffer: buffer, presentationTimeStamp: pts, duration: .invalid,
                                         frameProperties: options, infoFlagsOut: nil) { [weak self] status, _, sample in
             guard status == noErr, let sample, let self else { return }
-            self.queue.async { self.send(sample) }
+            let encoded = CACurrentMediaTime()
+            self.queue.async {
+                if self.statsEnabled {
+                    self.stats.add(capture: captureDelay, encode: encoded - submitted, queued: CACurrentMediaTime() - encoded,
+                                   bytes: sample.totalSampleSize, keyFrame: !((CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]])?.first?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false))
+                }
+                self.send(sample)
+                if self.statsEnabled { self.measureSend(since: encoded) }
+            }
         }
     }
 
@@ -623,16 +816,34 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
 
         let pts = UInt64(max(0, sample.presentationTimeStamp.seconds) * 90_000)
         for datagram in packetizer.packetize(accessUnit: annexB, pts90k: pts, keyFrame: keyFrame) {
-            udp.send(content: framed ? Data([UInt8(datagram.count >> 8), UInt8(datagram.count & 0xFF)]) + datagram : datagram,
+            if let tunnel {
+                tunnel.send(datagram: datagram, to: port)
+                continue
+            }
+            udp?.send(content: framed ? Data([UInt8(datagram.count >> 8), UInt8(datagram.count & 0xFF)]) + datagram : datagram,
                      completion: .idempotent)
         }
         frames += 1
         if frames % 600 == 1 { Log.link.info("Second screen: \(self.frames, privacy: .public) frames sent") }
     }
+
+    /// Time from the encoder's output until the frame's last USB transfer completed.
+    private func measureSend(since encoded: Double) {
+        let done: () -> Void = { [weak self] in
+            let elapsed = CACurrentMediaTime() - encoded
+            self?.queue.async {
+                guard let self else { return }
+                self.stats.addSent(elapsed)
+                if let line = self.stats.report() { Log.link.info("Second screen stats: \(line, privacy: .public)") }
+            }
+        }
+        if let tunnel { tunnel.whenSent(done) } else { done() }
+    }
 }
 
 /// Development transport: forwards the tablet's MICE port and our RTSP port
-/// over the USB cable with adb. To be replaced by Samsung's USB channel.
+/// over the USB cable with adb. Fallback while Samsung's own USB channel
+/// (`USBTunnelLink`) proves itself; used only when it is unavailable.
 enum ADBBridge {
     static var adb: String? {
         ["/opt/homebrew/bin/adb", "/usr/local/bin/adb", "\(NSHomeDirectory())/Library/Android/sdk/platform-tools/adb"]
@@ -762,3 +973,46 @@ private final class RunResult: @unchecked Sendable {
         pending?.resume(returning: (status, String(decoding: data, as: UTF8.self)))
     }
 }
+
+/// Rolling per-stage timings of the Second screen pipeline (milliseconds).
+struct PipelineStats {
+    private struct Series {
+        var sum = 0.0, max = 0.0, count = 0
+        mutating func add(_ value: Double) { sum += value; max = Swift.max(max, value); count += 1 }
+        var text: String { count == 0 ? "-" : String(format: "%.1f/%.1f", sum / Double(count), max) }
+    }
+    private var capture = Series(), encode = Series(), queued = Series(), sent = Series()
+    private var interval = Series(), shortIntervals = 0
+    private var lastFrame: Double?
+    private var bytes = Series(), keyBytes = Series()
+    private var windowStart = CACurrentMediaTime()
+
+    mutating func add(capture delay: Double?, encode: Double, queued: Double, bytes: Int, keyFrame: Bool) {
+        if let delay { capture.add(delay * 1000) }
+        let now = CACurrentMediaTime()
+        if let lastFrame {
+            interval.add((now - lastFrame) * 1000)
+            if now - lastFrame < 0.012 { shortIntervals += 1 }
+        }
+        lastFrame = now
+        self.encode.add(encode * 1000)
+        self.queued.add(queued * 1000)
+        if keyFrame { keyBytes.add(Double(bytes) / 1024) } else { self.bytes.add(Double(bytes) / 1024) }
+    }
+
+    mutating func addSent(_ elapsed: Double) { sent.add(elapsed * 1000) }
+
+    /// A line every 2 s (avg/max), then a fresh window.
+    mutating func report() -> String? {
+        let now = CACurrentMediaTime()
+        guard now - windowStart >= 2 else { return nil }
+        let fps = Double(encode.count) / (now - windowStart)
+        let line = String(format: "%.0f fps", fps) + " capture \(capture.text) encode \(encode.text) queue \(queued.text) usb \(sent.text) ms; "
+            + "P \(bytes.text) KB, IDR \(keyBytes.count)x \(keyBytes.text) KB; interval \(interval.text) ms, \(shortIntervals) under 12 ms"
+        let last = lastFrame
+        self = PipelineStats()
+        lastFrame = last
+        return line
+    }
+}
+
