@@ -783,6 +783,9 @@ final class AppModel {
     /// Forgets every entry (the Mac pasteboard itself is left alone).
     func clearClipHistory() { recentClips = [] }
 
+    /// Forgets one entry (the Mac pasteboard itself is left alone).
+    func removeClip(_ clip: ClipItem) { recentClips.removeAll { $0.id == clip.id } }
+
     /// Copies a history entry again (text or image). The connections then share it as a new Mac copy.
     func copyAgain(_ clip: ClipItem) {
         clip.write(to: .general)
