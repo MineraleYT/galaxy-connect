@@ -59,7 +59,7 @@ public final class UDPSocket: @unchecked Sendable {
                 if n <= 0 { break }
                 var text = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
                 inet_ntop(AF_INET, &from.sin_addr, &text, socklen_t(INET_ADDRSTRLEN))
-                handler(Data(buffer.prefix(n)), String(cString: text), UInt16(bigEndian: from.sin_port))
+                handler(Data(buffer.prefix(n)), String(decoding: text.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self), UInt16(bigEndian: from.sin_port))
             }
         }
         read.resume()
