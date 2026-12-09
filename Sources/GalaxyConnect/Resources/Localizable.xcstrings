@@ -576,7 +576,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Start Second Screen"
+            "value" : "Start Second screen"
           }
         }
       }
@@ -1186,7 +1186,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Storage Share"
+            "value" : "Storage share"
           }
         }
       }
@@ -1196,7 +1196,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Camera Share"
+            "value" : "Camera share"
           }
         }
       }
@@ -1966,7 +1966,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The tablet didn't open Second Screen. Confirm on the tablet and try again."
+            "value" : "The tablet didn't open Second screen. Confirm on the tablet and try again."
           }
         }
       }
@@ -2356,7 +2356,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stop Camera Share"
+            "value" : "Stop Camera share"
           }
         }
       }
@@ -2366,7 +2366,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stop Second Screen"
+            "value" : "Stop Second screen"
           }
         }
       }
@@ -3656,7 +3656,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Second Screen"
+            "value" : "Second screen"
           }
         }
       }
@@ -3666,7 +3666,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Second Screen: connect the USB cable"
+            "value" : "Second screen: connect the USB cable"
           }
         }
       }
@@ -4066,7 +4066,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Webcam installed: turn on Camera Share."
+            "value" : "Webcam installed: turn on Camera share."
           }
         }
       }
