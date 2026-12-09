@@ -1,6 +1,6 @@
 name: Release
 
-# Builds the app and publishes it as a GitHub release with a DMG (and a zip).
+# Builds the app and publishes it as a GitHub release with a DMG.
 # - Manual: Actions → Release → "Run workflow" on main, enter the version
 #   (e.g. 0.2.0-beta). The tag v<version> is created on the current main commit.
 # - Tag: pushing a tag like v0.2.0-beta does the same.
@@ -83,9 +83,6 @@ jobs:
             -fs HFS+ -format UDZO -ov dist/GalaxyConnect.dmg
           hdiutil verify dist/GalaxyConnect.dmg
 
-      - name: Zip app
-        run: cd dist && ditto -c -k --keepParent "Galaxy Connect.app" GalaxyConnect.zip
-
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -93,4 +90,4 @@ jobs:
         run: |
           flags=(--generate-notes --title "Galaxy Connect $TAG" --target "$GITHUB_SHA")
           case "$TAG" in *-*) flags+=(--prerelease) ;; esac
-          gh release create "$TAG" dist/GalaxyConnect.dmg dist/GalaxyConnect.zip "${flags[@]}"
+          gh release create "$TAG" dist/GalaxyConnect.dmg "${flags[@]}"
