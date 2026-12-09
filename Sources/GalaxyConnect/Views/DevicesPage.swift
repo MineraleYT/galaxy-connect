@@ -897,7 +897,7 @@ private struct MiniOrb: View {
                 .init(color: Color(red: 0.03, green: 0.03, blue: 0.07), location: 0.35),
                 .init(color: Color(red: 0.22, green: 0.42, blue: 1), location: 1),
             ], startPoint: .topLeading, endPoint: .bottomTrailing))
-            DeviceGlyph(kind: kind, size: 18, filled: kind != .pc).foregroundStyle(.white)
+            DeviceGlyph(kind: kind, size: 18, filled: true).foregroundStyle(.white)
         }
         .frame(width: 48, height: 48)
     }

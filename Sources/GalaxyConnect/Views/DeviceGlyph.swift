@@ -2,8 +2,9 @@ import SwiftUI
 
 /// One UI's device pictograms rather than Apple's: a phone is a tall rounded
 /// slab with a punch-hole camera, a tablet a wide one with the camera centred
-/// on its long edge. Outlined where a device waits (tray, menus), filled
-/// inside an orb, as on Galaxy devices. Other kinds use SF Symbols.
+/// on its long edge, a computer a rounded screen over a separate base bar.
+/// Outlined where a device waits (tray, menus), filled inside an orb, as on
+/// Galaxy devices. Buds use SF Symbols.
 struct DeviceGlyph: View {
     let kind: Device.Kind
     /// The glyph's longest side, in points.
@@ -14,9 +15,32 @@ struct DeviceGlyph: View {
         switch kind {
         case .phone, .other: slab(width: size * 0.64, height: size)
         case .tablet: slab(width: size, height: size * 0.68)
-        case .pc: Image(systemName: "laptopcomputer").font(.system(size: size * 0.85))
+        case .pc: laptop
         case .buds: Image(systemName: "earbuds").font(.system(size: size * 0.85))
         }
+    }
+
+    private var laptop: some View {
+        let screen = CGSize(width: size * 0.84, height: size * 0.6)
+        let line = max(1.2, size * 0.075)
+        let gap = size * 0.09
+        let height = screen.height + gap + line
+        return Canvas { context, _ in
+            let rect = CGRect(x: (size - screen.width) / 2, y: 0, width: screen.width, height: screen.height)
+            let corner = screen.height * 0.24
+            if filled {
+                context.fill(Path(roundedRect: rect, cornerRadius: corner, style: .continuous), with: .foreground)
+            } else {
+                context.stroke(Path(roundedRect: rect.insetBy(dx: line / 2, dy: line / 2), cornerRadius: corner - line / 2, style: .continuous),
+                               with: .foreground, lineWidth: line)
+            }
+            // The base: a separate bar as wide as the screen, with round ends.
+            let base = CGRect(x: rect.minX, y: screen.height + gap, width: screen.width, height: line)
+            context.fill(Path(roundedRect: base, cornerRadius: line / 2), with: .foreground)
+        }
+        .frame(width: size, height: height)
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 
     private func slab(width: CGFloat, height: CGFloat) -> some View {

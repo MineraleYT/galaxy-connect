@@ -58,15 +58,6 @@ struct Device: Identifiable, Hashable {
     var connected: Bool
     var softwareVersion: String?
 
-    var symbol: String {
-        switch kind {
-        case .phone, .other: "iphone"
-        case .tablet: "ipad"
-        case .pc: "laptopcomputer"
-        case .buds: "earbuds"
-        }
-    }
-
     init(id: String, name: String, model: String? = nil, kind: Kind, battery: Int? = nil, connected: Bool = false, softwareVersion: String? = nil) {
         self.id = id
         self.name = name
