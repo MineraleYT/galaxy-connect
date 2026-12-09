@@ -632,7 +632,7 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
             if target != nil { break }
             try await Task.sleep(for: .milliseconds(150))
         }
-        guard let target else { throw GalaxyError.rejected("Schermo virtuale non trovato da ScreenCaptureKit.") }
+        guard let target else { throw GalaxyError.rejected(String(localized: "Schermo virtuale non trovato da ScreenCaptureKit.")) }
         let configuration = SCStreamConfiguration()
         configuration.width = width
         configuration.height = height
@@ -691,7 +691,7 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        onError?("Cattura dello schermo interrotta: \(error.localizedDescription)")
+        onError?(String(localized: "Cattura dello schermo interrotta: \(error.localizedDescription)"))
     }
 
     // MARK: Encode
@@ -702,7 +702,7 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
                                                 encoderSpecification: [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true] as CFDictionary,
                                                 imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil,
                                                 compressionSessionOut: &session)
-        guard status == noErr, let session else { throw GalaxyError.rejected("Encoder H.264 non disponibile (\(status)).") }
+        guard status == noErr, let session else { throw GalaxyError.rejected(String(localized: "Encoder H.264 non disponibile (\(status)).")) }
         // 0.18 bit per pixel at 30 fps: 12 Mbps at 1080p, ~22 Mbps at 2560x1600.
         // The old fixed 10 Mbps is below what a 2560x1600 desktop needs, and the
         // tablet compensates by smearing chroma ("colours change").

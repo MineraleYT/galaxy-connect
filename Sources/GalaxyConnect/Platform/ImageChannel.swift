@@ -67,7 +67,7 @@ final class ImageChannel {
             }
             listener.start(queue: .main)
         }
-        guard let port = listener.port?.rawValue else { throw GalaxyError.rejected("Nessuna porta disponibile per le immagini.") }
+        guard let port = listener.port?.rawValue else { throw GalaxyError.rejected(String(localized: "Nessuna porta disponibile per le immagini.")) }
         Log.clipboard.info("Image listener on port \(port, privacy: .public)")
         return port
     }
@@ -145,7 +145,7 @@ private final class ImageConnection {
         deadline = Task { [weak self] in
             try? await Task.sleep(for: .seconds(60))
             guard !Task.isCancelled else { return }
-            self?.fail(GalaxyError.rejected("Trasferimento dell'immagine scaduto."))
+            self?.fail(GalaxyError.rejected(String(localized: "Trasferimento dell'immagine scaduto.")))
         }
         receive()
     }
@@ -176,7 +176,7 @@ private final class ImageConnection {
                         self.deadline?.cancel()
                         self.onFinish?(.success((Data(), "")))
                     } else {
-                        self.fail(GalaxyError.rejected("Il telefono ha chiuso il trasferimento."))
+                        self.fail(GalaxyError.rejected(String(localized: "Il telefono ha chiuso il trasferimento.")))
                     }
                     return
                 }
@@ -186,12 +186,12 @@ private final class ImageConnection {
     }
 
     private func handle(_ frame: Data) throws {
-        guard let responder else { throw GalaxyError.rejected("Profilo non valido.") }
+        guard let responder else { throw GalaxyError.rejected(String(localized: "Profilo non valido.")) }
         switch stage {
         case 0:
             let reply = try responder.answer(CommandPacket(decoding: frame))
             guard let name = responder.channel, ClipboardData.isValidChannelName(name), let purpose = claim(name) else {
-                throw GalaxyError.rejected("Connessione non richiesta.")
+                throw GalaxyError.rejected(String(localized: "Connessione non richiesta."))
             }
             switch purpose {
             case .clipboardImage(let sequence): download = ImageDownload(sequence: sequence)
@@ -202,7 +202,7 @@ private final class ImageConnection {
                 deadline = Task { [weak self] in
                     try? await Task.sleep(for: .seconds(600))
                     guard !Task.isCancelled else { return }
-                    self?.fail(GalaxyError.rejected("Foto non arrivata in tempo."))
+                    self?.fail(GalaxyError.rejected(String(localized: "Foto non arrivata in tempo.")))
                 }
             }
             send(reply.framed)

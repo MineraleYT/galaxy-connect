@@ -1,0 +1,4166 @@
+{
+  "sourceLanguage" : "it",
+  "strings" : {
+    "%@ non è raggiungibile." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is out of reach."
+          }
+        }
+      }
+    },
+    "%@ scollegato" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ disconnected"
+          }
+        }
+      }
+    },
+    "%@ · compilata dal codice sorgente" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · built from source"
+          }
+        }
+      }
+    },
+    "%@: batteria al %lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: battery at %lld%%"
+          }
+        }
+      }
+    },
+    "%lld righe" : {
+      "localizations" : {
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld riga"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld righe"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld line"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld lines"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld%%"
+          }
+        }
+      }
+    },
+    "10 elementi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "10 items"
+          }
+        }
+      }
+    },
+    "3 elementi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3 items"
+          }
+        }
+      }
+    },
+    "5 elementi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5 items"
+          }
+        }
+      }
+    },
+    "Abbina le Buds al Mac in Impostazioni di Sistema > Bluetooth." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pair the Buds with your Mac in System Settings > Bluetooth."
+          }
+        }
+      }
+    },
+    "Abbina le Galaxy Buds al Mac in Impostazioni di Sistema > Bluetooth, poi torna qui." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pair your Galaxy Buds with your Mac in System Settings > Bluetooth, then come back here."
+          }
+        }
+      }
+    },
+    "Accedi ai file di %@ dal Finder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Browse %@'s files in the Finder"
+          }
+        }
+      }
+    },
+    "Accedi con Samsung" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in with Samsung"
+          }
+        }
+      }
+    },
+    "Accedi con Samsung in Generale per usare le chiamate." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in with Samsung in General to use calls."
+          }
+        }
+      }
+    },
+    "Accedi con il tuo account Samsung in Generale per trovare i tuoi dispositivi Galaxy." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in with your Samsung account in General to find your Galaxy devices."
+          }
+        }
+      }
+    },
+    "Accedi per collegare il telefono" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in to connect your phone"
+          }
+        }
+      }
+    },
+    "Accedi…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign In…"
+          }
+        }
+      }
+    },
+    "Accendi il Bluetooth sul dispositivo e tienilo vicino al Mac: si collega da solo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn on Bluetooth on the device and keep it near the Mac: it connects by itself."
+          }
+        }
+      }
+    },
+    "Accendi il Bluetooth: serve per registrare questo Mac sul tuo account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn on Bluetooth: it's needed to register this Mac on your account."
+          }
+        }
+      }
+    },
+    "Accesso come" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signed in as"
+          }
+        }
+      }
+    },
+    "Accesso in corso" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signing in"
+          }
+        }
+      }
+    },
+    "Account Samsung" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samsung Account"
+          }
+        }
+      }
+    },
+    "Account Samsung collegato" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samsung account connected"
+          }
+        }
+      }
+    },
+    "Aggiorna" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refresh"
+          }
+        }
+      }
+    },
+    "Aggiornamenti" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updates"
+          }
+        }
+      }
+    },
+    "Aggiornamento disponibile" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update available"
+          }
+        }
+      }
+    },
+    "Aggiornamento non riuscito: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update failed: %@"
+          }
+        }
+      }
+    },
+    "Ancora nessun messaggio." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No messages yet."
+          }
+        }
+      }
+    },
+    "Ancora niente: quello che copi sul Mac o sui tuoi dispositivi compare qui." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing yet: what you copy on the Mac or on your devices shows up here."
+          }
+        }
+      }
+    },
+    "Annulla" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
+    "Annulla scatto in corso" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel capture in progress"
+          }
+        }
+      }
+    },
+    "Annullamento registrazione SIP: %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SIP unregistration: %@."
+          }
+        }
+      }
+    },
+    "Anteprima" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preview"
+          }
+        }
+      }
+    },
+    "Apertura del controllo Buds non riuscita." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't open the Buds control channel."
+          }
+        }
+      }
+    },
+    "Appunti" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clipboard"
+          }
+        }
+      }
+    },
+    "Appunti condivisi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared clipboard"
+          }
+        }
+      }
+    },
+    "Appunti recenti" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recent clipboard"
+          }
+        }
+      }
+    },
+    "Appunti, Buds, notifiche, tema e cronologia tornano ai valori iniziali." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clipboard, Buds, notifications, theme and history go back to their defaults."
+          }
+        }
+      }
+    },
+    "Apri" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open"
+          }
+        }
+      }
+    },
+    "Apri OBS" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open OBS"
+          }
+        }
+      }
+    },
+    "Apri all'accesso" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open at login"
+          }
+        }
+      }
+    },
+    "Apri file nel Finder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open files in the Finder"
+          }
+        }
+      }
+    },
+    "Apri il telefono per usarne la fotocamera." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open the phone to use its camera."
+          }
+        }
+      }
+    },
+    "Aspetto" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appearance"
+          }
+        }
+      }
+    },
+    "Aspetto il tablet…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for the tablet…"
+          }
+        }
+      }
+    },
+    "Attiva \"Hotspot automatico\" sul telefono: Impostazioni > Connessioni > Hotspot mobile e tethering." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn on \"Auto Hotspot\" on the phone: Settings > Connections > Mobile Hotspot and Tethering."
+          }
+        }
+      }
+    },
+    "Attiva Multi Control" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn On Multi Control"
+          }
+        }
+      }
+    },
+    "Attivata per questa esecuzione da GALAXY_CONNECT_DEBUG=1." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turned on for this run by GALAXY_CONNECT_DEBUG=1."
+          }
+        }
+      }
+    },
+    "Attivato per questa esecuzione da GALAXY_CONNECT_DEBUG=2." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turned on for this run by GALAXY_CONNECT_DEBUG=2."
+          }
+        }
+      }
+    },
+    "Audio sul Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio on the Mac"
+          }
+        }
+      }
+    },
+    "Automatico" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic"
+          }
+        }
+      }
+    },
+    "Autorizzazione Samsung ottenuta. Linea trovata, %lld server." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samsung authorization obtained. Line found, %lld servers."
+          }
+        }
+      }
+    },
+    "Avanzate" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Advanced"
+          }
+        }
+      }
+    },
+    "Avvia Galaxy Connect come app." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Run Galaxy Connect as an app."
+          }
+        }
+      }
+    },
+    "Avvia secondo schermo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start Second Screen"
+          }
+        }
+      }
+    },
+    "Avvio" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Startup"
+          }
+        }
+      }
+    },
+    "Avvio della fotocamera del telefono…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starting the phone's camera…"
+          }
+        }
+      }
+    },
+    "Avvisa quando la batteria di un telefono o di un tablet collegato scende al %lld%%." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alerts you when a connected phone or tablet's battery drops to %lld%%."
+          }
+        }
+      }
+    },
+    "Avvisa quando un telefono o un tablet si collega a questo Mac o si allontana." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alerts you when a phone or tablet connects to this Mac or moves away."
+          }
+        }
+      }
+    },
+    "Avvisa quando un'immagine copiata su un dispositivo arriva negli appunti del Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alerts you when an image copied on a device reaches the Mac's clipboard."
+          }
+        }
+      }
+    },
+    "Avvisa quando una chiamata ha squillato sul Mac e non hai risposto qui. Serve che le chiamate siano attive." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alerts you when a call rang on the Mac and you didn't answer here. Calls must be turned on."
+          }
+        }
+      }
+    },
+    "Batteria %lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Battery %lld%%"
+          }
+        }
+      }
+    },
+    "Batteria bassa" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Low battery"
+          }
+        }
+      }
+    },
+    "Beta" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beta"
+          }
+        }
+      }
+    },
+    "Buds" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buds"
+          }
+        }
+      }
+    },
+    "Buds non collegate." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buds not connected."
+          }
+        }
+      }
+    },
+    "C'è già un accesso Samsung aperto." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Samsung sign-in is already open."
+          }
+        }
+      }
+    },
+    "Cambio automatico" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic switching"
+          }
+        }
+      }
+    },
+    "Carico l'account…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading account…"
+          }
+        }
+      }
+    },
+    "Cattura dello schermo interrotta: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Screen capture stopped: %@"
+          }
+        }
+      }
+    },
+    "Cerca una nuova versione all'avvio e ogni sei ore e ti avvisa. La scarica solo quando premi Installa." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Looks for a new version at launch and every six hours and lets you know. It downloads it only when you click Install."
+          }
+        }
+      }
+    },
+    "Cerca una nuova versione su GitHub." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Look for a new version on GitHub."
+          }
+        }
+      }
+    },
+    "Cerco il telefono…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Looking for the phone…"
+          }
+        }
+      }
+    },
+    "Chiamata" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Call"
+          }
+        }
+      }
+    },
+    "Chiamata da %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Call from %@"
+          }
+        }
+      }
+    },
+    "Chiamata in arrivo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incoming call"
+          }
+        }
+      }
+    },
+    "Chiamata in arrivo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incoming call."
+          }
+        }
+      }
+    },
+    "Chiamata in corso" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Call in progress"
+          }
+        }
+      }
+    },
+    "Chiamata in corso di avvio" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Call starting"
+          }
+        }
+      }
+    },
+    "Chiamata in uscita" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Outgoing call"
+          }
+        }
+      }
+    },
+    "Chiamata non risposta" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Missed call"
+          }
+        }
+      }
+    },
+    "Chiamata non riuscita: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Call failed: %@"
+          }
+        }
+      }
+    },
+    "Chiamata persa insieme alla connessione." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The call dropped along with the connection."
+          }
+        }
+      }
+    },
+    "Chiamata rifiutata." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Call declined."
+          }
+        }
+      }
+    },
+    "Chiamata terminata prima di una risposta qui (risposta altrove o chiamante che ha riattaccato)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The call ended before it was answered here (answered elsewhere, or the caller hung up)."
+          }
+        }
+      }
+    },
+    "Chiamata terminata." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Call ended."
+          }
+        }
+      }
+    },
+    "Chiamate" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calls"
+          }
+        }
+      }
+    },
+    "Chiaro" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Light"
+          }
+        }
+      }
+    },
+    "Chiedo al telefono di condividere i file…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asking the phone to share its files…"
+          }
+        }
+      }
+    },
+    "Chiudi i file aperti dal telefono, poi riprova." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close the files you opened from the phone, then try again."
+          }
+        }
+      }
+    },
+    "Chiuso." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Closed."
+          }
+        }
+      }
+    },
+    "Chiusura…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ending…"
+          }
+        }
+      }
+    },
+    "Clic per mostrare l'email" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Click to show the email"
+          }
+        }
+      }
+    },
+    "Codice sorgente" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Source code"
+          }
+        }
+      }
+    },
+    "Collega %@ al Mac con un cavo USB per usarlo come schermo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect %@ to the Mac with a USB cable to use it as a display"
+          }
+        }
+      }
+    },
+    "Collega file nel Finder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect Files in the Finder"
+          }
+        }
+      }
+    },
+    "Collega il tablet al Mac con un cavo USB." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect the tablet to the Mac with a USB cable."
+          }
+        }
+      }
+    },
+    "Collegamento Bluetooth non riuscito." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth connection failed."
+          }
+        }
+      }
+    },
+    "Collegamento USB interrotto: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "USB connection lost: %@"
+          }
+        }
+      }
+    },
+    "Collegamento a Samsung…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecting to Samsung…"
+          }
+        }
+      }
+    },
+    "Collegamento all'hotspot non completato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't finish joining the hotspot."
+          }
+        }
+      }
+    },
+    "Collegamento all'hotspot non riuscito." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't join the hotspot."
+          }
+        }
+      }
+    },
+    "Collegamento alla fotocamera… Se il telefono chiede il permesso, consentilo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecting to the camera… If the phone asks for permission, allow it."
+          }
+        }
+      }
+    },
+    "Collegamento…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecting…"
+          }
+        }
+      }
+    },
+    "Collegato" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected"
+          }
+        }
+      }
+    },
+    "Collegato a %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected to %@."
+          }
+        }
+      }
+    },
+    "Collegato a questo Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected to this Mac."
+          }
+        }
+      }
+    },
+    "Collegato all'hotspot" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected to the hotspot"
+          }
+        }
+      }
+    },
+    "Colori di Galaxy Connect. Sistema segue l'aspetto di macOS." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect's colors. System follows macOS's appearance."
+          }
+        }
+      }
+    },
+    "Come appare sui tuoi telefoni e tablet. Se lo lasci vuoto si usa il nome del Mac. Nell'elenco dispositivi dell'account Samsung si aggiorna al prossimo accesso." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How it appears on your phones and tablets. Leave it empty to use the Mac's name. In your Samsung account's device list it updates at the next sign-in."
+          }
+        }
+      }
+    },
+    "Come funziona" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How it works"
+          }
+        }
+      }
+    },
+    "Condividi fotocamera" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share Camera"
+          }
+        }
+      }
+    },
+    "Condividi tastiera e mouse" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share keyboard and mouse"
+          }
+        }
+      }
+    },
+    "Condivisione" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sharing"
+          }
+        }
+      }
+    },
+    "Condivisione archiviazione" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Storage Share"
+          }
+        }
+      }
+    },
+    "Condivisione fotocamera" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Camera Share"
+          }
+        }
+      }
+    },
+    "Connessione al server chiamate persa." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lost the connection to the call server."
+          }
+        }
+      }
+    },
+    "Connessione alle chiamate chiusa." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Call connection closed."
+          }
+        }
+      }
+    },
+    "Connessione chiusa." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connection closed."
+          }
+        }
+      }
+    },
+    "Connessione non richiesta." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unexpected connection."
+          }
+        }
+      }
+    },
+    "Connesso" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected"
+          }
+        }
+      }
+    },
+    "Connetti" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect"
+          }
+        }
+      }
+    },
+    "Consenti Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Accessibilità, poi riprova." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Galaxy Connect in System Settings > Privacy & Security > Accessibility, then try again."
+          }
+        }
+      }
+    },
+    "Consenti il Bluetooth a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Bluetooth." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Bluetooth for Galaxy Connect in System Settings > Privacy & Security > Bluetooth."
+          }
+        }
+      }
+    },
+    "Consenti l'estensione in Impostazioni di Sistema > Generali > Elementi login ed estensioni." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow the extension in System Settings > General > Login Items & Extensions."
+          }
+        }
+      }
+    },
+    "Consenti l'uso del microfono a Galaxy Connect in Impostazioni di Sistema › Privacy e sicurezza." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Galaxy Connect to use the microphone in System Settings › Privacy & Security."
+          }
+        }
+      }
+    },
+    "Consenti la posizione a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Localizzazione. macOS la richiede per trovare le reti Wi‑Fi." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Location for Galaxy Connect in System Settings > Privacy & Security > Location Services. macOS requires it to find Wi‑Fi networks."
+          }
+        }
+      }
+    },
+    "Controlla aggiornamenti" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check for Updates"
+          }
+        }
+      }
+    },
+    "Controlla automaticamente" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check automatically"
+          }
+        }
+      }
+    },
+    "Controllo e preparo Galaxy Connect %@…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifying and preparing Galaxy Connect %@…"
+          }
+        }
+      }
+    },
+    "Controllo in corso…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking…"
+          }
+        }
+      }
+    },
+    "Copia" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy"
+          }
+        }
+      }
+    },
+    "Copia di nuovo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Again"
+          }
+        }
+      }
+    },
+    "Copia di nuovo negli appunti del Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy to the Mac's clipboard again"
+          }
+        }
+      }
+    },
+    "Copia la versione, utile per le segnalazioni di bug" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy the version, useful for bug reports"
+          }
+        }
+      }
+    },
+    "Copia sul telefono, incolla sul Mac. E viceversa." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy on the phone, paste on the Mac. And the other way around."
+          }
+        }
+      }
+    },
+    "Copiato" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copied"
+          }
+        }
+      }
+    },
+    "Cronologia" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "History"
+          }
+        }
+      }
+    },
+    "Cuffie" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Earbuds"
+          }
+        }
+      }
+    },
+    "Dati non validi." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid data."
+          }
+        }
+      }
+    },
+    "Debug" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Debug"
+          }
+        }
+      }
+    },
+    "Disattiva Multi Control" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn Off Multi Control"
+          }
+        }
+      }
+    },
+    "Disconnettere %@?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnect %@?"
+          }
+        }
+      }
+    },
+    "Disconnetti" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnect"
+          }
+        }
+      }
+    },
+    "Dispositivi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devices"
+          }
+        }
+      }
+    },
+    "Dispositivo collegato o scollegato" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device connected or disconnected"
+          }
+        }
+      }
+    },
+    "Dispositivo predefinito" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default device"
+          }
+        }
+      }
+    },
+    "Download non riuscito: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download failed: %@"
+          }
+        }
+      }
+    },
+    "Download non riuscito: risposta inattesa da GitHub." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download failed: unexpected response from GitHub."
+          }
+        }
+      }
+    },
+    "Elementi mostrati qui sotto e nel menu della barra dei menu." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Items shown below and in the menu bar menu."
+          }
+        }
+      }
+    },
+    "Email nascosta" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Email hidden"
+          }
+        }
+      }
+    },
+    "Encoder H.264 non disponibile (%d)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "H.264 encoder not available (%d)."
+          }
+        }
+      }
+    },
+    "English" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        }
+      }
+    },
+    "Esci" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign Out"
+          }
+        }
+      }
+    },
+    "Esci da Galaxy Connect" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit Galaxy Connect"
+          }
+        }
+      }
+    },
+    "Esci…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign Out…"
+          }
+        }
+      }
+    },
+    "Esporta…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export…"
+          }
+        }
+      }
+    },
+    "Fai clic su un dispositivo per vedere tutte le sue funzioni." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Click a device to see all its features."
+          }
+        }
+      }
+    },
+    "Fatto" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Done"
+          }
+        }
+      }
+    },
+    "Fatto: nessun dispositivo è stato lasciato sul tuo account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Done: no device was left on your account."
+          }
+        }
+      }
+    },
+    "Flusso cifrato (SRTP) non supportato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encrypted stream (SRTP) not supported."
+          }
+        }
+      }
+    },
+    "Foto da %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Photo from %@"
+          }
+        }
+      }
+    },
+    "Foto non arrivata in tempo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The photo didn't arrive in time."
+          }
+        }
+      }
+    },
+    "Fotocamera di %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@'s Camera"
+          }
+        }
+      }
+    },
+    "Funzioni" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Features"
+          }
+        }
+      }
+    },
+    "Galaxy Buds" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Buds"
+          }
+        }
+      }
+    },
+    "Galaxy Connect" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect"
+          }
+        }
+      }
+    },
+    "Galaxy Connect %@ è disponibile. Installalo da Informazioni." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect %@ is available. Install it from About."
+          }
+        }
+      }
+    },
+    "Galaxy Connect %@ è pronto: prende il posto di questa versione quando riavvii o chiudi l'app." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect %@ is ready: it replaces this version when you restart or quit the app."
+          }
+        }
+      }
+    },
+    "Galaxy Connect non è affiliato a Samsung. Galaxy è un marchio di Samsung Electronics." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect is not affiliated with Samsung. Galaxy is a trademark of Samsung Electronics."
+          }
+        }
+      }
+    },
+    "Galaxy Connect parte quando accedi al Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect starts when you log in to the Mac."
+          }
+        }
+      }
+    },
+    "Galaxy Connect per Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect for Mac"
+          }
+        }
+      }
+    },
+    "Galaxy Connect resta solo nella barra dei menu, anche con la finestra aperta, e non compare con ⌘⇥." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect stays only in the menu bar, even with its window open, and doesn't show up with ⌘⇥."
+          }
+        }
+      }
+    },
+    "Galaxy Connect rimuove chiavi e token da questo Mac. Gli altri dispositivi non cambiano." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect removes keys and tokens from this Mac. Your other devices don't change."
+          }
+        }
+      }
+    },
+    "Generale" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "General"
+          }
+        }
+      }
+    },
+    "GitHub" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub"
+          }
+        }
+      }
+    },
+    "GitHub ha limitato le richieste: riprova tra un po'." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub is rate-limiting requests: try again in a while."
+          }
+        }
+      }
+    },
+    "GitHub ha risposto con l'errore %lld." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHub responded with error %lld."
+          }
+        }
+      }
+    },
+    "Hai già l'ultima versione." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You're up to date."
+          }
+        }
+      }
+    },
+    "Handshake incompleto." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incomplete handshake."
+          }
+        }
+      }
+    },
+    "Hotspot" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hotspot"
+          }
+        }
+      }
+    },
+    "Il Bluetooth è spento." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth is off."
+          }
+        }
+      }
+    },
+    "Il Mac non è collegato a una rete: la foto arriva via Wi-Fi." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Mac isn't on a network: the photo arrives over Wi-Fi."
+          }
+        }
+      }
+    },
+    "Il canale Bluetooth si è chiuso." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Bluetooth channel closed."
+          }
+        }
+      }
+    },
+    "Il dispositivo non ha risposto. Sbloccalo e riprova." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device didn't respond. Unlock it and try again."
+          }
+        }
+      }
+    },
+    "Il dispositivo non è collegato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device isn't connected."
+          }
+        }
+      }
+    },
+    "Il server delle chiamate ha chiuso la connessione." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The call server closed the connection."
+          }
+        }
+      }
+    },
+    "Il tablet non ha aperto il secondo schermo. Conferma sul tablet e riprova." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The tablet didn't open Second Screen. Confirm on the tablet and try again."
+          }
+        }
+      }
+    },
+    "Il tablet non ha aperto la porta video sul cavo USB." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The tablet didn't open the video port over the USB cable."
+          }
+        }
+      }
+    },
+    "Il tablet non è collegato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The tablet isn't connected."
+          }
+        }
+      }
+    },
+    "Il telefono chiede un flusso cifrato (SRTP), non ancora supportato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone asks for an encrypted stream (SRTP), which isn't supported yet."
+          }
+        }
+      }
+    },
+    "Il telefono ha acceso l'hotspot, ma il Mac non vede ancora la rete." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone turned on its hotspot, but the Mac can't see the network yet."
+          }
+        }
+      }
+    },
+    "Il telefono ha chiuso RTSP." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone closed RTSP."
+          }
+        }
+      }
+    },
+    "Il telefono ha chiuso il trasferimento." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone closed the transfer."
+          }
+        }
+      }
+    },
+    "Il telefono ha chiuso la connessione SMB durante il montaggio. Scollega e riprova." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone closed the SMB connection while mounting. Disconnect and try again."
+          }
+        }
+      }
+    },
+    "Il telefono ha chiuso la connessione." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone closed the connection."
+          }
+        }
+      }
+    },
+    "Il telefono ha inviato dati non validi." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone sent invalid data."
+          }
+        }
+      }
+    },
+    "Il telefono ha rifiutato la configurazione video." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone rejected the video setup."
+          }
+        }
+      }
+    },
+    "Il telefono ha rifiutato: %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone refused: %@."
+          }
+        }
+      }
+    },
+    "Il telefono non ha aperto il canale." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone didn't open the channel."
+          }
+        }
+      }
+    },
+    "Il telefono non ha attivato l'hotspot." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone didn't turn on its hotspot."
+          }
+        }
+      }
+    },
+    "Il telefono non ha descritto il video." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone didn't describe the video."
+          }
+        }
+      }
+    },
+    "Il telefono non ha risposto. Controlla che l'hotspot automatico sia attivo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone didn't respond. Check that Auto Hotspot is on."
+          }
+        }
+      }
+    },
+    "Il telefono non risponde a %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone doesn't respond to %@."
+          }
+        }
+      }
+    },
+    "Il telefono non è collegato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone isn't connected."
+          }
+        }
+      }
+    },
+    "Il telefono si è disconnesso." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone disconnected."
+          }
+        }
+      }
+    },
+    "Immagine da %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Image from %@"
+          }
+        }
+      }
+    },
+    "Immagine ricevuta" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Image received"
+          }
+        }
+      }
+    },
+    "Impossibile aprire l'immagine disco scaricata: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't open the downloaded disk image: %@"
+          }
+        }
+      }
+    },
+    "Impossibile copiare l'aggiornamento accanto all'app: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't copy the update next to the app: %@"
+          }
+        }
+      }
+    },
+    "Impossibile ricevere la foto: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't receive the photo: %@"
+          }
+        }
+      }
+    },
+    "Impostazioni del dispositivo…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device Settings…"
+          }
+        }
+      }
+    },
+    "Impostazioni…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settings…"
+          }
+        }
+      }
+    },
+    "In attesa · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On hold · %@"
+          }
+        }
+      }
+    },
+    "In conversazione" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Talking"
+          }
+        }
+      }
+    },
+    "Includi immagini" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Include images"
+          }
+        }
+      }
+    },
+    "Indirizzo SMB non valido." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid SMB address."
+          }
+        }
+      }
+    },
+    "Indirizzo Wi‑Fi del tablet sconosciuto." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The tablet's Wi‑Fi address is unknown."
+          }
+        }
+      }
+    },
+    "Indirizzo del server chiamate non valido." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid call server address."
+          }
+        }
+      }
+    },
+    "Informazioni" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "About"
+          }
+        }
+      }
+    },
+    "Installa" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install"
+          }
+        }
+      }
+    },
+    "Installa webcam" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install Webcam"
+          }
+        }
+      }
+    },
+    "Installazione della webcam…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installing the webcam…"
+          }
+        }
+      }
+    },
+    "Interrompi condivisione fotocamera" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop Camera Share"
+          }
+        }
+      }
+    },
+    "Interrompi secondo schermo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop Second Screen"
+          }
+        }
+      }
+    },
+    "Invio TCP: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TCP send: %@"
+          }
+        }
+      }
+    },
+    "Invio alle Buds non riuscito." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't send to the Buds."
+          }
+        }
+      }
+    },
+    "Invio dell'immagine scaduto." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sending the image timed out."
+          }
+        }
+      }
+    },
+    "Italiano" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Italiano"
+          }
+        }
+      }
+    },
+    "L'accesso Samsung non è stato completato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Samsung sign-in wasn't completed."
+          }
+        }
+      }
+    },
+    "L'aggiornamento scaricato è danneggiato e non è stato installato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The downloaded update is damaged and wasn't installed."
+          }
+        }
+      }
+    },
+    "L'altra persona ha riattaccato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The other person hung up."
+          }
+        }
+      }
+    },
+    "L'audio della chiamata non è partito: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Call audio didn't start: %@"
+          }
+        }
+      }
+    },
+    "L'immagine disco scaricata non contiene Galaxy Connect." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The downloaded disk image doesn't contain Galaxy Connect."
+          }
+        }
+      }
+    },
+    "La firma del Galaxy Connect scaricato non è valida: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The downloaded Galaxy Connect's signature isn't valid: %@"
+          }
+        }
+      }
+    },
+    "La foto non è arrivata: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The photo didn't arrive: %@"
+          }
+        }
+      }
+    },
+    "La fotocamera del telefono non è disponibile." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone's camera isn't available."
+          }
+        }
+      }
+    },
+    "La nuova lingua si applica al riavvio di Galaxy Connect." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The new language applies when Galaxy Connect restarts."
+          }
+        }
+      }
+    },
+    "Le Buds hanno rifiutato il collegamento." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Buds refused the connection."
+          }
+        }
+      }
+    },
+    "Le Buds non rispondono. Tienile vicine e riprova." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Buds aren't responding. Keep them close and try again."
+          }
+        }
+      }
+    },
+    "Le Buds non sono comparse tra le uscite audio del Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Buds didn't show up among the Mac's audio outputs."
+          }
+        }
+      }
+    },
+    "Le chiamate che hanno squillato qui da quando Galaxy Connect è aperto. Non vengono salvate." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calls that rang here since Galaxy Connect opened. They aren't saved."
+          }
+        }
+      }
+    },
+    "Le chiamate in arrivo squillano anche qui · dalle %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incoming calls ring here too · since %@"
+          }
+        }
+      }
+    },
+    "Le immagini passano via Wi‑Fi e usano più batteria sul telefono." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Images travel over Wi‑Fi and use more of the phone's battery."
+          }
+        }
+      }
+    },
+    "Lettura Bluetooth non riuscita." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth read failed."
+          }
+        }
+      }
+    },
+    "Licenza MIT" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MIT License"
+          }
+        }
+      }
+    },
+    "Lingua" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Language"
+          }
+        }
+      }
+    },
+    "Livello" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Level"
+          }
+        }
+      }
+    },
+    "Log dettagliato" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbose log"
+          }
+        }
+      }
+    },
+    "Mettilo in carica." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plug it in to charge."
+          }
+        }
+      }
+    },
+    "Mi collego a %@…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecting to %@…"
+          }
+        }
+      }
+    },
+    "Microfono disattivato · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Microphone muted · %@"
+          }
+        }
+      }
+    },
+    "Modalità debug" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Debug mode"
+          }
+        }
+      }
+    },
+    "Monto i file del telefono nel Finder…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mounting the phone's files in the Finder…"
+          }
+        }
+      }
+    },
+    "Mostra barra laterale" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Sidebar"
+          }
+        }
+      }
+    },
+    "Mostra fotocamera" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Camera"
+          }
+        }
+      }
+    },
+    "Mostra la finestra all'avvio" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show the window at launch"
+          }
+        }
+      }
+    },
+    "Mostra qui sotto i messaggi di diagnostica di Galaxy Connect. Password, token e contenuti degli appunti non compaiono mai." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shows Galaxy Connect's diagnostic messages below. Passwords, tokens and clipboard contents never appear."
+          }
+        }
+      }
+    },
+    "Mouse e tastiera sul telefono · Esc 3 volte per tornare" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mouse and keyboard on the phone · Esc 3 times to come back"
+          }
+        }
+      }
+    },
+    "Multi Control" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Multi Control"
+          }
+        }
+      }
+    },
+    "Multi Control attivato" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Multi Control on"
+          }
+        }
+      }
+    },
+    "Multi Control e le altre funzioni in uso con questo dispositivo non saranno più disponibili." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Multi Control and the other features in use with this device will no longer be available."
+          }
+        }
+      }
+    },
+    "Muto" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mute"
+          }
+        }
+      }
+    },
+    "Nascondi barra laterale" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide Sidebar"
+          }
+        }
+      }
+    },
+    "Nascondi dal Dock" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide from the Dock"
+          }
+        }
+      }
+    },
+    "Nascondi l'email" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide the email"
+          }
+        }
+      }
+    },
+    "Negli appunti e in Download (%@)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In the clipboard and in Downloads (%@)."
+          }
+        }
+      }
+    },
+    "Nessun controllo recente." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No recent check."
+          }
+        }
+      }
+    },
+    "Nessun dispositivo Galaxy è registrato su questo account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Galaxy device is registered on this account."
+          }
+        }
+      }
+    },
+    "Nessun errore." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No errors."
+          }
+        }
+      }
+    },
+    "Nessun telefono" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No phone"
+          }
+        }
+      }
+    },
+    "Nessuna Buds abbinata" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Buds paired"
+          }
+        }
+      }
+    },
+    "Nessuna chiave valida per la funzione." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No valid key for the feature."
+          }
+        }
+      }
+    },
+    "Nessuna porta disponibile per le immagini." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No port available for images."
+          }
+        }
+      }
+    },
+    "Nessuna porta per il canale di comando." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No port for the command channel."
+          }
+        }
+      }
+    },
+    "Nessuna porta per la funzione." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No port for the feature."
+          }
+        }
+      }
+    },
+    "Nessuna rete locale per l'audio della chiamata." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No local network for call audio."
+          }
+        }
+      }
+    },
+    "Nessuna risposta su questo Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not answered on this Mac."
+          }
+        }
+      }
+    },
+    "Nessuno" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "None"
+          }
+        }
+      }
+    },
+    "Nome" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name"
+          }
+        }
+      }
+    },
+    "Nome del dispositivo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device name"
+          }
+        }
+      }
+    },
+    "Non connesso" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not connected"
+          }
+        }
+      }
+    },
+    "Non hai risposto su questo Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You didn't answer on this Mac."
+          }
+        }
+      }
+    },
+    "Non raggiungibile" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Out of reach"
+          }
+        }
+      }
+    },
+    "Non raggiungibile: accendi il Bluetooth sul dispositivo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Out of reach: turn on Bluetooth on the device"
+          }
+        }
+      }
+    },
+    "Non riesco a rimuovere i dati dal Portachiavi (errore %d)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't remove the data from the Keychain (error %d)."
+          }
+        }
+      }
+    },
+    "Non riesco a salvare nel Portachiavi (errore %d)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't save to the Keychain (error %d)."
+          }
+        }
+      }
+    },
+    "Non riesco ad accendere il Wi‑Fi del Mac. Accendilo dal Centro di controllo e riprova." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't turn on the Mac's Wi‑Fi. Turn it on from Control Center and try again."
+          }
+        }
+      }
+    },
+    "Non risposta su questo Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not answered on this Mac"
+          }
+        }
+      }
+    },
+    "Non sono riuscito a confermare la rimozione. Il Mac ritenterà alla prossima apertura." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't confirm the removal. The Mac will try again next time it opens."
+          }
+        }
+      }
+    },
+    "Non trovato nelle vicinanze" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not found nearby"
+          }
+        }
+      }
+    },
+    "Non trovo la rete del telefono." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can't find the phone's network."
+          }
+        }
+      }
+    },
+    "Non è stato possibile salvarla." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It couldn't be saved."
+          }
+        }
+      }
+    },
+    "Notifiche" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notifications"
+          }
+        }
+      }
+    },
+    "Novità" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What's New"
+          }
+        }
+      }
+    },
+    "Numero sconosciuto" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unknown number"
+          }
+        }
+      }
+    },
+    "Per usarla come webcam installa OBS (gratuito) e avvia una volta la sua fotocamera virtuale." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To use it as a webcam, install OBS (free) and start its virtual camera once."
+          }
+        }
+      }
+    },
+    "Per usarla come webcam: in OBS premi una volta \"Avvia fotocamera virtuale\", poi chiudi OBS." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To use it as a webcam: in OBS click \"Start Virtual Camera\" once, then quit OBS."
+          }
+        }
+      }
+    },
+    "Preparo l'accesso…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparing sign-in…"
+          }
+        }
+      }
+    },
+    "Presto" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Soon"
+          }
+        }
+      }
+    },
+    "Profilo non valido." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid profile."
+          }
+        }
+      }
+    },
+    "Pronto a ricevere chiamate" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ready for calls"
+          }
+        }
+      }
+    },
+    "Pronto: le chiamate in arrivo squillano anche su questo Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ready: incoming calls ring on this Mac too."
+          }
+        }
+      }
+    },
+    "Può volerci qualche secondo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This can take a few seconds."
+          }
+        }
+      }
+    },
+    "Quando il Mac inizia a riprodurre audio, le Buds passano al Mac. Il telefono le riprende quando riparte lì." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When the Mac starts playing audio, the Buds switch to the Mac. The phone takes them back when it plays again."
+          }
+        }
+      }
+    },
+    "Quello che usano Multi Control, File e le altre funzioni quando non scegli un dispositivo. Se non è collegato si usa il primo collegato, prima i telefoni." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The one Multi Control, Files and the other features use when you don't pick a device. If it isn't connected, the first connected one is used, phones first."
+          }
+        }
+      }
+    },
+    "Questa build non include la webcam di sistema: serve una firma Apple Developer. Intanto usa l'anteprima." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This build doesn't include the system webcam: it needs an Apple Developer signature. Use the preview for now."
+          }
+        }
+      }
+    },
+    "Questa copia dell'app non ha l'audio delle chiamate." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This copy of the app doesn't have call audio."
+          }
+        }
+      }
+    },
+    "Queste cuffie non hanno il controllo Galaxy Buds." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These earbuds don't have Galaxy Buds controls."
+          }
+        }
+      }
+    },
+    "Questo Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac"
+          }
+        }
+      }
+    },
+    "Questo Mac non ha un'interfaccia Wi‑Fi disponibile." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac has no Wi‑Fi interface available."
+          }
+        }
+      }
+    },
+    "Questo Mac non supporta il Bluetooth necessario." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac doesn't support the Bluetooth features needed."
+          }
+        }
+      }
+    },
+    "RTSP chiuso." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RTSP closed."
+          }
+        }
+      }
+    },
+    "Recenti" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recent"
+          }
+        }
+      }
+    },
+    "Registra anche ogni pacchetto scambiato con telefoni e tablet e lo stato delle Buds. Molte più righe: utile per i problemi di collegamento." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also logs every packet exchanged with phones and tablets and the Buds' state. Many more lines: useful for connection problems."
+          }
+        }
+      }
+    },
+    "Registrazione SIP riuscita (scadenza %lld s, GRUU: %@)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SIP registration succeeded (expires in %lld s, GRUU: %@)."
+          }
+        }
+      }
+    },
+    "Registrazione rimossa." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Registration removed."
+          }
+        }
+      }
+    },
+    "Resta collegato a Samsung: le chiamate in arrivo sul telefono squillano anche qui e puoi rispondere dal Mac. Il Mac non chiama mai da solo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stays connected to Samsung: calls coming in on the phone ring here too and you can answer from the Mac. The Mac never places calls by itself."
+          }
+        }
+      }
+    },
+    "Restano solo finché Galaxy Connect è aperto. Quello che copi sul Mac da un gestore di password non compare mai." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kept only while Galaxy Connect is open. What you copy on the Mac from a password manager never shows up."
+          }
+        }
+      }
+    },
+    "Riaggancia" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hang Up"
+          }
+        }
+      }
+    },
+    "Riattiva microfono" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unmute"
+          }
+        }
+      }
+    },
+    "Riavvia ora" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart Now"
+          }
+        }
+      }
+    },
+    "Ricerca dei servizi delle Buds non riuscita." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't find the Buds' services."
+          }
+        }
+      }
+    },
+    "Ricevi le chiamate su questo Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Receive calls on this Mac"
+          }
+        }
+      }
+    },
+    "Ricevuto dal server: %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Received from the server: %@."
+          }
+        }
+      }
+    },
+    "Ricezione TCP: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TCP receive: %@"
+          }
+        }
+      }
+    },
+    "Rifiuta" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Decline"
+          }
+        }
+      }
+    },
+    "Rilascia per scollegarlo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Release to disconnect it."
+          }
+        }
+      }
+    },
+    "Rimuovo solo questo Mac dai dispositivi per le chiamate…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removing only this Mac from the calling devices…"
+          }
+        }
+      }
+    },
+    "Rimuovo una registrazione rimasta da un'esecuzione precedente…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removing a registration left over from a previous run…"
+          }
+        }
+      }
+    },
+    "Riporta interruttori e preferenze ai valori iniziali. Account e dispositivi restano." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puts switches and preferences back to their defaults. Account and devices stay."
+          }
+        }
+      }
+    },
+    "Ripristina" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset"
+          }
+        }
+      }
+    },
+    "Ripristina le impostazioni" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset settings"
+          }
+        }
+      }
+    },
+    "Ripristinare le impostazioni?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset settings?"
+          }
+        }
+      }
+    },
+    "Ripristina…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset…"
+          }
+        }
+      }
+    },
+    "Rispondi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Answer"
+          }
+        }
+      }
+    },
+    "Risposta su questo Mac · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Answered on this Mac · %@"
+          }
+        }
+      }
+    },
+    "Salvata in Download (%@)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved in Downloads (%@)."
+          }
+        }
+      }
+    },
+    "Sblocca il Portachiavi per usare Galaxy Connect (errore %d)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unlock the Keychain to use Galaxy Connect (error %d)."
+          }
+        }
+      }
+    },
+    "Scansiona documento" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scan Document"
+          }
+        }
+      }
+    },
+    "Scansione da %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scan from %@"
+          }
+        }
+      }
+    },
+    "Scarica" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download"
+          }
+        }
+      }
+    },
+    "Scarica OBS" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download OBS"
+          }
+        }
+      }
+    },
+    "Scarico Galaxy Connect %@… %lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloading Galaxy Connect %@… %lld%%"
+          }
+        }
+      }
+    },
+    "Scatta foto" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Take Photo"
+          }
+        }
+      }
+    },
+    "Scegli \"%@\" nelle app video" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose \"%@\" in video apps"
+          }
+        }
+      }
+    },
+    "Schermo virtuale non trovato da ScreenCaptureKit." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ScreenCaptureKit didn't find the virtual display."
+          }
+        }
+      }
+    },
+    "Scollega file" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnect Files"
+          }
+        }
+      }
+    },
+    "Scollegato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnected."
+          }
+        }
+      }
+    },
+    "Scrittura Bluetooth non riuscita." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth write failed."
+          }
+        }
+      }
+    },
+    "Scuro" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dark"
+          }
+        }
+      }
+    },
+    "Se macOS chiede la password del Portachiavi, consenti l'accesso a Galaxy Connect." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If macOS asks for the Keychain password, allow Galaxy Connect access."
+          }
+        }
+      }
+    },
+    "Se è spento, Galaxy Connect parte solo nella barra dei menu." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When off, Galaxy Connect starts only in the menu bar."
+          }
+        }
+      }
+    },
+    "Secondo schermo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Second Screen"
+          }
+        }
+      }
+    },
+    "Secondo schermo: collega il cavo USB" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Second Screen: connect the USB cable"
+          }
+        }
+      }
+    },
+    "Senza la posizione macOS non permette di cercare la rete del telefono." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Without Location, macOS doesn't allow looking for the phone's network."
+          }
+        }
+      }
+    },
+    "Serve per riconoscere i tuoi dispositivi Galaxy. La password la inserisci solo sulla pagina di Samsung." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It's needed to recognize your Galaxy devices. You enter your password only on Samsung's page."
+          }
+        }
+      }
+    },
+    "Sistema" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System"
+          }
+        }
+      }
+    },
+    "Sistema segue la lingua di macOS." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System follows macOS's language."
+          }
+        }
+      }
+    },
+    "Solo errori" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Errors only"
+          }
+        }
+      }
+    },
+    "Sottoscrizioni: %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subscriptions: %@."
+          }
+        }
+      }
+    },
+    "Spingi il puntatore oltre il bordo destro dello schermo. Esc tre volte per tornare al Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push the pointer past the right edge of the screen. Press Esc three times to come back to the Mac."
+          }
+        }
+      }
+    },
+    "Sposta Galaxy Connect in Applicazioni per installare la fotocamera." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move Galaxy Connect to Applications to install the camera."
+          }
+        }
+      }
+    },
+    "Sposta un dispositivo collegato dentro il cerchio per cambiargli posto." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move a connected device inside the circle to change its place."
+          }
+        }
+      }
+    },
+    "Sposto l'audio sul Mac…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Moving audio to the Mac…"
+          }
+        }
+      }
+    },
+    "Squilla anche qui: rispondi sul telefono" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ringing here too: answer on the phone"
+          }
+        }
+      }
+    },
+    "Squilla anche sul telefono" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also ringing on the phone"
+          }
+        }
+      }
+    },
+    "Sta squillando" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ringing"
+          }
+        }
+      }
+    },
+    "Stai controllando %@. Esc tre volte per tornare al Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You're controlling %@. Press Esc three times to come back to the Mac."
+          }
+        }
+      }
+    },
+    "Su questo Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On this Mac"
+          }
+        }
+      }
+    },
+    "Sulla linea adesso" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On the line now"
+          }
+        }
+      }
+    },
+    "Svuota" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear"
+          }
+        }
+      }
+    },
+    "TCP in attesa: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TCP waiting: %@"
+          }
+        }
+      }
+    },
+    "Telefono" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phone"
+          }
+        }
+      }
+    },
+    "Telefono trovato, mi collego…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phone found, connecting…"
+          }
+        }
+      }
+    },
+    "Tema" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Theme"
+          }
+        }
+      }
+    },
+    "Testo da %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text from %@"
+          }
+        }
+      }
+    },
+    "Trascina un dispositivo sul cerchio per avviare Multi Control." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drag a device onto the circle to start Multi Control."
+          }
+        }
+      }
+    },
+    "Trascina un dispositivo sul cerchio per connetterlo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drag a device onto the circle to connect it."
+          }
+        }
+      }
+    },
+    "Trascinalo fuori dal cerchio per scollegarlo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drag it out of the circle to disconnect it."
+          }
+        }
+      }
+    },
+    "Trascinalo sul cerchio per collegarlo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drag it onto the circle to connect it"
+          }
+        }
+      }
+    },
+    "Trasferimento dell'immagine scaduto." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The image transfer timed out."
+          }
+        }
+      }
+    },
+    "Tutti i dispositivi sono collegati." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All devices are connected."
+          }
+        }
+      }
+    },
+    "Tutto" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All"
+          }
+        }
+      }
+    },
+    "Usa %@ come schermo del Mac, con un cavo USB" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use %@ as a display for the Mac, with a USB cable"
+          }
+        }
+      }
+    },
+    "Usa hotspot" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use Hotspot"
+          }
+        }
+      }
+    },
+    "Usa la connessione di %@, senza password" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use %@'s connection, no password needed"
+          }
+        }
+      }
+    },
+    "Usa la fotocamera di %@ come webcam" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use %@'s camera as a webcam"
+          }
+        }
+      }
+    },
+    "Usa sul Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use on Mac"
+          }
+        }
+      }
+    },
+    "Uscire dall'account Samsung?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign out of your Samsung account?"
+          }
+        }
+      }
+    },
+    "Vai a Generale" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Go to General"
+          }
+        }
+      }
+    },
+    "Verifico l'account…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifying account…"
+          }
+        }
+      }
+    },
+    "Verrà avviato Multi Control." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Multi Control will start."
+          }
+        }
+      }
+    },
+    "Versione" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Version"
+          }
+        }
+      }
+    },
+    "Webcam installata: attiva Condivisione fotocamera." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Webcam installed: turn on Camera Share."
+          }
+        }
+      }
+    },
+    "adesso" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "now"
+          }
+        }
+      }
+    },
+    "connessione chiusa" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "connection closed"
+          }
+        }
+      }
+    },
+    "il telefono non ha risposto (controlla la richiesta sul telefono)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the phone didn't respond (check the request on the phone)"
+          }
+        }
+      }
+    },
+    "macOS ha raggiunto il limite di connessioni Bluetooth." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS reached its Bluetooth connection limit."
+          }
+        }
+      }
+    },
+    "macOS non ha aperto la pagina di accesso Samsung." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS didn't open the Samsung sign-in page."
+          }
+        }
+      }
+    },
+    "macOS non ha creato lo schermo virtuale." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS didn't create the virtual display."
+          }
+        }
+      }
+    },
+    "macOS non ha permesso di cambiare l'avvio automatico. Controlla Impostazioni di Sistema > Generali > Elementi login." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS didn't allow changing the login item. Check System Settings > General > Login Items."
+          }
+        }
+      }
+    },
+    "macOS non ha permesso di catturare mouse e tastiera (Accessibilità)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS didn't allow capturing the mouse and keyboard (Accessibility)."
+          }
+        }
+      }
+    },
+    "macOS non ha selezionato le Buds come uscita audio." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS didn't select the Buds as the audio output."
+          }
+        }
+      }
+    },
+    "macOS non è riuscito a collegarsi alla rete del telefono. Riprova tra qualche secondo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS couldn't join the phone's network. Try again in a few seconds."
+          }
+        }
+      }
+    },
+    "macOS non è riuscito a montare i file del telefono (%d)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS couldn't mount the phone's files (%d)."
+          }
+        }
+      }
+    },
+    "richiesta sostituita" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "request replaced"
+          }
+        }
+      }
+    },
+    "È disponibile Galaxy Connect %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect %@ is available."
+          }
+        }
+      }
+    },
+    "È disponibile Galaxy Connect %@. Galaxy Connect non può scrivere nella cartella dell'app: scaricalo da GitHub." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect %@ is available. Galaxy Connect can't write to the app's folder: download it from GitHub."
+          }
+        }
+      }
+    },
+    "È disponibile Galaxy Connect %@. Questa copia è compilata dal codice sorgente: aggiornala da lì o scarica la release." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect %@ is available. This copy is built from source: update it from there or download the release."
+          }
+        }
+      }
+    },
+    "È disponibile Galaxy Connect %@. Scaricalo da GitHub." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect %@ is available. Download it from GitHub."
+          }
+        }
+      }
+    },
+    "È negli appunti: incollala con ⌘V." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It's in the clipboard: paste it with ⌘V."
+          }
+        }
+      }
+    },
+    "È negli appunti: incollalo con ⌘V." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It's in the clipboard: paste it with ⌘V."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

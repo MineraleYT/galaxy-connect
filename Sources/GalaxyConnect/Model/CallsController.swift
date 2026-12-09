@@ -103,8 +103,8 @@ final class CallsController {
             }
             guard call.isRinging else { return } // answered elsewhere while the permission prompt was open
             do {
-                guard CallMedia.isAvailable else { throw GalaxyError.rejected("Questa copia dell'app non ha l'audio delle chiamate.") }
-                guard let ip = Self.localIPv4() else { throw GalaxyError.rejected("Nessuna rete locale per l'audio della chiamata.") }
+                guard CallMedia.isAvailable else { throw GalaxyError.rejected(String(localized: "Questa copia dell'app non ha l'audio delle chiamate.")) }
+                guard let ip = Self.localIPv4() else { throw GalaxyError.rejected(String(localized: "Nessuna rete locale per l'audio della chiamata.")) }
                 let socket = try UDPSocket(queue: mediaQueue)
                 self.socket = socket
                 muted = false

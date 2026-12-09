@@ -49,6 +49,7 @@ extension Notification.Name {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         ThemeSwitcher.applySaved()
+        _ = AppLanguage.atLaunch
         DebugLog.shared.start()
         Updater.shared.start()
         guard UserDefaults.standard.object(forKey: Prefs.openWindowAtLaunch) as? Bool ?? true else {

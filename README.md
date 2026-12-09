@@ -37,14 +37,15 @@ screen, phone camera as webcam and Galaxy Buds. Written from scratch in Swift an
 3. Sign in with your Samsung account under **General**. Phones and tablets on the
    same account connect by themselves over Bluetooth when they are nearby.
 
-Requires macOS 15 or later.
+Requires macOS 15 or later. The app is in English and Italian: it follows the system
+language, or pick one under **General > Language**.
 
 ### Updates
 
 From the release after 0.1.0-beta, the app checks GitHub for a new release at launch and every six hours,
-and **Informazioni** shows the installed version. **Installa** downloads the new disk image,
+and **About** shows the installed version. **Install** downloads the new disk image,
 checks its checksum and signature, and the new version replaces the old one when you
-press **Riavvia ora** or quit the app. Builds made from source only say that an update exists.
+press **Restart Now** or quit the app. Builds made from source only say that an update exists.
 
 ### Second screen (beta)
 
@@ -65,6 +66,11 @@ swift test                 # protocol tests (also run on Linux)
 bash scripts/build-app.sh  # creates dist/Galaxy Connect.app
 ```
 
+The interface is written in Italian, the source language; English lives in
+`Sources/GalaxyConnect/Resources/Localizable.xcstrings`. After changing text in
+the app, run `python3 -I scripts/update-strings.py` to add new strings to the
+catalog (and drop unused ones), then translate the ones it lists.
+
 Camera share shows the phone's camera as a system webcam ("Fotocamera Galaxy")
 through a CoreMediaIO camera extension. macOS installs it only from an app in
 /Applications signed by a team allowed to install system extensions (SIP stays
@@ -79,14 +85,14 @@ and press "Start Virtual Camera" once), or shows a preview window.
 
 ### Debug
 
-Turn on **Debug mode** in Informazioni to see the app's log live, then copy or
+Turn on **Debug mode** in General to see the app's log live, then copy or
 export it. To start with it on and the log printed in Terminal:
 
 ```sh
 GALAXY_CONNECT_DEBUG=1 "dist/Galaxy Connect.app/Contents/MacOS/GalaxyConnect"
 ```
 
-Use `GALAXY_CONNECT_DEBUG=2` (or **Detailed log** in Informazioni) to also log
+Use `GALAXY_CONNECT_DEBUG=2` (or **Verbose log** in General) to also log
 every packet exchanged with phones and tablets.
 
 The same messages are in the system log:

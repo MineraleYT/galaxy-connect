@@ -61,6 +61,8 @@ targets.append(
         name: "GalaxyConnect",
         dependencies: ["GalaxyCore", "CVirtualDisplay"],
         exclude: ["Research/README.md"],
+        // Italian is the source language; scripts/update-strings.py keeps the catalog in sync.
+        resources: [.process("Resources/Localizable.xcstrings"), .process("Resources/InfoPlist.xcstrings")],
         swiftSettings: [.swiftLanguageMode(.v5)]
     )
 )
@@ -72,6 +74,7 @@ products.append(.executable(name: "GalaxyCamera", targets: ["GalaxyCamera"]))
 
 let package = Package(
     name: "GalaxyConnect",
+    defaultLocalization: "it",
     platforms: [.macOS(.v15)],
     products: products,
     dependencies: [

@@ -14,7 +14,7 @@ final class SIPTLSTransport: SIPTransport, @unchecked Sendable {
               let raw = endpoint.port, let port = UInt16(exactly: raw), port > 0,
               endpoint.user == nil, endpoint.password == nil, endpoint.path.isEmpty,
               endpoint.query == nil, endpoint.fragment == nil, let nwPort = NWEndpoint.Port(rawValue: port) else {
-            throw GalaxyError.malformed("Indirizzo del server chiamate non valido.")
+            throw GalaxyError.malformed(String(localized: "Indirizzo del server chiamate non valido."))
         }
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
@@ -31,7 +31,7 @@ final class SIPTLSTransport: SIPTransport, @unchecked Sendable {
                     switch state {
                     case .ready: if finished.set() { pending.resume() }
                     case .failed(let error): if finished.set() { pending.resume(throwing: error) }
-                    case .cancelled: if finished.set() { pending.resume(throwing: GalaxyError.rejected("Connessione alle chiamate chiusa.")) }
+                    case .cancelled: if finished.set() { pending.resume(throwing: GalaxyError.rejected(String(localized: "Connessione alle chiamate chiusa."))) }
                     default: break
                     }
                 }
@@ -59,7 +59,7 @@ final class SIPTLSTransport: SIPTransport, @unchecked Sendable {
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, error in
                     if let error { pending.resume(throwing: error) }
                     else if let data, !data.isEmpty { pending.resume(returning: data) }
-                    else { pending.resume(throwing: GalaxyError.rejected("Il server delle chiamate ha chiuso la connessione.")) }
+                    else { pending.resume(throwing: GalaxyError.rejected(String(localized: "Il server delle chiamate ha chiuso la connessione."))) }
                 }
             }
             try stream.append(data)

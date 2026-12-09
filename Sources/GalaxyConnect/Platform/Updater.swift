@@ -121,8 +121,8 @@ final class Updater {
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
                 guard code == 200 else {
                     throw UpdateError(code == 403 || code == 429
-                                      ? "GitHub ha limitato le richieste: riprova tra un po'."
-                                      : "GitHub ha risposto con l'errore \(code).")
+                                      ? String(localized: "GitHub ha limitato le richieste: riprova tra un po'.")
+                                      : String(localized: "GitHub ha risposto con l'errore \(code)."))
                 }
                 let offer = try UpdateFeed.newest(in: data, newerThan: currentVersion)
                 lastCheck = Date()
@@ -147,8 +147,8 @@ final class Updater {
         let key = "update.notifiedVersion"
         guard UserDefaults.standard.string(forKey: key) != offer.version.description else { return }
         UserDefaults.standard.set(offer.version.description, forKey: key)
-        Notifier.post(title: "Aggiornamento disponibile",
-                      body: "Galaxy Connect \(offer.version.description) è disponibile. Installalo da Informazioni.")
+        Notifier.post(title: String(localized: "Aggiornamento disponibile"),
+                      body: String(localized: "Galaxy Connect \(offer.version.description) è disponibile. Installalo da Informazioni."))
     }
 
     /// Forgets an error, so the row goes back to the check button.
@@ -188,9 +188,9 @@ final class Updater {
         defer { observation?.invalidate() }
         let file: URL = try await withCheckedThrowingContinuation { continuation in
             let task = URLSession.shared.downloadTask(with: download.url) { location, response, error in
-                if let error { return continuation.resume(throwing: UpdateError("Download non riuscito: \(error.localizedDescription)")) }
+                if let error { return continuation.resume(throwing: UpdateError(String(localized: "Download non riuscito: \(error.localizedDescription)"))) }
                 guard let location, (response as? HTTPURLResponse)?.statusCode == 200 else {
-                    return continuation.resume(throwing: UpdateError("Download non riuscito: risposta inattesa da GitHub."))
+                    return continuation.resume(throwing: UpdateError(String(localized: "Download non riuscito: risposta inattesa da GitHub.")))
                 }
                 do {
                     try FileManager.default.moveItem(at: location, to: destination)
@@ -211,7 +211,7 @@ final class Updater {
         }
         let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? -1
         guard size == download.size, try Self.sha256(of: file) == download.sha256 else {
-            throw UpdateError("L'aggiornamento scaricato è danneggiato e non è stato installato.")
+            throw UpdateError(String(localized: "L'aggiornamento scaricato è danneggiato e non è stato installato."))
         }
         return file
     }
@@ -230,20 +230,20 @@ final class Updater {
         let attach = await Self.run("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount.path, dmg.path], timeout: 120)
         guard attach.ok else {
             _ = await Self.run("/usr/bin/hdiutil", ["detach", mount.path, "-force"], timeout: 30)
-            throw UpdateError("Impossibile aprire l'immagine disco scaricata: \(attach.output)")
+            throw UpdateError(String(localized: "Impossibile aprire l'immagine disco scaricata: \(attach.output)"))
         }
         do {
             let app = mount.appendingPathComponent("Galaxy Connect.app")
             guard Bundle(url: app)?.bundleIdentifier == Self.bundleIdentifier else {
-                throw UpdateError("L'immagine disco scaricata non contiene Galaxy Connect.")
+                throw UpdateError(String(localized: "L'immagine disco scaricata non contiene Galaxy Connect."))
             }
             let verify = await Self.run("/usr/bin/codesign",
                                         ["--verify", "--deep", "--strict", "-R=identifier \"\(Self.bundleIdentifier)\"", app.path], timeout: 120)
-            guard verify.ok else { throw UpdateError("La firma del Galaxy Connect scaricato non è valida: \(verify.output)") }
+            guard verify.ok else { throw UpdateError(String(localized: "La firma del Galaxy Connect scaricato non è valida: \(verify.output)")) }
             try? FileManager.default.removeItem(at: newBundleURL)
             let copy = await Self.run("/usr/bin/ditto", [app.path, newBundleURL.path], timeout: 300)
             guard copy.ok, FileManager.default.fileExists(atPath: newBundleURL.appendingPathComponent("Contents/Info.plist").path) else {
-                throw UpdateError("Impossibile copiare l'aggiornamento accanto all'app: \(copy.output)")
+                throw UpdateError(String(localized: "Impossibile copiare l'aggiornamento accanto all'app: \(copy.output)"))
             }
             _ = await Self.run("/usr/bin/xattr", ["-cr", newBundleURL.path], timeout: 60)
         } catch {
@@ -263,6 +263,21 @@ final class Updater {
     func restart() {
         guard case .ready = status else { return }
         restartAfterQuit = true
+        NSApp.terminate(nil)
+    }
+
+    /// Quits and opens the app again, e.g. for a new language. With an update ready, the new version opens.
+    func relaunch() {
+        if case .ready = status { return restart() }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", #"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; open "$2""#, "galaxy-relaunch",
+                             String(ProcessInfo.processInfo.processIdentifier), bundleURL.path]
+        do {
+            try process.run()
+        } catch {
+            Self.log.error("Could not start the relaunch script: \(error.localizedDescription, privacy: .public)")
+        }
         NSApp.terminate(nil)
     }
 

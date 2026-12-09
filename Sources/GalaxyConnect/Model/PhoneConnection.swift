@@ -182,7 +182,7 @@ final class PhoneConnection {
             }
         }
         self.transport = transport
-        onState?(.searching("Cerco il telefono…"))
+        onState?(.searching(String(localized: "Cerco il telefono…")))
         transport.start()
     }
 
@@ -554,7 +554,7 @@ final class PhoneConnection {
         pending?.resume(returning: false)
         let waiters = featureWaiters
         featureWaiters = [:]
-        waiters.values.forEach { $0.resume(returning: .refused("connessione chiusa")) }
+        waiters.values.forEach { $0.resume(returning: .refused(String(localized: "connessione chiusa"))) }
         pasteboardTimer?.invalidate()
         pasteboardTimer = nil
         keepAliveTimer?.invalidate()
@@ -619,14 +619,14 @@ final class PhoneConnection {
         }
         listener.start(queue: .main)
         for _ in 0..<50 where listener.port == nil { try await Task.sleep(for: .milliseconds(100)) }
-        guard let port = listener.port?.rawValue else { throw GalaxyError.rejected("Nessuna porta per il canale di comando.") }
+        guard let port = listener.port?.rawValue else { throw GalaxyError.rejected(String(localized: "Nessuna porta per il canale di comando.")) }
         return port
     }
 
     /// Asks the phone to open an SDK feature (Storage Share = 10, Multi Control = 1).
     /// Returns where to connect and the app key for its handshake.
     func startFeature(appID: UInt8) async throws -> (ip: String, port: UInt16, keys: [Data]) {
-        guard let bleKey = session?.sessionKey else { throw GalaxyError.rejected("Il telefono non è collegato.") }
+        guard let bleKey = session?.sessionKey else { throw GalaxyError.rejected(String(localized: "Il telefono non è collegato.")) }
         // The app key derives from a command key; try the Wi-Fi link's first, then Bluetooth's.
         let keys = try [readyWifi?.sessionKey, bleKey].compactMap { $0 }.map { try FeatureProtocol.appKey(sessionKey: $0, appID: appID) }
         // Samsung's own client always offers an SDK listener port; the phone refuses PT 0 for some features.
@@ -634,13 +634,13 @@ final class PhoneConnection {
         let request = try FeatureProtocol.request(appID: appID, local: profile.localAddress, networks: advertisedNetworks(),
                                                   sdkPort: sdkPort, commandPort: try await commandPort())
         let reply = await withCheckedContinuation { (continuation: CheckedContinuation<FeatureProtocol.Reply, Never>) in
-            featureWaiters[appID]?.resume(returning: .refused("richiesta sostituita"))
+            featureWaiters[appID]?.resume(returning: .refused(String(localized: "richiesta sostituita")))
             featureWaiters[appID] = continuation
             send(.sdkClient, request)
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(45))
                 guard let self, let waiter = self.featureWaiters.removeValue(forKey: appID) else { return }
-                waiter.resume(returning: .refused("il telefono non ha risposto (controlla la richiesta sul telefono)"))
+                waiter.resume(returning: .refused(String(localized: "il telefono non ha risposto (controlla la richiesta sul telefono)")))
             }
         }
         switch reply {
@@ -673,7 +673,7 @@ final class PhoneConnection {
         }
         listener.start(queue: .main)
         for _ in 0..<50 where listener.port == nil { try await Task.sleep(for: .milliseconds(100)) }
-        guard let port = listener.port?.rawValue else { throw GalaxyError.rejected("Nessuna porta per la funzione.") }
+        guard let port = listener.port?.rawValue else { throw GalaxyError.rejected(String(localized: "Nessuna porta per la funzione.")) }
         return port
     }
 

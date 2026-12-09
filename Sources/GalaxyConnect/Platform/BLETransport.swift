@@ -57,7 +57,7 @@ final class BLETransport: NSObject {
         flush()
     }
 
-    func close(_ reason: String = "Connessione chiusa.") {
+    func close(_ reason: String = String(localized: "Connessione chiusa.")) {
         guard !closed else { return }
         closed = true
         statsTimer?.invalidate()
@@ -85,7 +85,7 @@ final class BLETransport: NSObject {
             let written = outgoing.withUnsafeBytes { buffer in
                 stream.write(buffer.bindMemory(to: UInt8.self).baseAddress!, maxLength: buffer.count)
             }
-            if written < 0 { close("Scrittura Bluetooth non riuscita."); return }
+            if written < 0 { close(String(localized: "Scrittura Bluetooth non riuscita.")); return }
             if written == 0 { return }
             outgoing.removeFirst(written)
         }
@@ -95,14 +95,14 @@ final class BLETransport: NSObject {
         var buffer = [UInt8](repeating: 0, count: 16_384)
         while stream.hasBytesAvailable {
             let count = stream.read(&buffer, maxLength: buffer.count)
-            if count < 0 { close("Lettura Bluetooth non riuscita."); return }
+            if count < 0 { close(String(localized: "Lettura Bluetooth non riuscita.")); return }
             if count == 0 { break }
             reader.append(Data(buffer.prefix(count)))
         }
         do {
             while let frame = try reader.next() { onEvent?(.frame(frame)) }
         } catch {
-            close("Il telefono ha inviato dati non validi.")
+            close(String(localized: "Il telefono ha inviato dati non validi."))
         }
     }
 }
@@ -113,16 +113,16 @@ extension BLETransport: CBCentralManagerDelegate {
         Log.link.info("Bluetooth state \(central.state.rawValue, privacy: .public)")
         switch central.state {
         case .poweredOn:
-            onEvent?(.state("Cerco il telefono…"))
+            onEvent?(.state(String(localized: "Cerco il telefono…")))
             central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
         case .poweredOff:
             // A powered-off radio drops the link; start over once it is back.
-            if peripheral != nil { close("Il Bluetooth è spento."); return }
-            onEvent?(.state("Il Bluetooth è spento."))
+            if peripheral != nil { close(String(localized: "Il Bluetooth è spento.")); return }
+            onEvent?(.state(String(localized: "Il Bluetooth è spento.")))
         case .unauthorized:
-            close("Consenti il Bluetooth a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Bluetooth.")
+            close(String(localized: "Consenti il Bluetooth a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Bluetooth."))
         case .unsupported:
-            close("Questo Mac non supporta il Bluetooth necessario.")
+            close(String(localized: "Questo Mac non supporta il Bluetooth necessario."))
         default:
             break
         }
@@ -152,7 +152,7 @@ extension BLETransport: CBCentralManagerDelegate {
         self.peripheral = peripheral
         self.psm = CBL2CAPPSM(psm)
         peripheral.delegate = self
-        onEvent?(.state("Telefono trovato, mi collego…"))
+        onEvent?(.state(String(localized: "Telefono trovato, mi collego…")))
         central.connect(peripheral)
     }
 
@@ -163,14 +163,14 @@ extension BLETransport: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         if let error = error as? CBError, error.code == .connectionLimitReached {
-            close("macOS ha raggiunto il limite di connessioni Bluetooth.")
+            close(String(localized: "macOS ha raggiunto il limite di connessioni Bluetooth."))
         } else {
-            close("Collegamento Bluetooth non riuscito.")
+            close(String(localized: "Collegamento Bluetooth non riuscito."))
         }
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        close("Il telefono si è disconnesso.")
+        close(String(localized: "Il telefono si è disconnesso."))
     }
 }
 
@@ -178,7 +178,7 @@ extension BLETransport: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didOpen channel: CBL2CAPChannel?, error: Error?) {
         guard let channel, error == nil else {
             Log.link.error("L2CAP open failed: \(String(describing: error), privacy: .public)")
-            close("Il telefono non ha aperto il canale.")
+            close(String(localized: "Il telefono non ha aperto il canale."))
             return
         }
         Log.link.info("L2CAP channel open")
@@ -195,7 +195,7 @@ extension BLETransport: CBPeripheralDelegate {
 extension BLETransport: StreamDelegate {
     func stream(_ stream: Stream, handle event: Stream.Event) {
         if event.contains(.errorOccurred) || event.contains(.endEncountered) {
-            close("Il canale Bluetooth si è chiuso.")
+            close(String(localized: "Il canale Bluetooth si è chiuso."))
             return
         }
         if event.contains(.hasSpaceAvailable) { flush() }

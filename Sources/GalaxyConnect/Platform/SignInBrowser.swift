@@ -9,7 +9,7 @@ final class SignInBrowser: NSObject, ASWebAuthenticationPresentationContextProvi
     private var session: ASWebAuthenticationSession?
 
     func open(_ url: URL) async throws -> URL {
-        guard session == nil else { throw GalaxyError.rejected("C'è già un accesso Samsung aperto.") }
+        guard session == nil else { throw GalaxyError.rejected(String(localized: "C'è già un accesso Samsung aperto.")) }
         return try await withCheckedThrowingContinuation { continuation in
             var finished = false
             let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "ms-app") { [weak self] callback, error in
@@ -22,7 +22,7 @@ final class SignInBrowser: NSObject, ASWebAuthenticationPresentationContextProvi
                     } else if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin {
                         continuation.resume(throwing: CancellationError())
                     } else {
-                        continuation.resume(throwing: GalaxyError.rejected("L'accesso Samsung non è stato completato."))
+                        continuation.resume(throwing: GalaxyError.rejected(String(localized: "L'accesso Samsung non è stato completato.")))
                     }
                 }
             }
@@ -32,7 +32,7 @@ final class SignInBrowser: NSObject, ASWebAuthenticationPresentationContextProvi
             if !session.start(), !finished {
                 finished = true
                 self.session = nil
-                continuation.resume(throwing: GalaxyError.rejected("macOS non ha aperto la pagina di accesso Samsung."))
+                continuation.resume(throwing: GalaxyError.rejected(String(localized: "macOS non ha aperto la pagina di accesso Samsung.")))
             }
         }
     }

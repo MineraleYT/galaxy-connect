@@ -76,7 +76,7 @@ final class VirtualCamera: NSObject {
     }
 
     func activate() {
-        guard Bundle.main.bundleURL.pathExtension == "app" else { install = .failed("Avvia Galaxy Connect come app."); return }
+        guard Bundle.main.bundleURL.pathExtension == "app" else { install = .failed(String(localized: "Avvia Galaxy Connect come app.")); return }
         install = .installing
         let request = OSSystemExtensionRequest.activationRequest(forExtensionWithIdentifier: Self.extensionID, queue: .main)
         request.delegate = self
