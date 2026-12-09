@@ -75,13 +75,7 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
 
       - name: Create DMG
-        run: |
-          staging="$(mktemp -d)"
-          ditto "dist/Galaxy Connect.app" "$staging/Galaxy Connect.app"
-          ln -s /Applications "$staging/Applications"
-          hdiutil create -volname "Galaxy Connect" -srcfolder "$staging" \
-            -fs HFS+ -format UDZO -ov dist/GalaxyConnect.dmg
-          hdiutil verify dist/GalaxyConnect.dmg
+        run: bash scripts/make-dmg.sh
 
       - name: Zip app
         run: cd dist && ditto -c -k --keepParent "Galaxy Connect.app" GalaxyConnect.zip
