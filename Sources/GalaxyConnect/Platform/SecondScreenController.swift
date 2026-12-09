@@ -10,10 +10,12 @@ import VideoToolbox
 /// encoded to H.264 and sent as a Miracast stream to the tablet's Second
 /// screen app.
 ///
-/// Everything goes over the USB cable, for now through adb: MS-MICE on the
-/// tablet's 127.0.0.1:7250, RTSP and touch back to us (`adb reverse`), and the
-/// video through a small relay on the tablet that turns it back into the UDP
-/// the player expects. Without the relay, video falls back to Wi-Fi.
+/// Everything goes over the USB cable, through Samsung's own USB channel
+/// (`USBTunnelLink`): MS-MICE to the tablet's 127.0.0.1:7250, RTSP and touch
+/// back to us, and the video as UDP to the player's port. When the channel
+/// does not open and adb is installed, adb carries the same connections
+/// (`adb reverse`), with the video through a small relay on the tablet that
+/// turns it back into UDP; without the relay, video falls back to Wi-Fi.
 @MainActor
 final class SecondScreenController {
     enum State: Equatable {
