@@ -21,13 +21,21 @@ extension AppModel {
         observe("storageStop") { model, _ in model.disconnectStorage() }
         observe("multiControl") { model, object in model.connectMultiControl(on: model.debugDevice(object)) }
         observe("multiControlStop") { model, _ in model.disconnectMultiControl() }
-        // Object "<kind>:<code>" (decimal key code), e.g. "phone:164"; "phone" alone only connects.
-        observe("multiControlKey") { model, object in
-            let parts = (object ?? "phone").split(separator: ":")
-            let device = model.debugDevice(parts.first.map(String.init))
-            model.debugMultiControlKey(parts.count > 1 ? UInt16(parts[1]) : nil, on: device)
-        }
         observe("hotspot") { model, _ in model.connectToHotspot() }
+        // Object "<kind>:<key>": playPause, next, previous, volumeUp, volumeDown (e.g. "phone:next").
+        observe("mediaKey") { model, object in
+            let parts = (object ?? "phone:playPause").split(separator: ":").map(String.init)
+            let key: MultiControlWire.MediaKey? = switch parts.last {
+            case "playPause": .playPause
+            case "next": .next
+            case "previous": .previous
+            case "volumeUp": .volumeUp
+            case "volumeDown": .volumeDown
+            default: nil
+            }
+            guard let key, let device = model.debugDevice(parts.first) else { return }
+            model.pressMedia(key, on: device)
+        }
         // Saves every device's resource tree under ~/Library/Logs/GalaxyConnect.
         observe("dumpResources") { model, _ in model.researchConnections.forEach { $0.requestResources() } }
         // Object "<kind>:<type>": "phone:1" photo, "phone:4" document scan, "phone:0" cancel.
