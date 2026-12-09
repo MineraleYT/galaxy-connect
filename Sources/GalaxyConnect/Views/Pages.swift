@@ -163,6 +163,9 @@ struct GeneralPage: View {
         } message: {
             Text("Appunti, Buds, notifiche, tema e cronologia tornano ai valori iniziali.")
         }
+
+        // Last, after Avanzate: only needed when something goes wrong.
+        DebugSection()
     }
 
     private func setLaunchAtLogin(_ enabled: Bool) {
@@ -580,7 +583,6 @@ struct AboutPage: View {
             .foregroundStyle(Theme.faint)
             .padding(.horizontal, 12)
 
-        DebugSection()
     }
 }
 
