@@ -46,6 +46,14 @@ import Testing
         #expect(String(decoding: buffer, as: UTF8.self) == "OPTIONS")
     }
 
+    /// A body line that is only ":" is skipped instead of crashing.
+    @Test func bareColonBodyLine() throws {
+        #expect(RTSPMessage(startLine: "RTSP/1.0 200 OK", body: ":\r\n").parameters.isEmpty)
+        var buffer = Data("SET_PARAMETER rtsp://localhost/wfd1.0 RTSP/1.0\r\nCSeq: 4\r\nContent-Length: 3\r\n\r\n:\r\n".utf8)
+        let messages = try RTSPMessage.parse(&buffer)
+        #expect(messages.count == 1 && messages[0].parameters.isEmpty)
+    }
+
     @Test func transportStream() {
         var packetizer = MPEGTSPacketizer()
         for size in [10, 165, 166, 167, 176, 183, 184, 1000, 50_000] {
