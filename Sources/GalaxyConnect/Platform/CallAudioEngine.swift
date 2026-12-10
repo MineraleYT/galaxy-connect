@@ -106,6 +106,13 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
             try startEngine(voiceProcessing: false)
         }
         running = true
+        observeConfigurationChanges()
+    }
+
+    /// The notification is tied to one engine instance, so this runs again whenever the engine is
+    /// replaced.
+    private func observeConfigurationChanges() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             self?.routeChanged()
         }
@@ -175,7 +182,27 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
         engine.inputNode.removeTap(onBus: 0)
         installTap()
         engine.prepare()
-        if !engine.isRunning { try? engine.start() }
+        guard !engine.isRunning else { return }
+        do {
+            try engine.start()
+            return
+        } catch where voiceProcessing {
+            // Same failure as at call start: the new device combination (for example Bluetooth
+            // headphones plugged in mid-call) does not accept the voice processing unit.
+            Log.calls.error("Call audio restart after a route change failed with voice processing, continuing without it: \(String(describing: error), privacy: .public)")
+        } catch {
+            Log.calls.error("Call audio restart after a route change failed, the call has no audio: \(String(describing: error), privacy: .public)")
+            return
+        }
+        teardown()
+        engine = AVAudioEngine()
+        observeConfigurationChanges()
+        do {
+            try startEngine(voiceProcessing: false)
+            Log.calls.info("Call audio restarted without voice processing after a route change")
+        } catch {
+            Log.calls.error("Call audio restart without voice processing failed, the call has no audio: \(String(describing: error), privacy: .public)")
+        }
     }
 
     private func teardown() {
