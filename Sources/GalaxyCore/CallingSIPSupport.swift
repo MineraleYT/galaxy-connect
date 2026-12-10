@@ -62,7 +62,8 @@ extension SIPMessage {
         let tail = header.split(separator: ">", maxSplits: 1, omittingEmptySubsequences: false).last.map(String.init) ?? header
         for part in tail.split(separator: ";").dropFirst(tail.hasPrefix(";") ? 0 : 1) {
             let pair = part.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            if pair[0].lowercased() == name.lowercased() {
+            guard let key = pair.first else { continue } // a bare "=" splits into nothing
+            if key.lowercased() == name.lowercased() {
                 return pair.count == 2 ? pair[1].trimmingCharacters(in: CharacterSet(charactersIn: "\"")) : ""
             }
         }

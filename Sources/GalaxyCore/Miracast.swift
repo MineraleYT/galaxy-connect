@@ -64,7 +64,8 @@ public struct RTSPMessage: Equatable, Sendable {
         var out: [String: String] = [:]
         for line in body.components(separatedBy: "\r\n") where !line.isEmpty {
             let parts = line.split(separator: ":", maxSplits: 1)
-            out[String(parts[0]).trimmingCharacters(in: .whitespaces)] =
+            guard let key = parts.first else { continue } // a bare ":" splits into nothing
+            out[String(key).trimmingCharacters(in: .whitespaces)] =
                 parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : ""
         }
         return out
