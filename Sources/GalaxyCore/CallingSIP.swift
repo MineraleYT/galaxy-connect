@@ -94,10 +94,14 @@ public struct SIPStream {
             }
             return nil
         }
-        guard end.lowerBound <= Self.maximumHeaders,
-              let text = String(data: buffer[..<end.lowerBound], encoding: .utf8) else {
+        guard end.lowerBound <= Self.maximumHeaders else {
             throw GalaxyError.malformed("Invalid calling signaling header.")
         }
+        // SIP framing is ASCII, but display names (CNAP) may arrive in Latin-1: fall back to it
+        // rather than drop the connection. Latin-1 maps every byte to one scalar, so it cannot fail.
+        let raw = buffer[..<end.lowerBound]
+        let text = String(data: raw, encoding: .utf8)
+            ?? String(String.UnicodeScalarView(raw.map { Unicode.Scalar($0) }))
         var lines = text.components(separatedBy: "\r\n")
         guard let start = lines.first, !start.isEmpty else { throw GalaxyError.malformed("Missing SIP start line.") }
         lines.removeFirst()
