@@ -196,6 +196,7 @@ struct GeneralPage: View {
                 ThemeSwitcher.applySaved()
                 AppDelegate.applyDockPreference()
                 model.defaultDeviceID = nil
+                for device in model.devices where model.phoneMediaOn(device) { model.setPhoneMedia(false, for: device) }
             }
         } message: {
             Text("Appunti, Buds, notifiche, tema e cronologia tornano ai valori iniziali.")

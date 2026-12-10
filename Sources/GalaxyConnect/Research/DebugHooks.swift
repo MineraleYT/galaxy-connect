@@ -1,5 +1,5 @@
 #if DEBUG
-import Foundation
+import AppKit
 import GalaxyCore
 
 /// Development hooks: distributed notifications that drive the app from the
@@ -33,6 +33,46 @@ extension AppModel {
             Notifier.requestPermission { _ in
                 Notifier.postIncomingCall(id: "preview", name: parts[0], number: parts.count > 1 ? parts[1] : "")
             }
+        }
+        // Object "<kind>:on" or "<kind>:off": the device panel's Media control switch.
+        observe("phoneMedia") { model, object in
+            let parts = (object ?? "phone:on").split(separator: ":").map(String.init)
+            guard let device = model.debugDevice(parts.first) else { return }
+            model.setPhoneMedia(parts.last != "off", for: device)
+        }
+        // Object "phone" or "tablet": opens that device's panel in the main window.
+        observe("showDevice") { model, object in
+            guard let device = model.debugDevice(object ?? "phone") else { return }
+            model.page = .devices
+            model.presentedDeviceID = device.id
+            NotificationCenter.default.post(name: .showMainWindow, object: nil)
+            NSApp.activate()
+        }
+        // Prints what the phone media switch shows, to stdout (start the app from Terminal).
+        observe("nowPlaying") { model, _ in
+            for device in model.devices where model.phoneMediaOn(device) {
+                let value = model.nowPlaying[device.id] ?? NowPlaying()
+                let position = value.position(at: .now).map { String(format: "%.0f", $0) } ?? "-"
+                let duration = value.duration.map { String(format: "%.0f", $0) } ?? "-"
+                print("nowPlaying \(device.kind.rawValue): state \(String(describing: model.phoneMediaState[device.id])) status \(value.status) "
+                      + "title \"\(value.title)\" artist \"\(value.artist)\" album \"\(value.album)\" \(position)/\(duration) s "
+                      + "keys error \(model.mediaKeysError ?? "none")")
+                fflush(stdout)
+            }
+        }
+        // Object "<kind>:<key>": playPause, next, previous, volumeUp, volumeDown (e.g. "phone:next").
+        observe("mediaKey") { model, object in
+            let parts = (object ?? "phone:playPause").split(separator: ":").map(String.init)
+            let key: MultiControlWire.MediaKey? = switch parts.last {
+            case "playPause": .playPause
+            case "next": .next
+            case "previous": .previous
+            case "volumeUp": .volumeUp
+            case "volumeDown": .volumeDown
+            default: nil
+            }
+            guard let key, let device = model.debugDevice(parts.first) else { return }
+            model.pressMedia(key, on: device)
         }
         // Saves every device's resource tree under ~/Library/Logs/GalaxyConnect.
         observe("dumpResources") { model, _ in model.researchConnections.forEach { $0.requestResources() } }

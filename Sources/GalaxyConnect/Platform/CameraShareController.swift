@@ -31,25 +31,40 @@ final class CameraShareController {
     private var wantsStream = false
     private var stream: CameraStream?
     private var rtsp: RTSPClient?
+    /// Bumped by every `connect` and `disconnect`: a start that the phone
+    /// answers after the camera was turned off here is dropped.
+    private var attempt = 0
 
     func connect(using phone: PhoneConnection) {
         guard connection == nil else { return }
         state = .connecting
+        attempt += 1
+        let current = attempt
         Task { [self] in
             do {
                 let (ip, port, keys) = try await phone.startFeature(appID: CameraShare.appID)
+                guard attempt == current else {
+                    Log.camera.info("Camera share: start answered after it was cancelled, dropped")
+                    return
+                }
                 let connection = FeatureConnection(ip: ip, port: port, keys: keys)
                 phoneIP = ip
-                connection.onReady = { [weak self] in
-                    guard let self else { return }
+                connection.onReady = { [weak self, weak connection] in
+                    guard let self, self.owns(connection) else { return }
                     Log.camera.info("Camera share session ready")
                     self.state = .ready
                     if self.wantsStream { self.requestStream() }
                 }
-                connection.onData = { [weak self] data in self?.receive(data) }
-                connection.onStreamCommand = { [weak self] data in self?.receiveStreamCommand(data) }
-                connection.onClose = { [weak self] reason in
-                    guard let self else { return }
+                connection.onData = { [weak self, weak connection] data in
+                    guard let self, self.owns(connection) else { return }
+                    self.receive(data)
+                }
+                connection.onStreamCommand = { [weak self, weak connection] data in
+                    guard let self, self.owns(connection) else { return }
+                    self.receiveStreamCommand(data)
+                }
+                connection.onClose = { [weak self, weak connection] reason in
+                    guard let self, self.owns(connection) else { return }
                     Log.camera.info("Camera share session closed: \(reason, privacy: .public)")
                     self.teardownStream()
                     self.connection = nil
@@ -58,9 +73,15 @@ final class CameraShareController {
                 self.connection = connection
                 connection.start()
             } catch {
+                guard attempt == current else { return }
                 state = .failed(String(describing: error))
             }
         }
+    }
+
+    /// Whether `connection` is still the controller's, not one replaced or closed since.
+    private func owns(_ connection: FeatureConnection?) -> Bool {
+        connection != nil && connection === self.connection
     }
 
     /// Ask the phone to start its camera (an app opened the webcam, or the preview).
@@ -78,6 +99,7 @@ final class CameraShareController {
     }
 
     func disconnect() {
+        attempt += 1
         wantsStream = false
         if stream != nil { connection?.send(CameraShare.stopStreaming) }
         teardownStream()
@@ -159,16 +181,25 @@ final class CameraShareController {
             let client = RTSPClient(host: host, port: port)
             rtsp = client
             Task {
+                // stopStreaming, disconnect or a newer play may have torn this
+                // client down meanwhile (teardownStream already closed it and
+                // its stream): then the state and the current stream are not ours.
                 do {
                     let sdp = try await client.describe()
+                    guard self.rtsp === client else { return }
                     stream.configure(sdp: sdp)
-                    if let rtcp = try await client.setup(rtpPort: stream.rtpPort, rtcpPort: stream.rtcpPort), rtcp > 0 {
-                        stream.sendReports(to: host, port: rtcp)
-                    }
+                    let rtcp = try await client.setup(rtpPort: stream.rtpPort, rtcpPort: stream.rtcpPort)
+                    guard self.rtsp === client else { return }
+                    if let rtcp, rtcp > 0 { stream.sendReports(to: host, port: rtcp) }
                     try await client.play()
+                    guard self.rtsp === client else { return }
                     Log.camera.info("Camera share: RTSP playing")
                 } catch {
-                    Log.camera.error("Camera share RTSP: \(String(describing: error), privacy: .public)")
+                    guard self.rtsp === client else {
+                        Log.camera.info("Camera share RTSP: stale attempt ended (\(LoggableError.describe(error), privacy: .public))")
+                        return
+                    }
+                    Log.camera.error("Camera share RTSP: \(LoggableError.describe(error), privacy: .public)")
                     self.teardownStream()
                     self.state = .failed(String(describing: error))
                 }
@@ -271,13 +302,17 @@ final class RTSPClient {
     private func send(_ method: String, _ url: String, _ headers: [(String, String)] = []) async throws -> RTSPResponse {
         let request = RTSPRequest(method: method, url: url, cseq: cseq, headers: headers)
         cseq += 1
+        // Times out this request only: cancelled as soon as it is answered,
+        // so it cannot fail a later request still waiting for its reply.
+        let timeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard !Task.isCancelled else { return }
+            self?.fail(GalaxyError.rejected(String(localized: "Il telefono non risponde a \(method).")))
+        }
+        defer { timeout.cancel() }
         let response = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RTSPResponse, Error>) in
             waiter = continuation
             connection.send(content: request.encoded, completion: .contentProcessed { _ in })
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(10))
-                self?.fail(GalaxyError.rejected(String(localized: "Il telefono non risponde a \(method).")))
-            }
         }
         Log.camera.info("RTSP \(method, privacy: .public): \(response.status, privacy: .public)")
         guard response.status == 200 else { throw GalaxyError.rejected("RTSP \(method): \(response.status)") }

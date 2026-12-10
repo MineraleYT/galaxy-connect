@@ -5,6 +5,9 @@ public struct RegistrarTiming: Sendable {
     /// Pause after the initial unregister: the CMC server ignores an unregister sent together with a register.
     public var afterUnregister: TimeInterval = 1
     public var keepAlive: TimeInterval = 120
+    /// How long to wait for the RFC 5626 pong (or any other traffic) after a keepalive before the connection
+    /// is considered dead. Applies only once the server has answered a keepalive on this connection.
+    public var pongTimeout: TimeInterval = 10
     public var connectTimeout: TimeInterval = 12
     public var requestTimeout: TimeInterval = 20
     /// Fraction of the granted expiry after which registration and subscriptions are refreshed.
@@ -51,7 +54,8 @@ public struct RegistrarTiming: Sendable {
     private var callID = "", fromTag = "", cseq = 0
     public let contactToken = SIPBuild.token(12)
     private var subscriptions: [String: Subscription] = [:]
-    private var subscriptionTasks: [Task<Void, Never>] = []
+    /// One task per event; a terminated subscription restarts only its own.
+    private var subscriptionTasks: [String: Task<Void, Never>] = [:]
 
     public private(set) var expires = 3600
     public private(set) var registered = false
@@ -137,6 +141,9 @@ public struct RegistrarTiming: Sendable {
                 try? await Task.sleep(nanoseconds: UInt64(timing.afterUnregister * 1_000_000_000))
                 status("Registro questo Mac…")
                 try await register(expires: requestedExpires)
+                // A hang-up right after the 200 may have been handled before `registered` was set, and so
+                // ignored by `transportClosed`: treat it as a failed attempt, whatever order things ran in.
+                guard !dispatcher.closed else { throw GalaxyError.rejected("La connessione alle chiamate si è chiusa.") }
                 startKeepAlive()
                 startRefresh()
                 startSubscriptions()
@@ -207,28 +214,53 @@ public struct RegistrarTiming: Sendable {
 
     // MARK: Event subscriptions (the stock client subscribes to `reg` for 3600 s and `dialog` for 600000 s)
 
+    private static let subscribedEvents = [("reg", "application/reginfo+xml", 3600), ("dialog", "application/dialog-info+xml", 600_000)]
+
     private func startSubscriptions() {
-        for (event, accept, requested) in [("reg", "application/reginfo+xml", 3600), ("dialog", "application/dialog-info+xml", 600_000)] {
-            let task = Task { [weak self] in
-                guard let self else { return }
-                var expires = requested
-                var first = true
-                while !Task.isCancelled, self.registered {
-                    do {
-                        let granted = try await self.subscribe(event: event, accept: accept, expires: expires, initial: first)
-                        first = false
-                        let wait = max(self.timing.minimumRefresh, Double(min(granted, 86_400)) * self.timing.refreshFraction)
-                        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-                    } catch {
-                        self.subscribeStatus[event] = -1 // quiet retry: never fatal for registration
-                        first = true
-                        expires = min(expires, 3600)
-                        try? await Task.sleep(nanoseconds: UInt64(self.timing.subscribeRetry * 1_000_000_000))
-                    }
+        for (event, _, _) in Self.subscribedEvents { startSubscription(event) }
+    }
+
+    /// (Re)starts the subscription loop of one event with an initial SUBSCRIBE, after `delay` seconds.
+    private func startSubscription(_ event: String, after delay: TimeInterval = 0) {
+        guard let (_, accept, requested) = Self.subscribedEvents.first(where: { $0.0 == event }) else { return }
+        subscriptionTasks[event]?.cancel()
+        subscriptionTasks[event] = Task { [weak self] in
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            guard let self else { return }
+            var expires = requested
+            var first = true
+            while !Task.isCancelled, self.registered {
+                do {
+                    let granted = try await self.subscribe(event: event, accept: accept, expires: expires, initial: first)
+                    first = false
+                    let wait = max(self.timing.minimumRefresh, Double(min(granted, 86_400)) * self.timing.refreshFraction)
+                    try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                } catch {
+                    if Task.isCancelled { break } // replaced by a newer loop: leave its state alone
+                    self.subscribeStatus[event] = -1 // quiet retry: never fatal for registration
+                    first = true
+                    expires = min(expires, 3600)
+                    try? await Task.sleep(nanoseconds: UInt64(self.timing.subscribeRetry * 1_000_000_000))
                 }
             }
-            subscriptionTasks.append(task)
         }
+    }
+
+    /// The server ended a subscription (RFC 6665 §4.1.3). Without a reason, or with `deactivated`/`timeout`
+    /// (or one we do not know), subscribe again at once; `probation`/`giveup` wait for `retry-after`;
+    /// `rejected`, `noresource` and `invariant` are final. A `retry-after` is honoured whatever the reason.
+    private func subscriptionTerminated(_ event: String, state: String) {
+        subscriptions[event] = nil
+        let reason = SIPMessage.parameter("reason", in: state)?.lowercased()
+        if let reason, ["rejected", "noresource", "invariant"].contains(reason) {
+            subscriptionTasks[event]?.cancel()
+            subscriptionTasks[event] = nil
+            return
+        }
+        guard registered, dispatcher != nil else { return }
+        let retryAfter = SIPMessage.parameter("retry-after", in: state).flatMap { Int($0) }.map { TimeInterval(min(max($0, 0), 86_400)) }
+        let later = reason == "probation" || reason == "giveup"
+        startSubscription(event, after: retryAfter ?? (later ? timing.subscribeRetry : 0))
     }
 
     /// SUBSCRIBE (initial or refresh). Returns the granted expiry; a non-2xx answer throws.
@@ -251,6 +283,8 @@ public struct RegistrarTiming: Sendable {
         ]
         let response = try await dispatcher.request("SUBSCRIBE \(aor) SIP/2.0", headers: headers, branch: branch,
                                                     method: "SUBSCRIBE", timeout: timing.requestTimeout)
+        // A loop replaced while this request was in flight must not overwrite the new loop's subscription.
+        try Task.checkCancellation()
         let code = response.status ?? 0
         subscribeStatus[event] = code
         guard (200..<300).contains(code) else {
@@ -266,6 +300,13 @@ public struct RegistrarTiming: Sendable {
     private func routeRequest(_ request: SIPMessage) {
         if let method = request.method, requestCounts.count < 32 || requestCounts[method] != nil {
             requestCounts[method, default: 0] += 1
+        }
+        // The dispatcher hands requests of a live call to that call by Call-ID, so a request with a To-tag
+        // that gets here belongs to a dialog that is over (or never was ours): a re-INVITE must not ring as a
+        // new call, nor an UPDATE get 200. NOTIFYs are left alone: our subscriptions' carry a To-tag too.
+        if onRequest == nil, let method = request.method, method != "ACK", method != "NOTIFY", request.tag(of: "to") != nil {
+            dispatcher?.reply(request, 481, "Call/Transaction Does Not Exist")
+            return
         }
         if request.method == "INVITE", onRequest == nil, ringsIncoming {
             ring(request)
@@ -290,7 +331,11 @@ public struct RegistrarTiming: Sendable {
             dialogInfoStates = Array((dialogInfoStates + Self.dialogStates(in: body)).suffix(40))
             if let info = DialogInfo.parse(body) { tracker.apply(info) }
         }
-        if request.header("subscription-state")?.lowercased().hasPrefix("terminated") == true { subscriptions[event] = nil }
+        // Only the end of the subscription we hold now counts: a late NOTIFY of an older one is ignored.
+        if let state = request.header("subscription-state"), state.lowercased().hasPrefix("terminated"),
+           let current = subscriptions[event], current.callID == request.callID {
+            subscriptionTerminated(event, state: state)
+        }
         onNotify?(event)
     }
 
@@ -335,12 +380,39 @@ public struct RegistrarTiming: Sendable {
         keepAliveTask?.cancel()
         keepAliveTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let seconds = self?.timing.keepAlive else { return }
+                guard let seconds = self?.timing.keepAlive, let wait = self?.timing.pongTimeout else { return }
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                 if Task.isCancelled { break }
-                self?.dispatcher?.send(Data("\r\n\r\n".utf8)) // RFC 5626 keepalive
+                guard let before = self?.sendKeepAlive() else { return }
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                if Task.isCancelled { break }
+                self?.checkPong(since: before)
             }
         }
+    }
+
+    /// Everything the server has sent on this connection: messages and pongs.
+    private var inboundActivity: Int {
+        guard let dispatcher, let transport else { return 0 }
+        return dispatcher.stats.requests + dispatcher.stats.responses + transport.pongsReceived
+    }
+
+    /// Sends an RFC 5626 keepalive and returns the inbound activity just before it, nil without a connection.
+    private func sendKeepAlive() -> Int? {
+        guard let dispatcher else { return nil }
+        let before = inboundActivity
+        dispatcher.send(Data("\r\n\r\n".utf8))
+        return before
+    }
+
+    /// Nothing at all came back within the pong timeout: the connection is dead even though no one closed it
+    /// (new IP, sleep, expired NAT). The check is armed only once this server has answered a keepalive,
+    /// because some P-CSCFs never send pongs and would otherwise always look dead.
+    private func checkPong(since before: Int) {
+        guard registered, let transport, let dispatcher, transport.pongsReceived > 0, inboundActivity == before else { return }
+        transport.close()
+        // Same path as a connection the server closed: dispatcher → transportClosed → onClosed.
+        dispatcher.shutdown(GalaxyError.rejected("Il server delle chiamate non risponde ai keepalive."))
     }
 
     private func startRefresh() {
@@ -366,7 +438,9 @@ public struct RegistrarTiming: Sendable {
     }
 
     private func transportClosed(_ error: Error?) {
-        guard registered || transport != nil else { return }
+        // Only a registration that was up is lost. During an attempt the failed request ends it and
+        // `connectAndRegister` tears down and moves on, so nothing is reported and nothing is torn down here.
+        guard registered else { return }
         registered = false
         let callback = onClosed
         Task {
@@ -378,8 +452,8 @@ public struct RegistrarTiming: Sendable {
     private func teardownConnection() async {
         for call in incomingCalls { call.transportLost() }
         incomingCalls = []
-        subscriptionTasks.forEach { $0.cancel() }
-        subscriptionTasks = []
+        subscriptionTasks.values.forEach { $0.cancel() }
+        subscriptionTasks = [:]
         subscriptions = [:]
         refreshTask?.cancel()
         keepAliveTask?.cancel()
@@ -387,6 +461,8 @@ public struct RegistrarTiming: Sendable {
         refreshTask = nil
         keepAliveTask = nil
         readTask = nil
+        // A teardown we start is not a lost connection: a failed attempt must not report one.
+        dispatcher?.onClosed = nil
         dispatcher?.shutdown()
         dispatcher = nil
         transport?.close()
@@ -400,7 +476,7 @@ public struct RegistrarTiming: Sendable {
     public func stop() async -> Int? {
         refreshTask?.cancel()
         keepAliveTask?.cancel()
-        subscriptionTasks.forEach { $0.cancel() }
+        subscriptionTasks.values.forEach { $0.cancel() }
         // Ringing legs are declined (this leg only) and answered calls hung up before the unregister.
         for call in incomingCalls { call.shutDown() }
         incomingCalls = []

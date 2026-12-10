@@ -180,6 +180,13 @@ final class AppModel {
     var cameraInstall: VirtualCamera.Install = .unknown
     /// The system camera Camera share can feed on this Mac, if any.
     private(set) var webcamAvailable: VirtualCamera.Target?
+    /// Phones whose media this Mac shows and controls (device panel switch).
+    private(set) var phoneMediaDevices: Set<String> = Set(UserDefaults.standard.stringArray(forKey: Prefs.phoneMedia) ?? [])
+    /// What each of those phones plays (empty `NowPlaying` while nothing is known).
+    private(set) var nowPlaying: [String: NowPlaying] = [:]
+    private(set) var phoneMediaState: [String: PhoneMediaController.State] = [:]
+    /// Why the last play/pause/next/previous did not reach the phone.
+    private(set) var mediaKeysError: String?
     var pairedBuds: [BudsController.Buds] = []
     var budsState: BudsController.State = .idle
     var budsID: String? = UserDefaults.standard.string(forKey: Prefs.budsDevice) {
@@ -334,6 +341,10 @@ final class AppModel {
     @ObservationIgnored private let buds = BudsController()
     @ObservationIgnored private let storageShare = StorageShareController()
     @ObservationIgnored private let multi = MultiControlController()
+    /// Multi Control session opened only for media keys, when Multi Control itself is off.
+    @ObservationIgnored private let mediaKeys = MultiControlController(keysOnly: true)
+    @ObservationIgnored private var mediaKeysDeviceID: String?
+    @ObservationIgnored private var mediaControllers: [String: PhoneMediaController] = [:]
     @ObservationIgnored private let camera = CameraShareController()
     @ObservationIgnored private let cameraPreview = CameraPreviewWindow()
     @ObservationIgnored private let virtualCamera = VirtualCamera()
@@ -360,6 +371,14 @@ final class AppModel {
         buds.onState = { [weak self] state in self?.budsState = state }
         storageShare.onState = { [weak self] state in self?.storage = state }
         multi.onState = { [weak self] state in self?.multiControl = state }
+        mediaKeys.onState = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .failed(let reason): self.mediaKeysError = reason
+            case .ready: self.mediaKeysError = nil
+            default: break
+            }
+        }
         camera.onState = { [weak self] state in self?.cameraShare = state }
         camera.onFrame = { [weak self] sample in
             guard let self else { return }
@@ -428,6 +447,8 @@ final class AppModel {
     private func connectMultiControl(using connection: PhoneConnection, id: String?) {
         guard let profile else { return }
         if multiControlDeviceID != id, multiControl != .off { multi.disconnect() }
+        // One Multi Control session per phone: the user's replaces the one for media keys.
+        if mediaKeysDeviceID == id { mediaKeys.disconnect(); mediaKeysDeviceID = nil }
         multiControlDeviceID = id
         multi.connect(using: connection, local: profile.localAddress, kind: devices.first { $0.id == id }?.kind ?? .phone)
     }
@@ -435,6 +456,75 @@ final class AppModel {
     func disconnectMultiControl() {
         if isDemo { multiControl = .off; return }
         multi.disconnect()
+    }
+
+    // MARK: Phone media
+
+    func phoneMediaOn(_ device: Device) -> Bool { phoneMediaDevices.contains(device.id) }
+
+    /// The device panel switch: show and control what plays on the phone.
+    func setPhoneMedia(_ on: Bool, for device: Device) {
+        if on { phoneMediaDevices.insert(device.id) } else { phoneMediaDevices.remove(device.id) }
+        UserDefaults.standard.set(Array(phoneMediaDevices).sorted(), forKey: Prefs.phoneMedia)
+        if !on, mediaKeysDeviceID == device.id { mediaKeys.disconnect(); mediaKeysDeviceID = nil }
+        applyPhoneMedia()
+    }
+
+    /// Phones with the switch on keep an AVRCP channel; it opens once the phone is near
+    /// (its continuity link is up) and retries by itself afterwards.
+    private func applyPhoneMedia() {
+        let wanted = isSignedIn ? Set(devices.filter { $0.kind == .phone && phoneMediaDevices.contains($0.id) }.map(\.id)) : []
+        for (id, controller) in mediaControllers where !wanted.contains(id) {
+            controller.stop()
+            mediaControllers[id] = nil
+            nowPlaying[id] = nil
+            phoneMediaState[id] = nil
+        }
+        for device in devices where wanted.contains(device.id) {
+            // Only while the continuity link is up: see PhoneMediaController.pause().
+            guard device.connected else {
+                mediaControllers[device.id]?.pause()
+                continue
+            }
+            if let controller = mediaControllers[device.id] {
+                controller.start()
+                continue
+            }
+            let id = device.id
+            let controller = PhoneMediaController(address: id)
+            controller.onState = { [weak self] state in self?.phoneMediaState[id] = state }
+            controller.onNowPlaying = { [weak self] value in self?.nowPlaying[id] = value }
+            mediaControllers[id] = controller
+            controller.start()
+        }
+    }
+
+    /// Play/pause, next, previous (over Multi Control) and volume (over AVRCP when it is up).
+    func pressMedia(_ key: MultiControlWire.MediaKey, on device: Device) {
+        let avrcp = mediaControllers[device.id].flatMap { phoneMediaState[device.id] == .ready ? $0 : nil }
+        switch key {
+        case .volumeUp where avrcp != nil: avrcp?.press(.volumeUp); return
+        case .volumeDown where avrcp != nil: avrcp?.press(.volumeDown); return
+        default: break
+        }
+        if multiControlDeviceID == device.id, multiControl == .ready || multiControl == .controlling {
+            multi.pressMedia(key)
+            return
+        }
+        guard let (id, connection) = liveConnection(device), let profile else {
+            mediaKeysError = String(localized: "Il dispositivo non è collegato.")
+            return
+        }
+        if mediaKeysDeviceID != id {
+            mediaKeys.disconnect()
+            mediaKeysDeviceID = id
+        }
+        mediaKeysError = nil
+        switch mediaKeys.state {
+        case .off, .failed: mediaKeys.connect(using: connection, local: profile.localAddress)
+        default: break
+        }
+        mediaKeys.pressMedia(key)
     }
 
     // MARK: Camera share
@@ -570,13 +660,28 @@ final class AppModel {
         if let saved { apply(saved) }
         // Renew keys and the device list in the background.
         guard let address = MacBluetooth.address() else { return }
+        let signOuts = self.signOuts
         do {
             let fresh = try await samsung.refresh(bluetoothAddress: address)
+            guard signOuts == self.signOuts else { return discardRefresh() }
             await Task.detached(priority: .utility) { try? ProfileStore.save(fresh) }.value
+            guard signOuts == self.signOuts else { return discardRefresh() }
             if fresh != profile { apply(fresh) }
         } catch {
+            guard signOuts == self.signOuts else { return discardRefresh() }
             if profile == nil { accountError = String(describing: error) }
         }
+    }
+
+    /// Bumped by `signOut()`, so a refresh that was in flight does not bring the account back.
+    @ObservationIgnored private var signOuts = 0
+
+    /// The user signed out while `restore()` was renewing keys: the refresh may have saved
+    /// credentials and a profile again. Remove them, unless the user has signed in again since.
+    private func discardRefresh() {
+        guard account == .signedOut else { return }
+        try? ProfileStore.delete()
+        try? KeychainCredentialStore().delete()
     }
 
     func signIn() {
@@ -605,7 +710,7 @@ final class AppModel {
                 Log.account.info("Sign-in cancelled")
                 account = .signedOut
             } catch {
-                Log.account.error("Sign-in failed: \(String(describing: error), privacy: .public)")
+                Log.account.error("Sign-in failed: \(LoggableError.describe(error), privacy: .public)")
                 account = .signedOut
                 accountError = String(describing: error)
             }
@@ -618,6 +723,11 @@ final class AppModel {
     }
 
     func signOut() {
+        signOuts += 1
+        // Calls belong to the account: hang up and remove this Mac from the line
+        // (the lease it holds still carries its own tokens, so this works after the Keychain is cleared).
+        callsController.cancel()
+        endSessions(keeping: [])
         connections.values.forEach { $0.stop() }
         connections = [:]
         links = [:]
@@ -629,6 +739,32 @@ final class AppModel {
         devices = []
         recentClips = []
         account = .signedOut
+        applyPhoneMedia()
+    }
+
+    /// Ends Multi Control, Files, Camera share and media keys with every device not in `keep`.
+    /// They run on their own sockets: stopping the device connections does not end them, and once
+    /// the device is gone from `devices` the app no longer shows them, so they could not be ended by hand.
+    private func endSessions(keeping keep: Set<String>) {
+        if let id = multiControlDeviceID, !keep.contains(id) {
+            if multiControl != .off { multi.disconnect() }
+            multiControlDeviceID = nil
+        }
+        if let id = storageDeviceID, !keep.contains(id) {
+            if storage != .idle, !storageShare.end() {
+                Notifier.post(title: String(localized: "I file del telefono sono ancora nel Finder"),
+                              body: String(localized: "Chiudi i file aperti dal telefono, poi espelli il volume dal Finder."))
+            }
+            storageDeviceID = nil
+        }
+        if let id = cameraShareDeviceID, !keep.contains(id) {
+            stopCameraShare()
+            cameraShareDeviceID = nil
+        }
+        if let id = mediaKeysDeviceID, !keep.contains(id) {
+            mediaKeys.disconnect()
+            mediaKeysDeviceID = nil
+        }
     }
 
     // MARK: Connection
@@ -637,7 +773,13 @@ final class AppModel {
         self.profile = profile
         // Only phones and tablets talk the continuity protocol to a Mac; monitors and PCs are hidden.
         devices = profile.peers.map(Device.init(peer:)).filter { $0.kind == .phone || $0.kind == .tablet }
+        endSessions(keeping: Set(devices.map(\.id)))
+        if secondScreen != .off, !devices.contains(where: { $0.kind == .tablet }) {
+            secondScreenController.stop()
+            secondScreen = .off
+        }
         restartConnection()
+        applyPhoneMedia()
     }
 
     private func restartConnection() {
@@ -713,12 +855,17 @@ final class AppModel {
             return await handleSecondScreenRequest(on: request.on, from: connection)
         }
         guard request.feature == MyDeviceCommand.Feature.multiControl.rawValue else { return false }
+        let id = connections.first { $0.value === connection }?.key
+        // The session belongs to one device: another one's panel must not close it,
+        // and turning it on there moves it to that device (`connectMultiControl`
+        // closes the previous session).
+        let ownSession = multiControl != .off && multiControlDeviceID == id
         guard request.on else {
-            disconnectMultiControl()
+            if ownSession { disconnectMultiControl() }
             return true
         }
-        if multiControl == .ready || multiControl == .controlling { return true }
-        connectMultiControl(using: connection, id: connections.first { $0.value === connection }?.key)
+        if ownSession, multiControl == .ready || multiControl == .controlling { return true }
+        connectMultiControl(using: connection, id: id)
         // Answer once the session is up (the phone shows "connecting" meanwhile).
         for _ in 0..<60 {
             switch multiControl {
@@ -930,7 +1077,7 @@ final class AppModel {
             } catch is CancellationError {
                 self.hotspot = .idle
             } catch {
-                Log.hotspot.error("Join failed: \(String(describing: error), privacy: .public)")
+                Log.hotspot.error("Join failed: \(LoggableError.describe(error), privacy: .public)")
                 self.hotspot = .failed(String(describing: error))
             }
         }
@@ -938,7 +1085,9 @@ final class AppModel {
 
     private func markConnected(_ id: String, _ connected: Bool) {
         guard let index = devices.firstIndex(where: { $0.id == id }) else { return }
+        let changed = devices[index].connected != connected
         devices[index].connected = connected
+        if changed, phoneMediaDevices.contains(id) { applyPhoneMedia() }
     }
 
     // MARK: Demo
@@ -964,9 +1113,24 @@ final class AppModel {
             links["tab"] = .connected
             multiControlDeviceID = "tab"
             multiControl = .ready
-            presentedDeviceID = ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO_SHEET"] == "1" ? "tab" : nil
+            presentedDeviceID = switch ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO_SHEET"] {
+            case "1": "tab"
+            case "phone": "phone"
+            default: nil
+            }
         }
         callsController.loadDemo()
+        phoneMediaDevices = ["phone"]
+        var song = NowPlaying()
+        song.title = "Clair de lune"
+        song.artist = "Claude Debussy"
+        song.album = "Suite bergamasque"
+        song.duration = 312
+        song.position = 74
+        song.positionDate = .now
+        song.status = .playing
+        nowPlaying["phone"] = song
+        phoneMediaState["phone"] = .ready
         let demoImage = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)?.tiffRepresentation
             .flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) } ?? Data()
         recentClips = [
@@ -990,6 +1154,8 @@ enum Prefs {
     static let budsSwitch = "feature.buds.autoSwitch"
     static let budsDevice = "feature.buds.device"
     static let secondScreen = "feature.secondScreen"
+    /// Ids of the phones whose media this Mac shows and controls.
+    static let phoneMedia = "feature.phoneMedia"
     static let openWindowAtLaunch = "general.openWindowAtLaunch"
     static let appearance = "general.appearance"
     static let notifyConnections = "general.notify.connections"
@@ -1013,7 +1179,7 @@ enum Prefs {
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, files, multiControl,
-                                     budsSwitch, budsDevice, secondScreen, openWindowAtLaunch, appearance,
+                                     budsSwitch, budsDevice, secondScreen, phoneMedia, openWindowAtLaunch, appearance,
                                      notifyConnections, notifyImages, notifyBattery, notifyMissedCalls,
                                      hideDockIcon, defaultDevice]
 

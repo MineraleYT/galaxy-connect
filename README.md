@@ -4,7 +4,7 @@
 
 Native macOS app that connects your Mac to your Samsung Galaxy phone and tablet:
 shared clipboard, calls, phone files in Finder, Multi Control, hotspot, second
-screen, phone camera as webcam and Galaxy Buds. Written from scratch in Swift and SwiftUI.
+screen, phone camera as webcam, the phone's music controls and Galaxy Buds. Written from scratch in Swift and SwiftUI.
 
 > Status: public beta. Expect rough edges; features marked "untested" have not
 > yet been tried on every device. Bug reports are welcome in Issues.
@@ -25,6 +25,7 @@ screen, phone camera as webcam and Galaxy Buds. Written from scratch in Swift an
 | Auto Hotspot (without disabling SIP) | working (tested with a Galaxy S26 Ultra) |
 | Galaxy Buds auto switch | beta |
 | Second screen (Galaxy Tab) | beta, over a USB cable through Samsung's own USB channel, no `adb` or USB debugging needed (tested with a Galaxy Tab S9) |
+| Phone media control (what plays, play/pause, next/previous, volume) | beta (tested with a Galaxy S26 Ultra): turn on **Media control** in the phone's panel; controls also in the menu bar. Needs the phone paired with the Mac over Bluetooth; play/pause and track changes go through Multi Control and turn the phone's screen on. No cover art |
 | Take photo / scan document on the phone (menu bar) | working (tested with a Galaxy S26 Ultra): photos and image scans go to the clipboard and Downloads, text scans to the clipboard |
 | Camera share (phone camera as webcam) | working (tested with a Galaxy S26 Ultra): as "OBS Virtual Camera" when OBS is installed, else in a preview window; own system webcam needs a paid Apple Developer signature, untested |
 
@@ -49,7 +50,8 @@ press **Restart Now** or quit the app. Builds made from source only say that an 
 
 Stable releases (0.1.1, 0.1.2, …) are published by hand. Turn on **About > Receive beta
 versions** to also get a beta built from every change on `main` (e.g. `0.1.1-beta.42`);
-turn it off to stay on stable releases.
+turn it off to stay on stable releases. Pull requests go to `dev`, which is merged into
+`main` from time to time, so each beta collects several changes.
 
 ### Second screen (beta)
 

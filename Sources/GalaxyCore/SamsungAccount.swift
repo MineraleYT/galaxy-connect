@@ -162,7 +162,7 @@ public actor SamsungAccount {
             throw GalaxyError.rejected("L'accesso Samsung è scaduto o non è valido. Riprova.")
         }
         var items = parts.queryItems ?? []
-        if let fragment = parts.fragment {
+        if let fragment = parts.percentEncodedFragment {
             var extra = URLComponents()
             extra.percentEncodedQuery = fragment
             items += extra.queryItems ?? []

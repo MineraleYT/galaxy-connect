@@ -244,7 +244,7 @@ import Testing
 }
 
 @Suite struct RTPReorderTests {
-    func packet(_ seq: UInt16) -> RTPPacket { RTPPacket(payloadType: 96, sequence: seq, timestamp: 0, ssrc: 1, payload: Data([UInt8(seq & 0xFF)])) }
+    func packet(_ seq: UInt16, ssrc: UInt32 = 1) -> RTPPacket { RTPPacket(payloadType: 96, sequence: seq, timestamp: 0, ssrc: ssrc, payload: Data([UInt8(seq & 0xFF)])) }
     func seqs(_ packets: [RTPPacket]) -> [UInt16] { packets.map(\.sequence) }
 
     @Test func inOrderPassesStraightThrough() {
@@ -289,6 +289,30 @@ import Testing
         // A jump far ahead (sender restarted) is taken at once.
         #expect(seqs(buffer.push(packet(30000), now: 0)) == [30000])
         #expect(seqs(buffer.push(packet(30001), now: 0)) == [30001])
+    }
+
+    @Test func restartWithLowerSequenceIsTakenAtOnce() {
+        var buffer = RTPReorderBuffer()
+        for seq: UInt16 in 40000...40004 { #expect(seqs(buffer.push(packet(seq), now: 0)) == [seq]) }
+        // A packet only a few numbers late is still dropped.
+        #expect(buffer.push(packet(40001), now: 0).isEmpty)
+        #expect(buffer.tooLate == 1)
+        // The sender restarted on the same ports with a lower sequence (less
+        // than half the range behind, so it does not wrap into a jump ahead).
+        #expect(seqs(buffer.push(packet(20000), now: 0)) == [20000])
+        #expect(seqs(buffer.push(packet(20001), now: 0)) == [20001])
+        #expect(seqs(buffer.push(packet(20002), now: 0)) == [20002])
+        #expect(buffer.push(packet(19999), now: 0).isEmpty)
+        #expect(buffer.tooLate == 2)
+    }
+
+    @Test func newSSRCStartsOver() {
+        var buffer = RTPReorderBuffer()
+        for seq: UInt16 in 500...504 { _ = buffer.push(packet(seq), now: 0) }
+        // A new source whose sequence lands just behind the old one.
+        #expect(seqs(buffer.push(packet(490, ssrc: 2), now: 0)) == [490])
+        #expect(seqs(buffer.push(packet(491, ssrc: 2), now: 0)) == [491])
+        #expect(buffer.tooLate == 0)
     }
 }
 

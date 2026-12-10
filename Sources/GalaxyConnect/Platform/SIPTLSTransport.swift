@@ -4,9 +4,16 @@ import GalaxyCore
 
 /// TLS to a Samsung P-CSCF. Certificates are validated by the system: there is no insecure fallback.
 final class SIPTLSTransport: SIPTransport, @unchecked Sendable {
+    /// How long the path may stay unusable (interface down, Wi-Fi lost) before the connection is given up.
+    static let viabilityGrace: TimeInterval = 20
+
     private let connection: NWConnection
     private let queue = DispatchQueue(label: "sip.tls")
     private var stream = SIPStream()
+    private let lock = NSLock()
+    private var pongs = 0
+    /// Pending give-up after the path became unviable. Touched only on `queue`.
+    private var unviable: DispatchWorkItem?
 
     /// `server` is `host:port` as Samsung returns it. Anything else is refused.
     private init(server: String) throws {
@@ -18,30 +25,49 @@ final class SIPTLSTransport: SIPTransport, @unchecked Sendable {
         }
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
+        // A peer that vanished is noticed even when the server never answers SIP keepalives.
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 60
+        tcp.keepaliveInterval = 10
+        tcp.keepaliveCount = 3
         connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: NWParameters(tls: NWProtocolTLS.Options(), tcp: tcp))
     }
 
     /// Connects and returns once TLS is established. Use as the registrar's `SIPConnector`.
+    /// The handlers stay installed afterwards: a connection that fails, or whose path stays unviable, is
+    /// cancelled, so the pending `receive()` throws and the registrar learns the connection is gone.
     static func connect(_ server: String) async throws -> SIPTransport {
         let transport = try SIPTLSTransport(server: server)
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (pending: CheckedContinuation<Void, Error>) in
                 let finished = Flag()
-                transport.connection.stateUpdateHandler = { state in
+                transport.connection.stateUpdateHandler = { [weak transport] state in
                     switch state {
                     case .ready: if finished.set() { pending.resume() }
-                    case .failed(let error): if finished.set() { pending.resume(throwing: error) }
-                    case .cancelled: if finished.set() { pending.resume(throwing: GalaxyError.rejected(String(localized: "Connessione alle chiamate chiusa."))) }
+                    case .failed(let error):
+                        if finished.set() { pending.resume(throwing: error) } else { transport?.connection.cancel() }
+                    case .cancelled:
+                        if finished.set() { pending.resume(throwing: GalaxyError.rejected(String(localized: "Connessione alle chiamate chiusa."))) }
                     default: break
                     }
                 }
+                transport.connection.viabilityUpdateHandler = { [weak transport] viable in transport?.viabilityChanged(viable) }
                 transport.connection.start(queue: transport.queue)
             }
         } onCancel: {
             transport.connection.cancel()
         }
-        transport.connection.stateUpdateHandler = nil
         return transport
+    }
+
+    /// Runs on `queue`.
+    private func viabilityChanged(_ viable: Bool) {
+        unviable?.cancel()
+        unviable = nil
+        guard !viable else { return }
+        let giveUp = DispatchWorkItem { [weak self] in self?.connection.cancel() }
+        unviable = giveUp
+        queue.asyncAfter(deadline: .now() + Self.viabilityGrace, execute: giveUp)
     }
 
     func send(_ data: Data) async throws {
@@ -52,9 +78,14 @@ final class SIPTLSTransport: SIPTransport, @unchecked Sendable {
         }
     }
 
+    var pongsReceived: Int { lock.withLock { pongs } }
+
     func receive() async throws -> SIPMessage {
         while true {
-            if let message = try stream.next() { return message }
+            let message = try stream.next()
+            let seen = stream.keepalives
+            lock.withLock { pongs = seen }
+            if let message { return message }
             let data: Data = try await withCheckedThrowingContinuation { pending in
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, error in
                     if let error { pending.resume(throwing: error) }
