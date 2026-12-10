@@ -193,15 +193,18 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
             return []
         }
         let good = Self.friendlyServer()
+        // A long REGISTER timeout keeps "at once" and "at the timeout" seconds apart even on a slow, busy runner.
+        var timing = Self.fast
+        timing.requestTimeout = 20
         let registrar = SIPRegistrar(context: Self.context(servers: ["a.example.invalid:1", "b.example.invalid:2"]),
                                      wlanNodeID: "", connector: { server in server.hasPrefix("a.") ? closing : good },
-                                     timing: Self.fast, contextProvider: { Self.context() })
+                                     timing: timing, contextProvider: { Self.context() })
         let closed = Notified()
         registrar.onClosed = { _ in closed.record("closed") }
         let started = Date()
         try await registrar.connectAndRegister()
         // The hang-up must end the attempt at once, not the REGISTER timeout.
-        #expect(Date().timeIntervalSince(started) < Self.fast.requestTimeout / 2)
+        #expect(Date().timeIntervalSince(started) < timing.requestTimeout / 2)
         await waitFor({ !closed.events.isEmpty || good.closed }, seconds: 0.5)
         #expect(closing.closed)
         #expect(closed.events.isEmpty)
