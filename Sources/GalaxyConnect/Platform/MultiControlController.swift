@@ -55,10 +55,86 @@ final class MultiControlController {
         _ = AXIsProcessTrustedWithOptions(options)
     }
 
+    /// A session opened only to send media keys (`pressMedia`): no input capture, no
+    /// screen edge, closed after a while without keys. Needs no Accessibility permission.
+    let keysOnly: Bool
+
+    init(keysOnly: Bool = false) {
+        self.keysOnly = keysOnly
+    }
+
+    // MARK: Media keys
+
+    /// Keys asked for while the session was still opening.
+    private var pendingMedia: [MultiControlWire.MediaKey] = []
+    /// The phone has the focus only for media keys (the user is not controlling it).
+    private var mediaFocus = false
+    private var mediaFocusReady = Date.distantPast
+    private var mediaRelease: DispatchWorkItem?
+    private var idleClose: DispatchWorkItem?
+    /// The phone takes keys only while it has the focus, and needs this long after
+    /// FOCUS_DEVICE_CHANGED before its injector resumes.
+    private static let focusSettle: TimeInterval = 0.4
+    /// A keys-only session closes after this long without keys.
+    private static let keysOnlyIdle: TimeInterval = 20
+
+    /// Presses a media key on the phone. While the user controls the phone the key
+    /// goes straight there; otherwise the phone gets the focus for a moment (its
+    /// screen turns on) and gives it back.
+    func pressMedia(_ key: MultiControlWire.MediaKey) {
+        if keysOnly { scheduleIdleClose() }
+        switch state {
+        case .off, .failed, .connecting:
+            pendingMedia.append(key)
+        case .controlling where !mediaFocus:
+            MultiControlWire.press(key).forEach { connection?.send($0) }
+        case .ready, .controlling:
+            focusForMedia()
+            let delay = max(0, mediaFocusReady.timeIntervalSinceNow)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.mediaFocus else { return }
+                MultiControlWire.press(key).forEach { self.connection?.send($0) }
+            }
+            mediaRelease?.cancel()
+            let release = DispatchWorkItem { [weak self] in self?.endMediaFocus() }
+            mediaRelease = release
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay + Self.focusSettle, execute: release)
+        }
+    }
+
+    private func focusForMedia() {
+        guard !mediaFocus, var session, let out = try? session.takeControl(entry: 0.5) else { return }
+        self.session = session
+        mediaFocus = true
+        mediaFocusReady = Date().addingTimeInterval(Self.focusSettle)
+        // The pointer at the screen edge must not take over meanwhile.
+        armedAt = Date().addingTimeInterval(Self.focusSettle * 3)
+        perform(out)
+    }
+
+    private func endMediaFocus() {
+        guard mediaFocus else { return }
+        mediaFocus = false
+        guard var session, let out = try? session.release() else { return }
+        self.session = session
+        perform(out)
+    }
+
+    private func scheduleIdleClose() {
+        idleClose?.cancel()
+        let close = DispatchWorkItem { [weak self] in
+            guard let self, !self.mediaFocus else { return }
+            Log.link.info("Multi Control (media keys): closing after idle")
+            self.disconnect()
+        }
+        idleClose = close
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.keysOnlyIdle, execute: close)
+    }
+
     func connect(using phone: PhoneConnection, local: BluetoothAddress, kind: Device.Kind = .phone) {
-        guard connection == nil else { return }
+        guard connection == nil, state != .connecting else { return }
         edgeBar.setDevice(kind)
-        guard Self.hasAccessibility else {
+        guard Self.hasAccessibility || keysOnly else {
             Self.requestAccessibility()
             state = .failed(String(localized: "Consenti Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Accessibilità, poi riprova."))
             return
@@ -91,6 +167,7 @@ final class MultiControlController {
                     guard let self else { return }
                     self.stopCapture()
                     self.removeEdgeMonitor()
+                    self.endMedia()
                     self.connection = nil
                     self.session = nil
                     self.state = .failed(reason)
@@ -98,9 +175,19 @@ final class MultiControlController {
                 self.connection = connection
                 connection.start()
             } catch {
+                pendingMedia = []
                 state = .failed(String(describing: error))
             }
         }
+    }
+
+    private func endMedia() {
+        pendingMedia = []
+        mediaFocus = false
+        mediaRelease?.cancel()
+        mediaRelease = nil
+        idleClose?.cancel()
+        idleClose = nil
     }
 
     func disconnect() {
@@ -108,8 +195,11 @@ final class MultiControlController {
             self.session = session
             perform(out)
         }
+        endMedia()
         stopCapture()
         removeEdgeMonitor()
+        // Closing on purpose is not a failure (close() reports through onClose).
+        connection?.onClose = nil
         connection?.close()
         connection = nil
         session = nil
@@ -126,14 +216,23 @@ final class MultiControlController {
             case .phoneReady(let width, let height):
                 Log.link.info("Multi Control: phone screen \(width, privacy: .public)x\(height, privacy: .public)")
                 state = .ready
-                installEdgeMonitor()
-                flashEdgeBar()
+                if !keysOnly {
+                    installEdgeMonitor()
+                    flashEdgeBar()
+                }
+                let keys = pendingMedia
+                pendingMedia = []
+                keys.forEach(pressMedia)
             case .focusReturned:
+                // The phone gave back a focus it had only for a media key: the
+                // user never moved to it, so no blue bar.
+                let forMedia = mediaFocus
+                mediaFocus = false
                 stopCapture()
                 // Don't grab focus again until the pointer has left the edge.
                 armedAt = Date().addingTimeInterval(1.5)
                 state = .ready
-                flashEdgeBar()
+                if !forMedia { flashEdgeBar() }
             case .disconnected:
                 disconnect()
             }
@@ -164,7 +263,10 @@ final class MultiControlController {
 
     /// Shows where the phone is, as Samsung does when it connects and whenever
     /// the input moves between devices: on the right edge of the rightmost screen.
+    /// Only for Multi Control itself, never for media keys (a keys-only session
+    /// or the brief focus `pressMedia` takes).
     private func flashEdgeBar() {
+        guard !keysOnly, !mediaFocus else { return }
         guard let screen = NSScreen.screens.max(by: { $0.frame.maxX < $1.frame.maxX }) else { return }
         edgeBar.flash(on: screen)
     }

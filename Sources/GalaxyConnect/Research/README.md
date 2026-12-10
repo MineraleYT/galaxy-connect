@@ -42,6 +42,10 @@ DistributedNotificationCenter.default().postNotificationName(
 | `storage`, `storageStop` | `phone`, `tablet` or none | Phone files in Finder |
 | `multiControl`, `multiControlStop` | `phone`, `tablet` or none | Multi Control |
 | `hotspot` | – | Auto Hotspot: ask the phone and join it |
+| `phoneMedia` | `<kind>:on` or `<kind>:off` | The device panel's Media control switch |
+| `showDevice` | `phone`, `tablet` | Opens that device's panel in the main window |
+| `nowPlaying` | – | Prints what the phone media switch shows (track, status, position, errors) to stdout |
+| `mediaKey` | `<kind>:<key>`, key `playPause`, `next`, `previous`, `volumeUp`, `volumeDown` | Phone media control: the key as the Now playing buttons send it |
 | `remoteMedia` | `phone:1` photo, `phone:4` scan, `phone:0` cancel | Take photo / scan document |
 | `rawCommand` | `<kind>:<handler>:<command>:<1 req, 2 resp, 3 event>:<hex>` | Sends any command |
 
@@ -55,7 +59,7 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 
 | # | Name | Status |
 |---|---|---|
-| 1 | AutoSwitch | Buds switching between devices: `BUDS_SWITCH` request/response, auto resume, device state, calls (`CmcConnect`). Not implemented (the app switches Buds over RFCOMM itself) |
+| 1 | AutoSwitch | Buds switching between devices: `BUDS_SWITCH` request/response, auto resume, device state, calls (`CmcConnect`). Not implemented (the app switches Buds over RFCOMM itself). Media state is only "playing or not" (see Phone media control) |
 | 2 | CopyPaste | clipboard, implemented |
 | 3 | Handoff | "continue apps": see below. Not implemented |
 | 4 | KeyboardShare | tablet cover keyboard shared with the phone over Bluetooth HID. Not applicable |
@@ -95,6 +99,87 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
   (`sdoc_uuid`, cursor, page, zoom); Samsung Internet should answer the URL
   (untested).
 - `DATA_RECEIVED`: command 2 event `[app code]` acknowledges.
+
+### Phone media control
+
+What plays on the phone and its controls. Implemented in `GalaxyCore/PhoneMedia.swift`
+(`PhoneMediaSession`, `MultiControlWire.MediaKey`) and `Platform/PhoneMediaController.swift`.
+
+**Dead ends (One UI 8, MCFDs 4.6.12.16, Bluetooth `CP2A.260605.016`).**
+- *MCFDs* (decompiled) reads media sessions only for Buds switching
+  (`MediaStateObserver`: a state, 1 idle or 3 playing). Its only media actions are
+  play (auto resume after a switch), pause and mute/unmute of the music stream,
+  all inside the Buds flow. No titles, no next/previous. `mdx.kit`, `mcfserver`
+  and `bluetoothagent` touch no media session either.
+- *LE Audio media control* (GATT Generic Media Control Service `0x1849`): the phone
+  hosts it and CoreBluetooth reads it, but AOSP's `McpService` authorizes only LE
+  Audio devices; everyone else reads placeholders (empty title, state inactive) and
+  control point writes wait for an authorization that never comes. The
+  "MCS access not permitted" lines in logcat come from other devices (a watch).
+- *Phone Link* needs Microsoft's app on the phone; Samsung's PC software has no player.
+
+**AVRCP (works).** The Mac opens AVCTP (L2CAP PSM `0x17`, `IOBluetoothDevice.openL2CAPChannelAsync`)
+to the phone, which is paired with the Mac once it connected over Bluetooth (dual-mode
+bond: the phone lists the Mac with `AudioSource Avrcp Handsfree_AG`). The phone accepts
+the channel without A2DP (`AcceptorControlCb` checks nothing else) and answers as AVRCP
+1.6 target: `GetElementAttributes` (title, artist, album, duration), `GetPlayStatus`,
+`RegisterNotification` (playback status, track changed; one-shot, register again).
+Events supported: 1, 2, 5, 8, 9, 0x0A, 0x0B.
+- Right after connecting the phone registers for `VOLUME_CHANGED` on the Mac (macOS's
+  own SDP record says AVRCP 1.5 with category 2); without an answer it logs
+  `VolumeEventTimeout` and `DisableAVC`. The Mac answers every command NOT IMPLEMENTED.
+- **Byte stream, not packets.** macOS 27 hands an app's L2CAP channel to bluetoothd
+  as a stream (`packetBased:0` in its log): frames written back to back reach the phone
+  merged into one L2CAP packet (it rejects the first, "Request packet is not valid", and
+  never sees the rest), and two frames from the phone may arrive in one read (on a player
+  switch: playback status and track changed together). The app writes one frame every
+  50 ms and splits what it reads by the AV/C lengths (vendor: parameter length,
+  passthrough: operand length).
+- **Volume keys count twice.** One UI adjusts the volume on the press and again on the
+  release (`sendMediaKeyEvent` checks the key before the key state), so the app sends
+  only the press: one step per click. Volume keys do not wake the phone's screen.
+- **Stale channel.** If the app's Bluetooth session ends while a channel is opening
+  (seen with a command line test tool), bluetoothd keeps the L2CAP channel with no owner
+  ("Could not find a session, endpoint or pipe for cid"): the phone keeps one AVRCP
+  device, refuses new channels, and even the continuity BLE link fails ("No such L2CAP
+  connection"). `IOBluetoothDevice.closeConnection()` does not clear it; turning the
+  phone's Bluetooth off and on does. A normal quit closes the channel cleanly.
+- **Classic link blocks the continuity link.** While a Bluetooth classic link (ACL) to
+  the phone is up, even without channels, CoreBluetooth cannot open the continuity BLE
+  L2CAP channel to the same phone ("No such L2CAP connection"); opened in the other
+  order (BLE first) both live together. So the AVRCP channel opens only while the
+  continuity link is up, and when that link drops (or the switch goes off) the app
+  closes the channel and the classic link (`IOBluetoothDevice.closeConnection()`).
+- **Coming back.** Phone's Bluetooth off and on: the channel closes at once, the
+  continuity link returns ~10 s after Bluetooth is back and AVRCP ~2 s later.
+- **Passthrough keys.** Samsung's `AvrcpTargetService.sendMediaKeyEvent` forwards
+  VOLUME_UP/DOWN as `adjustSuggestedStreamVolume` on the music stream (works), but
+  drops every other key unless the sender is a connected A2DP sink
+  ("sendMediaKeyEvent : not connected", "ignore passthrough key to disconnected
+  device"; PLAY/PAUSE/STOP only set a pending play key). So play, pause, next and
+  previous cannot go over AVRCP from a Mac.
+- **Cover art.** The cover art OBEX server (L2CAP PSM in `dumpsys bluetooth_manager`,
+  4103 here, basic mode) accepts CONNECT with the BIP cover art target
+  `7163DD54-4A7E-11E2-B47C-0050C2490048`, but attribute 8 (image handle) never comes
+  in `GetElementAttributes`: the phone sends it only to controllers whose SDP record
+  declares cover art (AVRCP 1.6), and the Mac's record belongs to macOS. Handles are
+  random 7-digit numbers (e.g. `9610190`). Not implemented.
+- Two channels opened back to back (or within a second of the previous close) may
+  close at once; one long-lived channel is fine.
+
+**Multi Control keys (works).** The phone's Multi Control service
+(`com.samsung.android.inputshare` 2.8) writes the 16-bit code of a `K` packet
+unchanged to a uinput keyboard (`libKeyboardLib.so`, `sendNativeKey`), so codes are
+Linux input codes: `KEY_PLAYPAUSE` 164, `KEY_NEXTSONG` 163, `KEY_PREVIOUSSONG` 165,
+`KEY_VOLUMEUP` 115, `KEY_VOLUMEDOWN` 114. Keys are dropped ("[handleKeyData] is
+pause") unless the phone has the focus: the Mac sends FOCUS_DEVICE_CHANGED to the
+phone, waits ~0.4 s (the injector resumes ~0.1 s after the message), sends the key and
+gives the focus back. That turns the phone's screen on (also from the lock screen).
+While a Multi Control session is open the phone shows a "Connesso al PC" notification:
+the app opens one only for keys and closes it after 20 s without keys. Opening takes
+~0.35 s. Keys pressed while it opens are queued and all delivered; with Multi Control
+already on, the keys use that session. Basic Windows Set 1 scan codes equal Linux codes; extended ones (`E0xx`, as
+`ScanCodes` sends arrows, Home/End, Cmd) are outside Linux's range (untested).
 
 ### Remote media data channel
 
