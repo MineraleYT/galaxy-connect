@@ -2,6 +2,23 @@ import Foundation
 import Network
 import GalaxyCore
 
+extension NWParameters {
+    /// TCP for links to a device on the LAN. A device that leaves the network
+    /// (airplane mode, Wi-Fi off) never closes its socket: without these
+    /// limits the link stays "up" for minutes and swallows every command.
+    /// Dropped after 6 s of unacknowledged data, or 3 failed probes when idle.
+    static var phoneLink: NWParameters {
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 5
+        tcp.keepaliveInterval = 2
+        tcp.keepaliveCount = 3
+        tcp.connectionDropTime = 6
+        return NWParameters(tls: nil, tcp: tcp)
+    }
+}
+
 /// A TCP socket carrying varint-framed messages. Main queue only.
 final class FramedSocket {
     var onFrame: ((Data) -> Void)?
@@ -14,7 +31,7 @@ final class FramedSocket {
     init(connection: NWConnection) { self.connection = connection }
 
     convenience init(host: String, port: UInt16) {
-        self.init(connection: NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp))
+        self.init(connection: NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .phoneLink))
     }
 
     func start(onReady: @escaping () -> Void) {
@@ -25,6 +42,10 @@ final class FramedSocket {
             case .waiting(let error): self?.close(String(localized: "TCP in attesa: \(String(describing: error))"))
             default: break
             }
+        }
+        // The Mac lost the network (Wi-Fi off): give up now, so commands go back to Bluetooth.
+        connection.viabilityUpdateHandler = { [weak self] viable in
+            if !viable { self?.close(String(localized: "Rete non disponibile.")) }
         }
         connection.start(queue: .main)
         receive()

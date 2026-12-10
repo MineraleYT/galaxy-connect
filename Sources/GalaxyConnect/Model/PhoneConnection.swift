@@ -228,7 +228,8 @@ final class PhoneConnection {
             research.observe(advertisement: context)
             #endif
             guard clipboardEnabled else { return }
-            perform((try? engine.observed(advertisement: context)) ?? [], via: nil)
+            // Ask on Bluetooth, where the event came from: a Wi-Fi link may be dead without us knowing yet.
+            perform((try? engine.observed(advertisement: context)) ?? [], via: .bluetooth)
         case .closed(let reason):
             teardown()
             transport = nil
@@ -504,7 +505,7 @@ final class PhoneConnection {
     private func startPresence() {
         guard hostsPresence, presence == nil, let record = try? LANRecord.make(profile: profile) else { return }
         do {
-            let listener = try NWListener(using: .tcp, on: .any)
+            let listener = try NWListener(using: .phoneLink, on: .any)
             listener.service = NWListener.Service(name: record.name, type: LANRecord.serviceType, domain: "local.",
                                                   txtRecord: NWTXTRecord(["DEVICE_ID": record.deviceID]))
             listener.newConnectionHandler = { [weak self] connection in
@@ -634,7 +635,7 @@ final class PhoneConnection {
         if let existing = commandListener {
             listener = existing
         } else {
-            listener = try NWListener(using: .tcp, on: .any)
+            listener = try NWListener(using: .phoneLink, on: .any)
             commandListener = listener
             listener.newConnectionHandler = { [weak self] connection in
                 MainActor.assumeIsolated {
