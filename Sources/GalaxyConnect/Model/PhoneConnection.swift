@@ -61,6 +61,9 @@ final class PhoneConnection {
     private var commandListener: NWListener?
     private var featureReply: CheckedContinuation<Bool, Never>?
     private var featureWaiters: [UInt8: CheckedContinuation<FeatureProtocol.Reply, Never>] = [:]
+    /// Latest request per waiter: a timeout acts only if its request is still the current one.
+    private var featureReplyToken = 0
+    private var featureWaiterTokens: [UInt8: Int] = [:]
     private var uploads: [ObjectIdentifier: UploadConnection] = [:]
     private var lastChangeCount = NSPasteboard.general.changeCount
     private var running = false
@@ -636,10 +639,13 @@ final class PhoneConnection {
         let reply = await withCheckedContinuation { (continuation: CheckedContinuation<FeatureProtocol.Reply, Never>) in
             featureWaiters[appID]?.resume(returning: .refused(String(localized: "richiesta sostituita")))
             featureWaiters[appID] = continuation
+            let token = (featureWaiterTokens[appID] ?? 0) &+ 1
+            featureWaiterTokens[appID] = token
             send(.sdkClient, request)
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(45))
-                guard let self, let waiter = self.featureWaiters.removeValue(forKey: appID) else { return }
+                guard let self, self.featureWaiterTokens[appID] == token,
+                      let waiter = self.featureWaiters.removeValue(forKey: appID) else { return }
                 waiter.resume(returning: .refused(String(localized: "il telefono non ha risposto (controlla la richiesta sul telefono)")))
             }
         }
@@ -690,10 +696,12 @@ final class PhoneConnection {
                     let accepted = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                         self.featureReply?.resume(returning: false)
                         self.featureReply = continuation
+                        self.featureReplyToken &+= 1
+                        let token = self.featureReplyToken
                         self.send(.sdkClient, request, via: route)
                         Task { [weak self] in
                             try? await Task.sleep(for: .seconds(10))
-                            guard let self, let pending = self.featureReply else { return }
+                            guard let self, self.featureReplyToken == token, let pending = self.featureReply else { return }
                             self.featureReply = nil
                             pending.resume(returning: false)
                         }
