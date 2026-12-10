@@ -105,6 +105,8 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
             }
             throw GalaxyError.rejected(String(localized: "Le Buds non sono comparse tra le uscite audio del Mac."))
         } catch {
+            // Never keep a channel that failed to open or to send: it would be reused as is.
+            closeChannel()
             Log.link.error("Buds switch failed: \(LoggableError.describe(error), privacy: .public)")
             onState?(.failed(String(describing: error)))
         }
