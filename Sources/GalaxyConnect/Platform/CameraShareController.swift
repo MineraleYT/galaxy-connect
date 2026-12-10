@@ -159,15 +159,24 @@ final class CameraShareController {
             let client = RTSPClient(host: host, port: port)
             rtsp = client
             Task {
+                // stopStreaming, disconnect or a newer play may have torn this
+                // client down meanwhile (teardownStream already closed it and
+                // its stream): then the state and the current stream are not ours.
                 do {
                     let sdp = try await client.describe()
+                    guard self.rtsp === client else { return }
                     stream.configure(sdp: sdp)
-                    if let rtcp = try await client.setup(rtpPort: stream.rtpPort, rtcpPort: stream.rtcpPort), rtcp > 0 {
-                        stream.sendReports(to: host, port: rtcp)
-                    }
+                    let rtcp = try await client.setup(rtpPort: stream.rtpPort, rtcpPort: stream.rtcpPort)
+                    guard self.rtsp === client else { return }
+                    if let rtcp, rtcp > 0 { stream.sendReports(to: host, port: rtcp) }
                     try await client.play()
+                    guard self.rtsp === client else { return }
                     Log.camera.info("Camera share: RTSP playing")
                 } catch {
+                    guard self.rtsp === client else {
+                        Log.camera.info("Camera share RTSP: stale attempt ended (\(String(describing: error), privacy: .public))")
+                        return
+                    }
                     Log.camera.error("Camera share RTSP: \(String(describing: error), privacy: .public)")
                     self.teardownStream()
                     self.state = .failed(String(describing: error))
