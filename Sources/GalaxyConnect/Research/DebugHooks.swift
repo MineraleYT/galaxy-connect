@@ -22,6 +22,15 @@ extension AppModel {
         observe("multiControl") { model, object in model.connectMultiControl(on: model.debugDevice(object)) }
         observe("multiControlStop") { model, _ in model.disconnectMultiControl() }
         observe("hotspot") { model, _ in model.connectToHotspot() }
+        // Continue apps: like clicking the first suggestion in the menu (object "phone" or "tablet" picks the device).
+        observe("continueApp") { model, object in
+            let kind = object.flatMap(Device.Kind.init(rawValue:))
+            guard let suggestion = model.continueSuggestions.first(where: { kind == nil || $0.deviceKind == kind }) else {
+                Log.link.info("Continue apps: no suggestion")
+                return
+            }
+            model.continueApp(suggestion)
+        }
         // Saves every device's resource tree under ~/Library/Logs/GalaxyConnect.
         observe("dumpResources") { model, _ in model.researchConnections.forEach { $0.requestResources() } }
         // Object "<kind>:<type>": "phone:1" photo, "phone:4" document scan, "phone:0" cancel.
@@ -33,7 +42,8 @@ extension AppModel {
             if let media = RemoteMedia.Kind(rawValue: type) { model.takeRemoteMedia(media, on: device) } else { model.cancelRemoteMedia() }
         }
         // Object "<kind>:<handler>:<command>:<kind 1|2|3>:<hex payload>", e.g. "phone:3:1:1:02"
-        // (Handoff GET_DATA for Samsung Notes). Both directions land in research-<kind>.log.
+        // (Handoff GET_DATA for Samsung Notes). Sent commands land in research-<kind>.log, and so do
+        // replies on handlers the app does not implement (`ResearchRecorder.unimplementedHandlers`).
         observe("rawCommand") { model, object in
             let parts = (object ?? "").split(separator: ":", omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 5, let device = Device.Kind(rawValue: parts[0]), let handler = UInt64(parts[1]),

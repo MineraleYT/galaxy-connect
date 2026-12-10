@@ -889,6 +889,11 @@ private struct DeviceSheet: View {
                 if on { model.connectToHotspot() }
             }
         }
+        FeatureRow(symbol: "arrow.up.forward.app", title: "Continua app",
+                   detail: "Apri sul Mac le pagine di Samsung Internet aperte su \(device.name)",
+                   isOn: model.continueAppsEnabled(for: device)) { on in
+            model.setContinueApps(on, for: device)
+        }
         if device.kind == .tablet {
             let starting = { if case .starting = model.secondScreen { true } else { false } }()
             let screenOn = model.secondScreen == .streaming

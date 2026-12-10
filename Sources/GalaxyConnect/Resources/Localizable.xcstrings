@@ -461,6 +461,26 @@
         }
       }
     },
+    "Apri nel browser del Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open in the Mac's browser"
+          }
+        }
+      }
+    },
+    "Apri sul Mac le pagine di Samsung Internet aperte su %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open on this Mac the Samsung Internet pages open on %@"
+          }
+        }
+      }
+    },
     "Aspetto" : {
       "localizations" : {
         "en" : {
@@ -1321,6 +1341,16 @@
         }
       }
     },
+    "Continua app" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue apps"
+          }
+        }
+      }
+    },
     "Controlla aggiornamenti" : {
       "localizations" : {
         "en" : {
@@ -1447,6 +1477,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Earbuds"
+          }
+        }
+      }
+    },
+    "Da %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From %@"
           }
         }
       }
@@ -2521,6 +2561,16 @@
         }
       }
     },
+    "La pagina non è più aperta sul dispositivo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The page is no longer open on the device."
+          }
+        }
+      }
+    },
     "Le Buds hanno rifiutato il collegamento." : {
       "localizations" : {
         "en" : {
@@ -2797,6 +2847,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "In the clipboard and in Downloads (%@)."
+          }
+        }
+      }
+    },
+    "Nessun browser ha aperto la pagina." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No browser opened the page."
           }
         }
       }
@@ -3207,6 +3267,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This copy of the app doesn't have call audio."
+          }
+        }
+      }
+    },
+    "Questa pagina non si può aprire sul Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This page can't be opened on the Mac."
           }
         }
       }

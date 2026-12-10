@@ -26,6 +26,7 @@ screen, phone camera as webcam and Galaxy Buds. Written from scratch in Swift an
 | Galaxy Buds auto switch | beta |
 | Second screen (Galaxy Tab) | beta, over a USB cable through Samsung's own USB channel, no `adb` or USB debugging needed (tested with a Galaxy Tab S9) |
 | Take photo / scan document on the phone (menu bar) | working (tested with a Galaxy S26 Ultra): photos and image scans go to the clipboard and Downloads, text scans to the clipboard |
+| Continue apps (Samsung Internet pages) | working (tested with a Galaxy S26 Ultra): the page open on the device shows up in the menu bar menu, a click opens it in the Mac's default browser; switch per device in its settings. Samsung Notes is ignored (no Mac app) |
 | Camera share (phone camera as webcam) | working (tested with a Galaxy S26 Ultra): as "OBS Virtual Camera" when OBS is installed, else in a preview window; own system webcam needs a paid Apple Developer signature, untested |
 
 ## Install
