@@ -31,25 +31,40 @@ final class CameraShareController {
     private var wantsStream = false
     private var stream: CameraStream?
     private var rtsp: RTSPClient?
+    /// Bumped by every `connect` and `disconnect`: a start that the phone
+    /// answers after the camera was turned off here is dropped.
+    private var attempt = 0
 
     func connect(using phone: PhoneConnection) {
         guard connection == nil else { return }
         state = .connecting
+        attempt += 1
+        let current = attempt
         Task { [self] in
             do {
                 let (ip, port, keys) = try await phone.startFeature(appID: CameraShare.appID)
+                guard attempt == current else {
+                    Log.camera.info("Camera share: start answered after it was cancelled, dropped")
+                    return
+                }
                 let connection = FeatureConnection(ip: ip, port: port, keys: keys)
                 phoneIP = ip
-                connection.onReady = { [weak self] in
-                    guard let self else { return }
+                connection.onReady = { [weak self, weak connection] in
+                    guard let self, self.owns(connection) else { return }
                     Log.camera.info("Camera share session ready")
                     self.state = .ready
                     if self.wantsStream { self.requestStream() }
                 }
-                connection.onData = { [weak self] data in self?.receive(data) }
-                connection.onStreamCommand = { [weak self] data in self?.receiveStreamCommand(data) }
-                connection.onClose = { [weak self] reason in
-                    guard let self else { return }
+                connection.onData = { [weak self, weak connection] data in
+                    guard let self, self.owns(connection) else { return }
+                    self.receive(data)
+                }
+                connection.onStreamCommand = { [weak self, weak connection] data in
+                    guard let self, self.owns(connection) else { return }
+                    self.receiveStreamCommand(data)
+                }
+                connection.onClose = { [weak self, weak connection] reason in
+                    guard let self, self.owns(connection) else { return }
                     Log.camera.info("Camera share session closed: \(reason, privacy: .public)")
                     self.teardownStream()
                     self.connection = nil
@@ -58,9 +73,15 @@ final class CameraShareController {
                 self.connection = connection
                 connection.start()
             } catch {
+                guard attempt == current else { return }
                 state = .failed(String(describing: error))
             }
         }
+    }
+
+    /// Whether `connection` is still the controller's, not one replaced or closed since.
+    private func owns(_ connection: FeatureConnection?) -> Bool {
+        connection != nil && connection === self.connection
     }
 
     /// Ask the phone to start its camera (an app opened the webcam, or the preview).
@@ -78,6 +99,7 @@ final class CameraShareController {
     }
 
     func disconnect() {
+        attempt += 1
         wantsStream = false
         if stream != nil { connection?.send(CameraShare.stopStreaming) }
         teardownStream()
