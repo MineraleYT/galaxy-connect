@@ -99,11 +99,17 @@ public final class UDPSocket: @unchecked Sendable {
         source = nil
     }
 
+    /// A running read handler keeps calling recvfrom on the descriptor, so with a read source
+    /// active the descriptor is closed by its cancel handler, after that handler has returned.
     public func close() {
-        stopReceiving()
-        if fd >= 0 {
-            Darwin.close(fd)
-            fd = -1
+        let descriptor = fd
+        fd = -1
+        guard descriptor >= 0 else { stopReceiving(); return }
+        if let source {
+            source.setCancelHandler { Darwin.close(descriptor) }
+            stopReceiving()
+        } else {
+            Darwin.close(descriptor)
         }
     }
 
