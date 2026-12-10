@@ -304,6 +304,11 @@ final class MultiControlController {
         guard var session, let out = try? session.takeControl(entry: entry) else { return }
         self.session = session
         guard startCapture() else { return }
+        // The phone may still hold the focus for a media key: it is the user's now,
+        // so the pending release must not hand it back while the input is captured.
+        mediaFocus = false
+        mediaRelease?.cancel()
+        mediaRelease = nil
         Log.link.info("Multi Control: taking control at \(entry, privacy: .public)")
         perform(out)
         state = .controlling
