@@ -188,11 +188,16 @@ final class StorageShareController {
         }
     }
 
-    func disconnect() {
-        if case .mounted(let url) = state {
-            guard unmount(url.path, 0) == 0 else {
+    /// `force`: the session must end even with files still open (the device left the account):
+    /// the volume is force-unmounted instead of keeping it until they are closed.
+    func disconnect(force: Bool = false) {
+        if case .mounted(let url) = state, unmount(url.path, 0) != 0 {
+            guard force else {
                 state = .failed(String(localized: "Chiudi i file aperti dal telefono, poi riprova."))
                 return
+            }
+            if unmount(url.path, MNT_FORCE) != 0 {
+                Log.link.error("Files: forced unmount failed, errno \(errno, privacy: .public)")
             }
         }
         if let user { send("smbDeleteCredentialsReq#" + user) }
