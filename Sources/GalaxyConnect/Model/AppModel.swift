@@ -855,12 +855,17 @@ final class AppModel {
             return await handleSecondScreenRequest(on: request.on, from: connection)
         }
         guard request.feature == MyDeviceCommand.Feature.multiControl.rawValue else { return false }
+        let id = connections.first { $0.value === connection }?.key
+        // The session belongs to one device: another one's panel must not close it,
+        // and turning it on there moves it to that device (`connectMultiControl`
+        // closes the previous session).
+        let ownSession = multiControl != .off && multiControlDeviceID == id
         guard request.on else {
-            disconnectMultiControl()
+            if ownSession { disconnectMultiControl() }
             return true
         }
-        if multiControl == .ready || multiControl == .controlling { return true }
-        connectMultiControl(using: connection, id: connections.first { $0.value === connection }?.key)
+        if ownSession, multiControl == .ready || multiControl == .controlling { return true }
+        connectMultiControl(using: connection, id: id)
         // Answer once the session is up (the phone shows "connecting" meanwhile).
         for _ in 0..<60 {
             switch multiControl {
