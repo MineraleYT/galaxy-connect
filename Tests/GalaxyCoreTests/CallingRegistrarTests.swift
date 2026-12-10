@@ -198,7 +198,10 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
                                      timing: Self.fast, contextProvider: { Self.context() })
         let closed = Notified()
         registrar.onClosed = { _ in closed.record("closed") }
+        let started = Date()
         try await registrar.connectAndRegister()
+        // The hang-up must end the attempt at once, not the REGISTER timeout.
+        #expect(Date().timeIntervalSince(started) < Self.fast.requestTimeout / 2)
         await waitFor({ !closed.events.isEmpty || good.closed }, seconds: 0.5)
         #expect(closing.closed)
         #expect(closed.events.isEmpty)
