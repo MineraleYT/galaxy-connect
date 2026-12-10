@@ -3371,6 +3371,16 @@
         }
       }
     },
+    "Per vedere la batteria attiva \"Hotspot automatico\" sul telefono: Impostazioni > Connessioni > Hotspot mobile e tethering > Hotspot mobile. La modalità aereo lo disattiva." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To see the battery, turn on \"Auto Hotspot\" on the phone: Settings > Connections > Mobile Hotspot and Tethering > Mobile Hotspot. Airplane mode turns it off."
+          }
+        }
+      }
+    },
     "Pop-up" : {
       "localizations" : {
         "en" : {
