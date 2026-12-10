@@ -182,6 +182,29 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         await registrar.stop()
     }
 
+    @Test func serverClosingDuringAnAttemptDoesNotReportAClosedRegistration() async throws {
+        let closing = Self.friendlyServer()
+        let answer = closing.reply
+        closing.reply = { [weak closing] message in
+            // Hangs up while the real REGISTER is in flight; the unregister before it is answered.
+            guard message.method == "REGISTER", message.header("expires") != "0" else { return answer(message) }
+            DispatchQueue.global().async { closing?.close() }
+            return []
+        }
+        let good = Self.friendlyServer()
+        let registrar = SIPRegistrar(context: Self.context(servers: ["a.example.invalid:1", "b.example.invalid:2"]),
+                                     wlanNodeID: "", connector: { server in server.hasPrefix("a.") ? closing : good },
+                                     timing: Self.fast, contextProvider: { Self.context() })
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        try await registrar.connectAndRegister()
+        await waitFor({ !closed.events.isEmpty || good.closed }, seconds: 0.5)
+        #expect(closing.closed)
+        #expect(closed.events.isEmpty)
+        #expect(registrar.registered && !good.closed)
+        await registrar.stop()
+    }
+
     @Test func acknowledgesNotifyAndExposesDialogStates() async throws {
         let server = Self.friendlyServer()
         let registrar = registrar(server)
