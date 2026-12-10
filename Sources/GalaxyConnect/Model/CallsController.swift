@@ -52,17 +52,17 @@ final class CallsController {
 
     /// How a call ringing here is announced (Calls page).
     enum Alert: String, CaseIterable, Identifiable {
-        /// A macOS notification with Accept and Decline.
-        case notification
-        /// The app's own card at the top right of the screen.
+        /// The app's own banner, drawn like a macOS notification, with Accept and Decline always on show.
         case popup
+        /// A macOS notification; macOS keeps Accept and Decline under Options.
+        case notification
         /// Neither: the window comes forward instead.
         case window
 
         var id: Self { self }
 
         static var saved: Alert {
-            UserDefaults.standard.string(forKey: Prefs.callAlert).flatMap(Alert.init(rawValue:)) ?? .notification
+            UserDefaults.standard.string(forKey: Prefs.callAlert).flatMap(Alert.init(rawValue:)) ?? .popup
         }
     }
 

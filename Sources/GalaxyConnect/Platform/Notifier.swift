@@ -24,8 +24,12 @@ enum Notifier {
         ])
     }
 
-    static func requestPermission() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    /// Asks macOS once (later calls answer at once). `then` runs on the main thread, with the answer.
+    static func requestPermission(then: (@MainActor (Bool) -> Void)? = nil) {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard let then else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { then(granted) } }
+        }
     }
 
     /// Whether notifications can show up at all (allowed in System Settings).

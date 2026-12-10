@@ -983,7 +983,7 @@ enum Prefs {
     static let clipboardImages = "feature.clipboard.images"
     static let clipboardHistory = "feature.clipboard.history"
     static let calls = "feature.calls"
-    /// How a call ringing here is announced: CallsController.Alert, a notification unless changed.
+    /// How a call ringing here is announced: CallsController.Alert, the pop-up unless changed.
     static let callAlert = "feature.calls.alert"
     static let files = "feature.files"
     static let multiControl = "feature.multiControl"

@@ -2,8 +2,10 @@ import AppKit
 import SwiftUI
 
 /// The pop-up for a call ringing on this Mac: who is calling, with Accept and Decline.
-/// A small floating card at the top right of the screen, over every app and Space
-/// (full-screen ones too), shown without taking focus from the app in use.
+/// Drawn like a macOS notification banner (same place, size, glass and type), plus the two
+/// buttons, always visible: system notifications can't keep buttons on show, and the system
+/// call UI (CallKit) isn't available to macOS apps. Floats over every app and Space
+/// (full-screen ones too) without taking focus from the app in use.
 @MainActor
 final class IncomingCallPanel {
     /// Who is calling, as the network gave it. Either part may be empty.
@@ -21,7 +23,8 @@ final class IncomingCallPanel {
     /// Shows the card, or updates the one already on screen.
     /// - accept / decline: the two buttons. `open`: a click anywhere else on the card.
     func show(_ caller: Caller, accept: @escaping () -> Void, decline: @escaping () -> Void, open: @escaping () -> Void) {
-        let card = IncomingCallCard(caller: caller, accept: accept, decline: decline, open: open)
+        let card = IncomingCallCard(caller: caller, accept: accept, decline: decline, open: open,
+                                    close: { [weak self] in self?.dismiss() })
         generation += 1
         let wasShown = isShown
         isShown = true
@@ -32,7 +35,10 @@ final class IncomingCallPanel {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let size = host.fittingSize
         let visible = screen.visibleFrame
-        shownFrame = NSRect(x: visible.maxX - size.width - Self.margin, y: visible.maxY - size.height - Self.margin,
+        // The card sits where macOS puts notification banners; the window is larger by `inset`
+        // all round, for the close button that pokes out of the corner.
+        shownFrame = NSRect(x: visible.maxX - size.width - Self.rightMargin + IncomingCallCard.inset,
+                            y: visible.maxY - size.height - Self.topMargin + IncomingCallCard.inset,
                             width: size.width, height: size.height)
         if wasShown {
             panel.setFrame(shownFrame, display: true)
@@ -50,7 +56,7 @@ final class IncomingCallPanel {
         }
     }
 
-    /// Slides the card out: the call stopped ringing here.
+    /// Slides the card out: the call stopped ringing here, or the close button was clicked.
     func dismiss() {
         guard let panel, isShown else { return }
         isShown = false
@@ -72,7 +78,9 @@ final class IncomingCallPanel {
         }
     }
 
-    private static let margin: CGFloat = 12
+    // Measured on macOS's own banners: 16 pt from the screen's right edge, 6 pt under the menu bar.
+    private static let rightMargin: CGFloat = 16
+    private static let topMargin: CGFloat = 6
     private static let travel: CGFloat = 40
 
     private func makePanel() -> NSPanel {
@@ -88,6 +96,7 @@ final class IncomingCallPanel {
         panel.becomesKeyOnlyIfNeeded = true
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
+        panel.acceptsMouseMovedEvents = true
         self.panel = panel
         return panel
     }
@@ -98,17 +107,26 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// The card: a pulsing avatar, the name (or the number), the number under it, and the two buttons.
+/// A notification banner: the contact's monogram with the app's icon on it (like Messages),
+/// the name in bold with the number under it (or just the number), "Incoming call", and the
+/// Decline / Accept buttons under the text. Hovering shows the close button on the corner, as on
+/// macOS's banners; it only hides the card (the call keeps ringing, and stays in the window).
 /// Caller text is shown as given, never as Markdown.
 private struct IncomingCallCard: View {
     let caller: IncomingCallPanel.Caller
     let accept: () -> Void
     let decline: () -> Void
     let open: () -> Void
+    let close: () -> Void
+    @State private var hovering = false
 
-    private static let radius: CGFloat = 18
-    private static let accept = Color(nsColor: NSColor(srgbRed: 0x22 / 255, green: 0xC5 / 255, blue: 0x5E / 255, alpha: 1))
-    private static let decline = Color(nsColor: NSColor(srgbRed: 0xEF / 255, green: 0x44 / 255, blue: 0x44 / 255, alpha: 1))
+    /// Room around the banner inside the window, for the close button.
+    static let inset: CGFloat = 8
+    // Measured on macOS's banners: 344 pt wide, 14 pt side padding, text 59 pt from the left edge.
+    private static let width: CGFloat = 344
+    private static let radius: CGFloat = 20
+    private static let accept = Color(nsColor: NSColor(srgbRed: 0x30 / 255, green: 0xD1 / 255, blue: 0x58 / 255, alpha: 1))   // systemGreen
+    private static let decline = Color(nsColor: NSColor(srgbRed: 0xFF / 255, green: 0x45 / 255, blue: 0x3A / 255, alpha: 1))  // systemRed
 
     private var title: String {
         if !caller.name.isEmpty { return caller.name }
@@ -121,74 +139,96 @@ private struct IncomingCallCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 6) {
-                Image(systemName: "phone.arrow.down.left.fill")
-                    .foregroundStyle(Self.accept)
-                Text("Chiamata in arrivo")
-                    .foregroundStyle(Theme.foreground)
-                Spacer(minLength: 8)
-                Text(verbatim: "Galaxy Connect")
-                    .foregroundStyle(Theme.mutedForeground)
+        banner
+            .overlay(alignment: .topLeading) {
+                if hovering {
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20, height: 20)
+                            .background(.regularMaterial, in: Circle())
+                            .overlay(Circle().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+                            .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: -Self.inset + 1, y: -Self.inset + 1)
+                    .help(Text("Chiudi"))
+                    .transition(.opacity)
+                }
             }
-            .font(.system(size: 11, weight: .semibold))
+            .padding(Self.inset)
+            .onHover { inside in withAnimation(.easeOut(duration: 0.12)) { hovering = inside } }
+    }
 
-            HStack(spacing: 14) {
+    private var banner: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
                 CallerAvatar(name: caller.name)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: title)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Theme.foreground)
-                        .monospacedDigit()
+                        .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
-                        .truncationMode(.tail)
                     if let subtitle {
                         Text(verbatim: subtitle)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.mutedForeground)
-                            .monospacedDigit()
+                            .font(.system(size: 13, weight: .semibold))
                             .lineLimit(1)
-                            .textSelection(.enabled)
                     }
+                    Text("Chiamata in arrivo")
+                        .font(.system(size: 13))
                 }
+                .monospacedDigit()
+                .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: open)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Button(action: decline) {
                     Label("Rifiuta", systemImage: "phone.down.fill")
                 }
-                .buttonStyle(CallActionButtonStyle(color: Self.decline))
-                .keyboardShortcut(.cancelAction)
+                .buttonStyle(BannerButtonStyle(color: Self.decline))
                 Button(action: accept) {
                     Label("Accetta", systemImage: "phone.fill")
                 }
-                .buttonStyle(CallActionButtonStyle(color: Self.accept))
+                .buttonStyle(BannerButtonStyle(color: Self.accept))
             }
         }
-        .padding(16)
-        .frame(width: 340)
-        .background {
-            ZStack {
-                VisualEffectBackground()
-                Theme.card.opacity(0.55)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
-        }
-        .overlay(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Theme.border))
-        .contentShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
-        .onTapGesture(perform: open)
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 12)
+        .frame(width: Self.width)
+        .modifier(BannerBackground(radius: Self.radius))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Chiamata in arrivo da \(title)"))
     }
 }
 
-/// Initials on a blue circle (a person glyph without a name), with rings that pulse while it rings.
+/// The banner's glass: Liquid Glass where macOS has it (as its own banners), else the blurred material.
+private struct BannerBackground: ViewModifier {
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(.regular, in: shape)
+                .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+        } else {
+            content
+                .background(VisualEffectBackground().clipShape(shape))
+                .overlay(shape.strokeBorder(.white.opacity(0.15), lineWidth: 0.5))
+        }
+    }
+}
+
+/// The contact's monogram (a person without a name), grey like Contacts', with the app's
+/// icon on its corner, as macOS shows communication notifications.
 private struct CallerAvatar: View {
     let name: String
-    @State private var pulsing = false
 
-    private static let size: CGFloat = 46
+    private static let size: CGFloat = 35
 
     private var initials: String {
         let words = name.split(whereSeparator: { $0.isWhitespace }).filter { $0.first?.isLetter == true }
@@ -197,34 +237,30 @@ private struct CallerAvatar: View {
 
     var body: some View {
         ZStack {
-            ForEach(0..<2) { ring in
-                Circle()
-                    .stroke(Theme.primary.opacity(0.5), lineWidth: 2)
-                    .scaleEffect(pulsing ? 1.55 : 1)
-                    .opacity(pulsing ? 0 : 0.9)
-                    .animation(.easeOut(duration: 1.6).repeatForever(autoreverses: false).delay(Double(ring) * 0.8), value: pulsing)
-            }
-            Circle()
-                .fill(LinearGradient(colors: [Theme.primary.opacity(0.85), Theme.primary], startPoint: .top, endPoint: .bottom))
+            Circle().fill(LinearGradient(colors: [Color(white: 0.66), Color(white: 0.52)], startPoint: .top, endPoint: .bottom))
             if initials.isEmpty {
                 Image(systemName: "person.fill")
-                    .font(.system(size: 20, weight: .medium))
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(.white)
             } else {
                 Text(verbatim: initials)
-                    .font(.system(size: 17, weight: .semibold, design: .rounded))
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
             }
         }
         .frame(width: Self.size, height: Self.size)
-        .padding(4)
-        .onAppear { pulsing = true }
+        .overlay(alignment: .bottomTrailing) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 18, height: 18)
+                .offset(x: 4, y: 4)
+        }
         .accessibilityHidden(true)
     }
 }
 
-/// A full-width, rounded, colored button for Accept and Decline.
-private struct CallActionButtonStyle: ButtonStyle {
+/// Decline and Accept: rounded, coloured, sharing the banner's width.
+private struct BannerButtonStyle: ButtonStyle {
     let color: Color
 
     func makeBody(configuration: Configuration) -> some View {
@@ -232,14 +268,13 @@ private struct CallActionButtonStyle: ButtonStyle {
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
-            .frame(height: 34)
-            .background(color.opacity(configuration.isPressed ? 0.8 : 1),
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .contentShape(Rectangle())
+            .frame(height: 30)
+            .background(color.opacity(configuration.isPressed ? 0.75 : 1), in: Capsule())
+            .contentShape(Capsule())
     }
 }
 
-/// The blurred window background behind the card.
+/// The blurred background behind the banner before macOS 26.
 private struct VisualEffectBackground: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()

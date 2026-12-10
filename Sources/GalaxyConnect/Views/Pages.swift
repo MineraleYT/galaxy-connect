@@ -432,7 +432,7 @@ struct BudsPage: View {
 /// Calls are still being built. Everything here starts from an explicit click, and this Mac never dials.
 struct CallsPage: View {
     @Environment(AppModel.self) private var model
-    @AppStorage(Prefs.callAlert) private var callAlert = CallsController.Alert.notification
+    @AppStorage(Prefs.callAlert) private var callAlert = CallsController.Alert.popup
 
     var body: some View {
         let calls = model.callsController
@@ -467,10 +467,10 @@ struct CallsPage: View {
                         CallsStatusRow(readySince: calls.readySince)
                     }
                     SettingsRow("Avviso di chiamata in arrivo",
-                                detail: "Come il Mac ti mostra chi chiama, con Accetta e Rifiuta. Perché la notifica resti sullo schermo con i pulsanti visibili, scegli lo stile Avvisi per Galaxy Connect in Impostazioni di Sistema > Notifiche.") {
+                                detail: "Come il Mac ti mostra chi chiama. Il pop-up ha l'aspetto di una notifica, con Accetta e Rifiuta sempre visibili; nella notifica di sistema macOS li mette sotto Opzioni.") {
                         Picker("Avviso di chiamata in arrivo", selection: $callAlert) {
-                            Text("Notifica di sistema").tag(CallsController.Alert.notification)
                             Text("Pop-up").tag(CallsController.Alert.popup)
+                            Text("Notifica di sistema").tag(CallsController.Alert.notification)
                             Text("Apri la finestra").tag(CallsController.Alert.window)
                         }
                         .labelsHidden()

@@ -971,6 +971,16 @@
         }
       }
     },
+    "Chiudi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close"
+          }
+        }
+      }
+    },
     "Chiudi i file aperti dal telefono, poi riprova." : {
       "localizations" : {
         "en" : {
@@ -1191,12 +1201,12 @@
         }
       }
     },
-    "Come il Mac ti mostra chi chiama, con Accetta e Rifiuta. Perché la notifica resti sullo schermo con i pulsanti visibili, scegli lo stile Avvisi per Galaxy Connect in Impostazioni di Sistema > Notifiche." : {
+    "Come il Mac ti mostra chi chiama. Il pop-up ha l'aspetto di una notifica, con Accetta e Rifiuta sempre visibili; nella notifica di sistema macOS li mette sotto Opzioni." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "How the Mac shows who is calling, with Accept and Decline. To keep the notification on screen with its buttons visible, choose the Alerts style for Galaxy Connect in System Settings > Notifications."
+            "value" : "How the Mac shows who is calling. The pop-up looks like a notification, with Accept and Decline always visible; in a system notification macOS puts them under Options."
           }
         }
       }
