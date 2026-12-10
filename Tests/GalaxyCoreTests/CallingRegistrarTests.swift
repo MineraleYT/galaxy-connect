@@ -188,7 +188,8 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         closing.reply = { [weak closing] message in
             // Hangs up while the real REGISTER is in flight; the unregister before it is answered.
             guard message.method == "REGISTER", message.header("expires") != "0" else { return answer(message) }
-            DispatchQueue.global().async { closing?.close() }
+            guard let closing else { return [] }
+            DispatchQueue.global().async { closing.close() }
             return []
         }
         let good = Self.friendlyServer()
