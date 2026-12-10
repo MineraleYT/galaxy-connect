@@ -293,7 +293,7 @@ private struct SidebarToggle: View {
         .keyboardShortcut("s", modifiers: [.control, .command])
         // A button takes one shortcut, so ⌘B gets its own invisible one.
         .background {
-            Button("", action: toggle)
+            Button(action: toggle) { EmptyView() }
                 .keyboardShortcut("b", modifiers: .command)
                 .opacity(0)
                 .frame(width: 0, height: 0)
