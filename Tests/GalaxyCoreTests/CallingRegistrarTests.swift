@@ -327,6 +327,56 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         await registrar.stop()
     }
 
+    /// A request inside a dialog (To-tag set) for a call that no longer exists on this Mac.
+    func staleInDialog(_ method: String, id: String) throws -> Data {
+        try SIPMessage.encode("\(method) sip:gruu@samsungims.com SIP/2.0", headers: [
+            ("Via", "SIP/2.0/TLS pcscf.example.invalid;branch=z9hG4bK\(id)"), ("From", "<sip:caller@samsungims.com>;tag=c"),
+            ("To", "<sip:LINE1@samsungims.com>;tag=ended"), ("Call-ID", "gone-\(id)"), ("CSeq", "11 \(method)"),
+            ("Contact", "<sip:peer@sbc.example.invalid;transport=tls>"),
+        ])
+    }
+
+    /// A re-INVITE for a call already over must not ring as a new call: 481, no IncomingCall.
+    @Test func reinviteOfAnEndedCallGets481AndDoesNotRing() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        registrar.ringsIncoming = true
+        let rang = Notified()
+        registrar.onIncomingCall = { rang.record($0.callID) }
+        try await registrar.connectAndRegister()
+        server.inject(try staleInDialog("INVITE", id: "ri"))
+        await waitFor { server.sent.contains { $0.status != nil && $0.cseq?.method == "INVITE" && $0.status != 100 } }
+        let answers = server.sent.filter { $0.status != nil && $0.cseq?.method == "INVITE" }
+        #expect(answers.map(\.status) == [481])
+        #expect(registrar.incomingCalls.isEmpty && rang.events.isEmpty)
+        await registrar.stop()
+    }
+
+    @Test func updateOutsideAnyDialogGets481() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        for method in ["UPDATE", "INFO", "PRACK"] { server.inject(try staleInDialog(method, id: method.lowercased())) }
+        await waitFor { ["UPDATE", "INFO", "PRACK"].allSatisfy { m in server.sent.contains { $0.status != nil && $0.cseq?.method == m } } }
+        for method in ["UPDATE", "INFO", "PRACK"] {
+            #expect(server.sent.first { $0.status != nil && $0.cseq?.method == method }?.status == 481)
+        }
+        await registrar.stop()
+    }
+
+    /// The NOTIFYs of our own subscriptions carry a To-tag too: they are still acknowledged with 200.
+    @Test func subscriptionNotifyWithToTagIsStillAccepted() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        await waitFor { registrar.subscribeStatus["dialog"] == 200 }
+        server.inject(try subscriptionNotify(server, state: "active;expires=3600"))
+        await waitFor { server.sent.contains { $0.status != nil && $0.cseq?.method == "NOTIFY" } }
+        #expect(server.sent.first { $0.status != nil && $0.cseq?.method == "NOTIFY" }?.status == 200)
+        #expect(registrar.notifyCounts["dialog"] == 1)
+        await registrar.stop()
+    }
+
     @Test func invitesReachTheControllerAndOptionsAreAnswered() async throws {
         let server = Self.friendlyServer()
         let registrar = registrar(server)
