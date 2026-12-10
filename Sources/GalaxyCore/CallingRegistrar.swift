@@ -137,6 +137,9 @@ public struct RegistrarTiming: Sendable {
                 try? await Task.sleep(nanoseconds: UInt64(timing.afterUnregister * 1_000_000_000))
                 status("Registro questo Mac…")
                 try await register(expires: requestedExpires)
+                // A hang-up right after the 200 may have been handled before `registered` was set, and so
+                // ignored by `transportClosed`: treat it as a failed attempt, whatever order things ran in.
+                guard !dispatcher.closed else { throw GalaxyError.rejected("La connessione alle chiamate si è chiusa.") }
                 startKeepAlive()
                 startRefresh()
                 startSubscriptions()
