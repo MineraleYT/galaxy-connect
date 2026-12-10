@@ -338,12 +338,39 @@ public struct RegistrarTiming: Sendable {
         keepAliveTask?.cancel()
         keepAliveTask = Task { [weak self] in
             while !Task.isCancelled {
-                guard let seconds = self?.timing.keepAlive else { return }
+                guard let seconds = self?.timing.keepAlive, let wait = self?.timing.pongTimeout else { return }
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                 if Task.isCancelled { break }
-                self?.dispatcher?.send(Data("\r\n\r\n".utf8)) // RFC 5626 keepalive
+                guard let before = self?.sendKeepAlive() else { return }
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                if Task.isCancelled { break }
+                self?.checkPong(since: before)
             }
         }
+    }
+
+    /// Everything the server has sent on this connection: messages and pongs.
+    private var inboundActivity: Int {
+        guard let dispatcher, let transport else { return 0 }
+        return dispatcher.stats.requests + dispatcher.stats.responses + transport.pongsReceived
+    }
+
+    /// Sends an RFC 5626 keepalive and returns the inbound activity just before it, nil without a connection.
+    private func sendKeepAlive() -> Int? {
+        guard let dispatcher else { return nil }
+        let before = inboundActivity
+        dispatcher.send(Data("\r\n\r\n".utf8))
+        return before
+    }
+
+    /// Nothing at all came back within the pong timeout: the connection is dead even though no one closed it
+    /// (new IP, sleep, expired NAT). The check is armed only once this server has answered a keepalive,
+    /// because some P-CSCFs never send pongs and would otherwise always look dead.
+    private func checkPong(since before: Int) {
+        guard registered, let transport, let dispatcher, transport.pongsReceived > 0, inboundActivity == before else { return }
+        transport.close()
+        // Same path as a connection the server closed: dispatcher → transportClosed → onClosed.
+        dispatcher.shutdown(GalaxyError.rejected("Il server delle chiamate non risponde ai keepalive."))
     }
 
     private func startRefresh() {
