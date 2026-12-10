@@ -166,6 +166,22 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         await registrar.stop()
     }
 
+    @Test func failedAttemptOnAnOpenConnectionDoesNotReportAClosedRegistration() async throws {
+        let refusing = Self.friendlyServer(registerStatus: 503)
+        let good = Self.friendlyServer()
+        let registrar = SIPRegistrar(context: Self.context(servers: ["a.example.invalid:1", "b.example.invalid:2"]),
+                                     wlanNodeID: "", connector: { server in server.hasPrefix("a.") ? refusing : good },
+                                     timing: Self.fast, contextProvider: { Self.context() })
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        try await registrar.connectAndRegister()
+        #expect(refusing.closed)
+        await waitFor({ !closed.events.isEmpty }, seconds: 0.5)
+        #expect(closed.events.isEmpty)
+        #expect(registrar.registered && !good.closed)
+        await registrar.stop()
+    }
+
     @Test func acknowledgesNotifyAndExposesDialogStates() async throws {
         let server = Self.friendlyServer()
         let registrar = registrar(server)
