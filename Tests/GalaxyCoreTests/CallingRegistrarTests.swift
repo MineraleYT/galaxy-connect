@@ -333,6 +333,19 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         #expect(SIPBuild.newBranch().hasPrefix("z9hG4bK"))
     }
 
+    /// A bare "=" parameter (empty name and value) is skipped instead of crashing.
+    @Test func emptyParameterIsIgnored() {
+        #expect(SIPMessage.parameter("branch", in: "SIP/2.0/WS host;=") == nil)
+        #expect(SIPMessage.parameter("branch", in: "SIP/2.0/WS host;=;branch=z9hG4bK2") == "z9hG4bK2")
+        #expect(SIPMessage.parameter("tag", in: "<sip:x@y>;=") == nil)
+        let response = SIPMessage(startLine: "SIP/2.0 200 OK", headers: [
+            .init(name: "via", value: "SIP/2.0/WS host;="),
+            .init(name: "from", value: "<sip:x@y>;="),
+        ], body: Data())
+        #expect(response.branch == nil)
+        #expect(response.tag(of: "from") == nil)
+    }
+
     @Test @MainActor func dialogStatesParseWithAndWithoutAttributes() {
         #expect(SIPRegistrar.dialogStates(in: "<d><state>early</state></d>") == ["early"])
         #expect(SIPRegistrar.dialogStates(in: "<d><state reason=\"x\">confirmed</state><state>terminated</state></d>") == ["confirmed", "terminated"])
