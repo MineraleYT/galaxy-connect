@@ -152,7 +152,8 @@ private struct IncomingCallCard: View {
                             .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
                     }
                     .buttonStyle(.plain)
-                    .offset(x: -Self.inset + 1, y: -Self.inset + 1)
+                    // Where macOS puts its own: centred 4 pt in from the left edge and 6 pt down from the top.
+                    .offset(x: -6, y: -4)
                     .help(Text("Chiudi"))
                     .transition(.opacity)
                 }
