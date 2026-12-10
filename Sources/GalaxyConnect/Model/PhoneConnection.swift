@@ -565,6 +565,7 @@ final class PhoneConnection {
         commandListener = nil
         sdkListener?.cancel()
         sdkListener = nil
+        sdkKeys = []
         presence?.cancel()
         presence = nil
         inboundFeatures.forEach { $0.close() }
@@ -671,7 +672,8 @@ final class PhoneConnection {
         // The app key derives from a command key; try the Wi-Fi link's first, then Bluetooth's.
         let keys = try [readyWifi?.sessionKey, bleKey].compactMap { $0 }.map { try FeatureProtocol.appKey(sessionKey: $0, appID: appID) }
         // Samsung's own client always offers an SDK listener port; the phone refuses PT 0 for some features.
-        let sdkPort = try await sdkListenerPort(keys: keys)
+        sdkKeys = keys
+        let sdkPort = try await sdkListenerPort()
         let request = try FeatureProtocol.request(appID: appID, local: profile.localAddress, networks: advertisedNetworks(),
                                                   sdkPort: sdkPort, commandPort: try await commandPort())
         let reply = await withCheckedContinuation { (continuation: CheckedContinuation<FeatureProtocol.Reply, Never>) in
@@ -698,11 +700,13 @@ final class PhoneConnection {
     }
 
     private var sdkListener: NWListener?
+    /// App keys of the latest feature request: the listener is shared, so inbound sockets use these.
+    private var sdkKeys: [Data] = []
     private var inboundFeatures: [FeatureConnection] = []
 
     /// Listener the phone may use for feature sockets; inbound sockets are authenticated and logged.
     /// Concurrent callers wait on the listener already being set up instead of creating another.
-    private func sdkListenerPort(keys: [Data]) async throws -> UInt16 {
+    private func sdkListenerPort() async throws -> UInt16 {
         let listener: NWListener
         if let existing = sdkListener {
             listener = existing
@@ -713,7 +717,7 @@ final class PhoneConnection {
                 MainActor.assumeIsolated {
                     guard let self, self.inboundFeatures.count < 3 else { connection.cancel(); return }
                     Log.link.info("Phone opened an inbound feature socket")
-                    let feature = FeatureConnection(socket: FramedSocket(connection: connection), keys: keys)
+                    let feature = FeatureConnection(socket: FramedSocket(connection: connection), keys: self.sdkKeys)
                     feature.onClose = { [weak self, weak feature] _ in self?.inboundFeatures.removeAll { $0 === feature } }
                     self.inboundFeatures.append(feature)
                     feature.start()
