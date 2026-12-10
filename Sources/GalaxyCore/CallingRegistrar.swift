@@ -387,6 +387,8 @@ public struct RegistrarTiming: Sendable {
         refreshTask = nil
         keepAliveTask = nil
         readTask = nil
+        // A teardown we start is not a lost connection: a failed attempt must not report one.
+        dispatcher?.onClosed = nil
         dispatcher?.shutdown()
         dispatcher = nil
         transport?.close()
