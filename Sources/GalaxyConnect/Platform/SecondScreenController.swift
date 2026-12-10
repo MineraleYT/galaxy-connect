@@ -68,6 +68,15 @@ final class SecondScreenController {
     private var loggedSinkParameters = false
     /// Set while the virtual display is coming online; cleared by `stop()`.
     private var displayRequest: UUID?
+    /// Set by `start()`, cleared by `stop()`. The start task checks it after
+    /// every await, so a session stopped or replaced meanwhile touches nothing.
+    private var session: UUID?
+
+    /// The start task of `session` may go on: not stopped, not replaced.
+    private func isCurrent(_ session: UUID) -> Bool {
+        guard self.session == session, case .starting = state else { return false }
+        return true
+    }
 
     /// Call right after asking the tablet to start Second screen (USB mode).
     func start(tabletIP: String?) {
@@ -80,6 +89,8 @@ final class SecondScreenController {
         if let audio = defaults.string(forKey: "experimental.secondScreen.audioCodecs") { source.audioCodecs = audio }
         source.uibcPort = Int(Self.uibcPort)
         sourceID = UUID()
+        let session = UUID()
+        self.session = session
         state = .starting(String(localized: "Aspetto il tablet…"))
         do {
             try startRTSPListener()
@@ -89,30 +100,34 @@ final class SecondScreenController {
             return
         }
         Task {
-            if Self.prefersUSBTunnel, let link = await openTunnel() {
+            if Self.prefersUSBTunnel, let link = await openTunnel(session: session) {
                 tunnel = link
                 videoTarget = .tunnel(link)
                 Log.link.notice("Second screen: video over USB (Samsung channel)")
-                await connectMICE()
+                await connectMICE(session: session)
                 return
             }
-            guard case .starting = state else { return }
+            guard isCurrent(session) else { return }
             // The tablet re-enumerates on USB when it switches to its Second
             // screen mode: wait until adb sees it again.
             await ADBBridge.waitForDevice()
+            guard isCurrent(session) else { return }
             // A single failed push/shell right after re-enumeration used to
             // drop us silently onto Wi-Fi, where 10 Mbps of video cannot work.
             var relayReady = false
             for attempt in 0..<3 {
                 if await ADBBridge.startRelay(port: Self.relayPort) { relayReady = true; break }
+                guard isCurrent(session) else { return }
                 if attempt < 2 { try? await Task.sleep(for: .milliseconds(700)) }
             }
+            guard isCurrent(session) else { return }
             if relayReady {
                 videoTarget = .relay(port: Self.relayPort)
                 Log.link.notice("Second screen: video over USB (relay)")
             } else {
                 var address = tabletIP
                 if address == nil { address = await ADBBridge.wifiAddress() }
+                guard isCurrent(session) else { return }
                 guard let address else {
                     fail(String(localized: "Indirizzo Wi‑Fi del tablet sconosciuto."))
                     return
@@ -120,7 +135,7 @@ final class SecondScreenController {
                 videoTarget = .udp(host: address)
                 Log.link.error("Second screen: USB relay unavailable, video over the network to \(address, privacy: .public)")
             }
-            await connectMICE()
+            await connectMICE(session: session)
         }
     }
 
@@ -150,6 +165,7 @@ final class SecondScreenController {
         tunnel?.stop()
         tunnel = nil
         displayRequest = nil
+        session = nil
         display = nil
         if state != .off { state = .off }
     }
@@ -165,11 +181,12 @@ final class SecondScreenController {
 
     /// Opens Samsung's USB channel with our ports forwarded. The tablet may
     /// re-enumerate while it switches USB mode, so keep trying for a while.
-    private func openTunnel() async -> USBTunnelLink? {
+    /// Returns nil, with any link it opened closed, once `session` is stopped or replaced.
+    private func openTunnel(session: UUID) async -> USBTunnelLink? {
         var resetTried = false
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
-            guard case .starting = state else { return nil }
+            guard isCurrent(session) else { return nil }
             guard USBTunnelLink.interfaceService().map({ IOObjectRelease($0); return true }) ?? false else {
                 try? await Task.sleep(for: .milliseconds(500))
                 continue
@@ -179,7 +196,16 @@ final class SecondScreenController {
                 .init(.fromDevice, .tcp, Self.rtspPort),
                 .init(.fromDevice, .tcp, Self.uibcPort),
             ])
-            switch await Self.waitUntilReady(link) {
+            let result = await Self.waitUntilReady(link)
+            // Stopped (or restarted) while the channel was opening: nobody
+            // else knows about this link, so close it here.
+            guard isCurrent(session) else {
+                link.onEnd = nil
+                link.stop()
+                Log.link.notice("Second screen: stopped while the USB channel was opening, channel closed")
+                return nil
+            }
+            switch result {
             case .ready:
                 link.onEnd = { [weak self] reason in
                     guard let self, self.tunnel === link else { return }
@@ -225,17 +251,17 @@ final class SecondScreenController {
     // MARK: MS-MICE
 
     /// The tablet opens its MICE server a moment after the user's confirmation; retry.
-    private func connectMICE() async {
+    private func connectMICE(session: UUID) async {
         if tunnel == nil { await ADBBridge.prepare(micePort: Self.micePort, reverse: [Self.rtspPort, Self.uibcPort]) }
         for attempt in 0..<40 {
-            guard case .starting = state else { return }
+            guard isCurrent(session) else { return }
             // adb accepts the forwarded connection even when nothing listens on
             // the tablet, so first check that its MICE server is really up.
             // The USB channel closes the connection at once in that case.
             let listening = tunnel != nil ? true : await ADBBridge.isListening(port: Self.micePort)
-            if listening, await sendSourceReady() {
+            if listening, isCurrent(session), await sendSourceReady(session: session) {
                 Log.link.info("Second screen: SOURCE_READY sent (attempt \(attempt, privacy: .public))")
-                if await waitForRTSP() { return }
+                if await waitForRTSP(session: session) { return }
                 // A MICE server left over from the previous session (the app quit
                 // mid-session) accepts SOURCE_READY and then goes away: the tablet
                 // has to be asked again.
@@ -247,21 +273,22 @@ final class SecondScreenController {
             }
             try? await Task.sleep(for: .milliseconds(750))
         }
-        if case .starting = state { state = .failed(String(localized: "Il tablet non ha aperto il secondo schermo. Conferma sul tablet e riprova.")) }
+        if isCurrent(session) { state = .failed(String(localized: "Il tablet non ha aperto il secondo schermo. Conferma sul tablet e riprova.")) }
     }
 
     /// The tablet connects for RTSP within a second of SOURCE_READY.
-    private func waitForRTSP(timeout: Duration = .seconds(5)) async -> Bool {
+    private func waitForRTSP(session: UUID, timeout: Duration = .seconds(5)) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
-            guard case .starting = state else { return true }
+            guard isCurrent(session) else { return true }
             if rtsp != nil { return true }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        return rtsp != nil
+        // A stale session must not reach `onStalled`, which restarts everything.
+        return rtsp != nil || !isCurrent(session)
     }
 
-    private func sendSourceReady() async -> Bool {
+    private func sendSourceReady(session: UUID) async -> Bool {
         let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.micePort)!, using: .tcp)
         let name = MacName.current
         let message = MICE.sourceReady(name: name, rtspPort: Self.rtspPort, sourceID: sourceID)
@@ -294,7 +321,7 @@ final class SecondScreenController {
         // adb accepts the forwarded connection even when nothing listens on the tablet;
         // a real server keeps it open, a dead end closes it at once.
         if ok { try? await Task.sleep(for: .milliseconds(300)) }
-        if ok, connection.state == .ready, !closedByPeer {
+        if ok, connection.state == .ready, !closedByPeer, isCurrent(session) {
             mice?.cancel()
             mice = connection
             return true
