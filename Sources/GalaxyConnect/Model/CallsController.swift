@@ -50,8 +50,9 @@ final class CallsController {
     /// memory only: names and numbers are never written to disk.
     private(set) var recentCalls: [RecentCall] = []
 
-    /// Called when a call starts ringing, so the window can come forward.
-    @ObservationIgnored var onRing: (() -> Void)?
+    /// Brings the main window forward on the Calls page: when a call rings without the pop-up,
+    /// or from the pop-up (answered, or clicked to see the call).
+    @ObservationIgnored var onShowCall: (() -> Void)?
 
     @ObservationIgnored private let account: SamsungAccount
     @ObservationIgnored private let journal: FileCallingJournal
@@ -61,6 +62,7 @@ final class CallsController {
     @ObservationIgnored private var socket: UDPSocket?
     @ObservationIgnored private var media: CallMediaControl?
     @ObservationIgnored private var ringer: Timer?
+    @ObservationIgnored private let popup = IncomingCallPanel()
 
     init(account: SamsungAccount) {
         self.account = account
@@ -228,7 +230,7 @@ final class CallsController {
             setCall(changed)
             if isNew, changed.isRinging {
                 note(String(localized: "Chiamata in arrivo."))
-                onRing?()
+                if !showPopup(for: changed) { onShowCall?() }
             }
         }
     }
@@ -268,8 +270,40 @@ final class CallsController {
     private func setCall(_ value: IncomingCall?) {
         call = value
         callRevision &+= 1
-        if value?.isRinging == true { startRinging() } else { stopRinging() }
+        if value?.isRinging == true {
+            startRinging()
+        } else {
+            stopRinging()
+            popup.dismiss()
+        }
     }
+
+    /// The pop-up with the caller and Accept / Decline, unless it is turned off on the Calls page.
+    /// It goes away by itself once the call stops ringing here (`setCall`).
+    @discardableResult
+    private func showPopup(for call: IncomingCall) -> Bool {
+        guard UserDefaults.standard.object(forKey: Prefs.callPopup) as? Bool ?? true else { return false }
+        popup.show(.init(name: call.caller.name, number: call.caller.number),
+                   accept: { [weak self] in
+                       // The window shows the call's controls (mute, hang up) and any answer error.
+                       self?.onShowCall?()
+                       self?.answer()
+                   },
+                   decline: { [weak self] in self?.decline() },
+                   open: { [weak self] in self?.onShowCall?() })
+        return true
+    }
+
+    #if DEBUG
+    /// Shows the pop-up with an example caller, without a call (debug hook `callPopup`).
+    /// Its buttons only close it.
+    func previewPopup(name: String, number: String) {
+        popup.show(.init(name: name, number: number),
+                   accept: { [weak self] in self?.popup.dismiss() },
+                   decline: { [weak self] in self?.popup.dismiss() },
+                   open: { [weak self] in self?.popup.dismiss() })
+    }
+    #endif
 
     private func mediaEvent(_ event: IncomingCall.MediaEvent) {
         switch event {

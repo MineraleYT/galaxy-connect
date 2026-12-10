@@ -42,6 +42,7 @@ DistributedNotificationCenter.default().postNotificationName(
 | `storage`, `storageStop` | `phone`, `tablet` or none | Phone files in Finder |
 | `multiControl`, `multiControlStop` | `phone`, `tablet` or none | Multi Control |
 | `hotspot` | – | Auto Hotspot: ask the phone and join it |
+| `callPopup` | `<name>\|<number>` or none | Shows the incoming call pop-up with an example caller |
 | `remoteMedia` | `phone:1` photo, `phone:4` scan, `phone:0` cancel | Take photo / scan document |
 | `rawCommand` | `<kind>:<handler>:<command>:<1 req, 2 resp, 3 event>:<hex>` | Sends any command |
 

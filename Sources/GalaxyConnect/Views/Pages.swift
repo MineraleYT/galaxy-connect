@@ -432,6 +432,7 @@ struct BudsPage: View {
 /// Calls are still being built. Everything here starts from an explicit click, and this Mac never dials.
 struct CallsPage: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(Prefs.callPopup) private var callPopup = true
 
     var body: some View {
         let calls = model.callsController
@@ -465,6 +466,9 @@ struct CallsPage: View {
                     if calls.isOn {
                         CallsStatusRow(readySince: calls.readySince)
                     }
+                    SettingsToggleRow("Avviso di chiamata in arrivo",
+                                      detail: "Mostra chi chiama in un riquadro in alto a destra, sopra le altre app, per accettare o rifiutare senza aprire questa finestra.",
+                                      isOn: $callPopup)
                 }
                 if model.account == .signedOut {
                     Text("Accedi con Samsung in Generale per usare le chiamate.")

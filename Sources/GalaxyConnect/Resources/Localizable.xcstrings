@@ -241,6 +241,16 @@
         }
       }
     },
+    "Accetta" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accept"
+          }
+        }
+      }
+    },
     "Account Samsung" : {
       "localizations" : {
         "en" : {
@@ -641,6 +651,16 @@
         }
       }
     },
+    "Avviso di chiamata in arrivo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incoming call alert"
+          }
+        }
+      }
+    },
     "Batteria %lld%%" : {
       "localizations" : {
         "en" : {
@@ -797,6 +817,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Incoming call"
+          }
+        }
+      }
+    },
+    "Chiamata in arrivo da %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incoming call from %@"
           }
         }
       }
@@ -2677,6 +2707,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Show Sidebar"
+          }
+        }
+      }
+    },
+    "Mostra chi chiama in un riquadro in alto a destra, sopra le altre app, per accettare o rifiutare senza aprire questa finestra." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shows who is calling in a card at the top right, above other apps, so you can accept or decline without opening this window."
           }
         }
       }
