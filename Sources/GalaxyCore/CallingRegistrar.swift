@@ -366,7 +366,9 @@ public struct RegistrarTiming: Sendable {
     }
 
     private func transportClosed(_ error: Error?) {
-        guard registered || transport != nil else { return }
+        // Only a registration that was up is lost. During an attempt the failed request ends it and
+        // `connectAndRegister` tears down and moves on, so nothing is reported and nothing is torn down here.
+        guard registered else { return }
         registered = false
         let callback = onClosed
         Task {
