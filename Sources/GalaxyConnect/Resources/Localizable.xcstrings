@@ -971,6 +971,16 @@
         }
       }
     },
+    "Chiudi i file aperti dal telefono, poi espelli il volume dal Finder." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close the files you opened from the phone, then eject the volume in Finder."
+          }
+        }
+      }
+    },
     "Chiudi i file aperti dal telefono, poi riprova." : {
       "localizations" : {
         "en" : {
@@ -1967,6 +1977,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Hotspot"
+          }
+        }
+      }
+    },
+    "I file del telefono sono ancora nel Finder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone's files are still in Finder"
           }
         }
       }

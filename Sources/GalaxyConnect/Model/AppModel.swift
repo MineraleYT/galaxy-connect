@@ -751,7 +751,10 @@ final class AppModel {
             multiControlDeviceID = nil
         }
         if let id = storageDeviceID, !keep.contains(id) {
-            if storage != .idle { storageShare.disconnect(force: true) }
+            if storage != .idle, !storageShare.end() {
+                Notifier.post(title: String(localized: "I file del telefono sono ancora nel Finder"),
+                              body: String(localized: "Chiudi i file aperti dal telefono, poi espelli il volume dal Finder."))
+            }
             storageDeviceID = nil
         }
         if let id = cameraShareDeviceID, !keep.contains(id) {
