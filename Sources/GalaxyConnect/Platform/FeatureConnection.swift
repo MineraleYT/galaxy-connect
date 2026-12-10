@@ -143,6 +143,9 @@ final class StorageShareController {
     private var session: StorageShareSession?
     private var keepAlive: Timer?
     private var user: String?
+    /// Bumped by every `connect` and teardown: a start or a mount that ends
+    /// after the user cancelled is dropped.
+    private var attempt = 0
 
     func connect(using phone: PhoneConnection) {
         // A failed attempt leaves the old feature connection open so its SMB
@@ -151,19 +154,27 @@ final class StorageShareController {
         if case .failed = state { disconnect() }
         guard connection == nil else { return }
         state = .connecting(String(localized: "Chiedo al telefono di condividere i file…"))
+        attempt += 1
+        let current = attempt
         Task { [self] in
             do {
                 let (ip, port, keys) = try await phone.startFeature(appID: StorageShareSession.appID)
+                guard attempt == current else {
+                    Log.link.info("Files: start answered after it was cancelled, dropped")
+                    return
+                }
                 let connection = FeatureConnection(ip: ip, port: port, keys: keys)
                 self.session = StorageShareSession(clientName: String(localized: "Galaxy Connect per Mac"), phoneIP: ip)
-                connection.onReady = { [weak self] in
-                    self?.send(StorageShareSession.start)
-                    self?.keepAlive = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+                connection.onReady = { [weak self, weak connection] in
+                    guard let self, self.owns(connection) else { return }
+                    self.send(StorageShareSession.start)
+                    self.keepAlive?.invalidate()
+                    self.keepAlive = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
                         MainActor.assumeIsolated { self?.send(StorageShareSession.keepAlive) }
                     }
                 }
-                connection.onData = { [weak self] data in
-                    guard let self else { return }
+                connection.onData = { [weak self, weak connection] data in
+                    guard let self, self.owns(connection) else { return }
                     do {
                         guard var current = self.session else { return }
                         let outputs = try current.receive(data)
@@ -173,8 +184,8 @@ final class StorageShareController {
                         self.state = .failed(String(describing: error))
                     }
                 }
-                connection.onClose = { [weak self] reason in
-                    guard let self else { return }
+                connection.onClose = { [weak self, weak connection] reason in
+                    guard let self, self.owns(connection) else { return }
                     self.connection = nil
                     self.keepAlive?.invalidate()
                     if case .mounted = self.state { return }
@@ -183,9 +194,15 @@ final class StorageShareController {
                 self.connection = connection
                 connection.start()
             } catch {
+                guard attempt == current else { return }
                 state = .failed(String(describing: error))
             }
         }
+    }
+
+    /// Whether `connection` is still the controller's, not one replaced or closed since.
+    private func owns(_ connection: FeatureConnection?) -> Bool {
+        connection != nil && connection === self.connection
     }
 
     func disconnect() {
@@ -212,6 +229,7 @@ final class StorageShareController {
     }
 
     private func tearDown(deletingCredentials: Bool) {
+        attempt += 1
         if deletingCredentials, let user { send("smbDeleteCredentialsReq#" + user) }
         keepAlive?.invalidate()
         keepAlive = nil
@@ -241,13 +259,21 @@ final class StorageShareController {
             case .mount(let ip, let share, let user, let password):
                 self.user = user
                 state = .connecting(String(localized: "Monto i file del telefono nel Finder…"))
+                let current = attempt
                 Task {
                     do {
                         let url = try await Task.detached { try SMBMount.mount(ip: ip, share: share, user: user, password: password) }.value
+                        guard attempt == current else {
+                            // Cancelled while mounting: take the volume back down.
+                            Log.link.info("Files: mount finished after it was cancelled, unmounting")
+                            unmount(url.path, 0)
+                            return
+                        }
                         state = .mounted(url)
                         perform(session?.mountFinished(success: true) ?? [])
                         NSWorkspace.shared.open(url)
                     } catch {
+                        guard attempt == current else { return }
                         perform(session?.mountFinished(success: false) ?? [])
                         state = .failed(String(describing: error))
                     }

@@ -22,6 +22,9 @@ final class MultiControlController {
 
     private var connection: FeatureConnection?
     private var session: MultiControlSession?
+    /// Bumped by every `connect` and `disconnect`: a start that the phone
+    /// answers after the user stopped it, or picked another device, is dropped.
+    private var attempt = 0
     private var edgeMonitor: Any?
     private var localEdgeMonitor: Any?
     /// The blue line on the edge the phone sits behind (the right one, see `MultiControlSession.layout()`).
@@ -141,20 +144,27 @@ final class MultiControlController {
         }
         let screen = NSScreen.main?.frame.size ?? CGSize(width: 1440, height: 900)
         state = .connecting
+        attempt += 1
+        let current = attempt
         Task { [self] in
             do {
                 let (ip, port, keys) = try await phone.startFeature(appID: MultiControlWire.appID)
+                guard attempt == current else {
+                    Log.link.info("Multi Control: start answered after it was cancelled, dropped")
+                    return
+                }
                 let connection = FeatureConnection(ip: ip, port: port, keys: keys)
                 session = MultiControlSession(local: local, hostWidth: Int(screen.width), hostHeight: Int(screen.height))
-                connection.onReady = { [weak self] in
-                    guard let self, let session = self.session else { return }
+                connection.onReady = { [weak self, weak connection] in
+                    guard let self, self.owns(connection), let session = self.session else { return }
                     self.perform((try? session.opening()) ?? [])
                 }
-                connection.onData = { [weak self] data in
+                connection.onData = { [weak self, weak connection] data in
+                    guard let self, self.owns(connection) else { return }
                     // Control messages carry only screen geometry and device ids.
                     let text = String(decoding: data.prefix(600), as: UTF8.self)
                     Log.link.info("Multi Control RX: \(text.contains("MSG") ? text : Self.names(data), privacy: .public)")
-                    guard let self, var session = self.session else { return }
+                    guard var session = self.session else { return }
                     do {
                         let out = try session.receive(data)
                         self.session = session
@@ -163,8 +173,8 @@ final class MultiControlController {
                         self.state = .failed(String(describing: error))
                     }
                 }
-                connection.onClose = { [weak self] reason in
-                    guard let self else { return }
+                connection.onClose = { [weak self, weak connection] reason in
+                    guard let self, self.owns(connection) else { return }
                     self.stopCapture()
                     self.removeEdgeMonitor()
                     self.endMedia()
@@ -175,10 +185,16 @@ final class MultiControlController {
                 self.connection = connection
                 connection.start()
             } catch {
+                guard attempt == current else { return }
                 pendingMedia = []
                 state = .failed(String(describing: error))
             }
         }
+    }
+
+    /// Whether `connection` is still the session's, not one replaced or closed since.
+    private func owns(_ connection: FeatureConnection?) -> Bool {
+        connection != nil && connection === self.connection
     }
 
     private func endMedia() {
@@ -191,6 +207,7 @@ final class MultiControlController {
     }
 
     func disconnect() {
+        attempt += 1
         if var session, let out = try? session.release() {
             self.session = session
             perform(out)
