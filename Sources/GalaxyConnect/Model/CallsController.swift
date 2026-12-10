@@ -73,6 +73,8 @@ final class CallsController {
     @ObservationIgnored private let account: SamsungAccount
     @ObservationIgnored private let journal: FileCallingJournal
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// Cleanup of a leftover enrollment, started when the Calls page opens.
+    @ObservationIgnored private var recovery: Task<Void, Never>?
     @ObservationIgnored private var connectionLost = false
     @ObservationIgnored private let mediaQueue = DispatchQueue(label: "calls.media", qos: .userInteractive)
     @ObservationIgnored private var socket: UDPSocket?
@@ -106,18 +108,19 @@ final class CallsController {
     var isRunning: Bool { phase == .running }
 
     /// Removes an enrollment left by a run that was interrupted. Does nothing without a journal entry.
+    /// Runs in the background without touching `phase`: calls are off, and the switch must show that.
     func recoverLeftover() {
-        guard !isRunning, (try? journal.load()) != nil else { return }
-        task = Task {
-            phase = .running
-            lines = [String(localized: "Rimuovo una registrazione rimasta da un'esecuzione precedente…")]
+        guard !isRunning, recovery == nil, (try? journal.load()) != nil else { return }
+        recovery = Task {
+            defer { recovery = nil }
+            note(String(localized: "Rimuovo una registrazione rimasta da un'esecuzione precedente…"))
             do {
                 try await account.recoverCallingLease(journal: journal)
-                lines.append(String(localized: "Registrazione rimossa."))
-                phase = .idle
+                note(String(localized: "Registrazione rimossa."))
             } catch {
-                Log.calls.error("Leftover cleanup failed: \(String(describing: error), privacy: .public)")
-                phase = .failed(String(describing: error))
+                Log.calls.error("Leftover cleanup failed: \(LoggableError.describe(error), privacy: .public)")
+                // Turned on meanwhile: that run removes the leftover itself and reports its own outcome.
+                if !isRunning { phase = .failed(String(describing: error)) }
             }
         }
     }
@@ -151,7 +154,7 @@ final class CallsController {
                 _ = try call.accept(localIP: ip, port: Int(socket.port)) // media starts from onMedia(.start)
             } catch {
                 callError = String(describing: error)
-                Log.calls.error("Answer failed: \(String(describing: error), privacy: .public)")
+                Log.calls.error("Answer failed: \(LoggableError.describe(error), privacy: .public)")
                 endMedia()
             }
         }
@@ -178,9 +181,12 @@ final class CallsController {
         activity = ""
         readySince = nil
         callError = nil
+        let pendingRecovery = recovery
         task = Task {
             var context: CallingAccountContext?
             var failure: Error?
+            // Let a leftover cleanup finish first, so it cannot remove the enrollment made below.
+            await pendingRecovery?.value
             do {
                 let ctx = try await account.acquireCallingLease(journal: journal) { [weak self] text in
                     Task { @MainActor in self?.note(text) }
@@ -199,7 +205,7 @@ final class CallsController {
             setCall(nil)
             endMedia()
             if let failure, !(failure is CancellationError) {
-                Log.calls.error("Registration failed: \(String(describing: failure), privacy: .public)")
+                Log.calls.error("Registration failed: \(LoggableError.describe(failure), privacy: .public)")
                 phase = .failed(String(describing: failure))
             } else {
                 phase = .succeeded
@@ -215,7 +221,7 @@ final class CallsController {
             Task { @MainActor in
                 self?.connectionLost = true
                 self?.note(String(localized: "Connessione al server chiamate persa."))
-                Log.calls.error("Registration connection lost: \(String(describing: error), privacy: .public)")
+                Log.calls.error("Registration connection lost: \(LoggableError.describe(error), privacy: .public)")
             }
         }
         registrar.ringsIncoming = true
@@ -391,7 +397,7 @@ final class CallsController {
             Log.calls.info("Call audio started (mode \(plan.encoderMode, privacy: .public), \(plan.suite, privacy: .public))")
         } catch {
             callError = String(localized: "L'audio della chiamata non è partito: \(String(describing: error))")
-            Log.calls.error("Call audio failed: \(String(describing: error), privacy: .public)")
+            Log.calls.error("Call audio failed: \(LoggableError.describe(error), privacy: .public)")
             call?.hangUp()
         }
     }
@@ -453,7 +459,7 @@ final class CallsController {
             note(String(localized: "Fatto: nessun dispositivo è stato lasciato sul tuo account."))
         } catch {
             note(String(localized: "Non sono riuscito a confermare la rimozione. Il Mac ritenterà alla prossima apertura."))
-            Log.calls.error("Lease release failed: \(String(describing: error), privacy: .public)")
+            Log.calls.error("Lease release failed: \(LoggableError.describe(error), privacy: .public)")
         }
     }
 

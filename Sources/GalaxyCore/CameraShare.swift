@@ -532,6 +532,7 @@ public struct RTPReorderBuffer: Sendable {
     public let maxDelay: TimeInterval
     public let maxHeld: Int
     private var next: UInt16?
+    private var ssrc: UInt32?
     private var held: [UInt16: (packet: RTPPacket, arrival: TimeInterval)] = [:]
     /// Packets that arrived out of order and were put back in place.
     public private(set) var reordered = 0
@@ -546,22 +547,25 @@ public struct RTPReorderBuffer: Sendable {
     public var heldCount: Int { held.count }
 
     public mutating func push(_ packet: RTPPacket, now: TimeInterval) -> [RTPPacket] {
+        let newSource = ssrc != packet.ssrc
+        ssrc = packet.ssrc
         guard let expected = next else {
             next = packet.sequence &+ 1
             return [packet]
         }
         let distance = Int16(bitPattern: packet.sequence &- expected)
         var out: [RTPPacket] = []
-        if distance < 0 {
-            if packet.sequence != expected &- 1 { tooLate += 1 }
-            return []
-        } else if distance > 3000 {
-            // The stream jumped (sender restart): start over from here.
+        if newSource || distance > 3000 || distance < -3000 {
+            // The stream jumped either way or changed source (sender restart,
+            // new random sequence): start over from here.
             out = held.values.sorted { Int16(bitPattern: $0.packet.sequence &- expected) < Int16(bitPattern: $1.packet.sequence &- expected) }.map(\.packet)
             held = [:]
             out.append(packet)
             next = packet.sequence &+ 1
             return out
+        } else if distance < 0 {
+            if packet.sequence != expected &- 1 { tooLate += 1 }
+            return []
         } else if distance == 0 {
             if !held.isEmpty { reordered += 1 }
             out.append(packet)

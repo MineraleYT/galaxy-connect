@@ -888,6 +888,18 @@ private struct DeviceSheet: View {
                        isOn: model.hotspot.isJoined) { on in
                 if on { model.connectToHotspot() }
             }
+            let mediaOn = model.phoneMediaOn(device)
+            FeatureRow(symbol: "music.note", title: "Controllo multimediale",
+                       detail: mediaOn ? "Anche nella barra dei menu. Play, pausa e cambio brano usano Multi Control e accendono lo schermo del telefono."
+                                       : "Vedi cosa suona su \(device.name) e controllalo dal Mac",
+                       isOn: mediaOn) { on in
+                model.setPhoneMedia(on, for: device)
+            }
+            if mediaOn {
+                NowPlayingView(device: device)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+            }
         }
         if device.kind == .tablet {
             let starting = { if case .starting = model.secondScreen { true } else { false } }()

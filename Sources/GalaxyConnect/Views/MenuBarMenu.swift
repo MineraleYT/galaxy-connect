@@ -18,6 +18,17 @@ struct MenuBarMenu: View {
                 }
             }
 
+            let playing = model.devices.filter { $0.connected && $0.kind == .phone && model.phoneMediaOn($0) }
+            if !playing.isEmpty {
+                MenuSeparator()
+                Text("In riproduzione").menuLabel()
+                ForEach(playing) { device in
+                    NowPlayingView(device: device)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 4)
+                }
+            }
+
             if history > 0 && !model.recentClips.isEmpty {
                 MenuSeparator()
                 Text("Appunti recenti").menuLabel()

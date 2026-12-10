@@ -1,0 +1,22 @@
+version: 2
+# Dependabot reads this file from main, and opens its pull requests on dev,
+# like every other change (dev is merged into main for each beta).
+updates:
+  # Actions used by ci.yml and release.yml, including the SHA-pinned ones.
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: CI
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # swift-crypto, pinned exactly in Package.swift and Package.resolved.
+  - package-ecosystem: swift
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly

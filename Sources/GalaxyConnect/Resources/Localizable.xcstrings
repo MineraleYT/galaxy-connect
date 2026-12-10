@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "it",
   "strings" : {
+    "%@ di %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ of %2$@"
+          }
+        }
+      }
+    },
     "%@ non è raggiungibile." : {
       "localizations" : {
         "en" : {
@@ -117,6 +127,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "5 items"
+          }
+        }
+      }
+    },
+    "Abbassa volume" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volume down"
           }
         }
       }
@@ -307,6 +327,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Update failed: %@"
+          }
+        }
+      }
+    },
+    "Alza volume" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volume up"
+          }
+        }
+      }
+    },
+    "Anche nella barra dei menu. Play, pausa e cambio brano usano Multi Control e accendono lo schermo del telefono." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also in the menu bar. Play, pause and track changes use Multi Control and turn on the phone's screen."
           }
         }
       }
@@ -981,6 +1021,16 @@
         }
       }
     },
+    "Chiudi i file aperti dal telefono, poi espelli il volume dal Finder." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close the files you opened from the phone, then eject the volume in Finder."
+          }
+        }
+      }
+    },
     "Chiudi i file aperti dal telefono, poi riprova." : {
       "localizations" : {
         "en" : {
@@ -1077,6 +1127,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "USB connection lost: %@"
+          }
+        }
+      }
+    },
+    "Collegamento a %@…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecting to %@…"
           }
         }
       }
@@ -1417,6 +1477,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Checking…"
+          }
+        }
+      }
+    },
+    "Controllo multimediale" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Media control"
           }
         }
       }
@@ -1971,6 +2041,16 @@
         }
       }
     },
+    "I file del telefono sono ancora nel Finder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone's files are still in Finder"
+          }
+        }
+      }
+    },
     "Il Bluetooth è spento." : {
       "localizations" : {
         "en" : {
@@ -2181,6 +2261,16 @@
         }
       }
     },
+    "Il telefono non ha completato il collegamento in tempo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone did not finish connecting in time."
+          }
+        }
+      }
+    },
     "Il telefono non ha descritto il video." : {
       "localizations" : {
         "en" : {
@@ -2207,6 +2297,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The phone doesn't respond to %@."
+          }
+        }
+      }
+    },
+    "Il telefono non risponde via Bluetooth. Riprovo tra poco; se continua, spegni e riaccendi il Bluetooth del telefono." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone does not answer over Bluetooth. Trying again shortly; if it goes on, turn the phone's Bluetooth off and on."
+          }
+        }
+      }
+    },
+    "Il telefono non è associato a questo Mac via Bluetooth. Associalo in Impostazioni di Sistema > Bluetooth." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone is not paired with this Mac over Bluetooth. Pair it in System Settings > Bluetooth."
           }
         }
       }
@@ -2351,12 +2461,32 @@
         }
       }
     },
+    "In riproduzione" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Now playing"
+          }
+        }
+      }
+    },
     "Includi immagini" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Include images"
+          }
+        }
+      }
+    },
+    "Indirizzo Bluetooth del telefono non valido." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone's Bluetooth address is not valid."
           }
         }
       }
@@ -2981,6 +3111,16 @@
         }
       }
     },
+    "Niente in riproduzione" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing playing"
+          }
+        }
+      }
+    },
     "Nome" : {
       "localizations" : {
         "en" : {
@@ -3161,6 +3301,16 @@
         }
       }
     },
+    "Pausa" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause"
+          }
+        }
+      }
+    },
     "Per usarla come webcam installa OBS (gratuito) e avvia una volta la sua fotocamera virtuale." : {
       "localizations" : {
         "en" : {
@@ -3187,6 +3337,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pop-up"
+          }
+        }
+      }
+    },
+    "Precedente" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previous"
           }
         }
       }
@@ -3551,6 +3711,16 @@
         }
       }
     },
+    "Riproduci" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Play"
+          }
+        }
+      }
+    },
     "Rispondi" : {
       "localizations" : {
         "en" : {
@@ -3891,6 +4061,16 @@
         }
       }
     },
+    "Successivo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next"
+          }
+        }
+      }
+    },
     "Sulla linea adesso" : {
       "localizations" : {
         "en" : {
@@ -4117,6 +4297,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Go to General"
+          }
+        }
+      }
+    },
+    "Vedi cosa suona su %@ e controllalo dal Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "See what plays on %@ and control it from the Mac"
           }
         }
       }

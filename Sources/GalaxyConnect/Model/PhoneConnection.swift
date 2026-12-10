@@ -56,11 +56,18 @@ final class PhoneConnection {
     private var keepAliveTimer: Timer?
     private var statusTimer: Timer?
     private var retryTask: Task<Void, Never>?
+    /// Bounds the time from the BLE connect to an authenticated session: CoreBluetooth
+    /// connects never time out, so a phone gone mid-connect would block the link forever.
+    private var linkWatchdog: Task<Void, Never>?
+    private static let linkTimeout: Duration = .seconds(25)
     private var imageChannel: ImageChannel?
     private var wifiLinks: [CommandLink] = []
     private var commandListener: NWListener?
     private var featureReply: CheckedContinuation<Bool, Never>?
     private var featureWaiters: [UInt8: CheckedContinuation<FeatureProtocol.Reply, Never>] = [:]
+    /// Latest request per waiter: a timeout acts only if its request is still the current one.
+    private var featureReplyToken = 0
+    private var featureWaiterTokens: [UInt8: Int] = [:]
     private var uploads: [ObjectIdentifier: UploadConnection] = [:]
     private var lastChangeCount = NSPasteboard.general.changeCount
     private var running = false
@@ -190,6 +197,15 @@ final class PhoneConnection {
         switch event {
         case .state(let text):
             onState?(.searching(text))
+        case .connecting:
+            onState?(.searching(String(localized: "Telefono trovato, mi collego…")))
+            linkWatchdog?.cancel()
+            linkWatchdog = Task { [weak self, weak transport = self.transport] in
+                try? await Task.sleep(for: Self.linkTimeout)
+                guard !Task.isCancelled, let self, let transport, transport === self.transport else { return }
+                Log.link.error("Link not ready in time, starting over")
+                transport.close(String(localized: "Il telefono non ha completato il collegamento in tempo."))
+            }
         case .opened:
             do {
                 let initiator = try Handshake.Initiator(profile: profile, expectedPeer: target)
@@ -203,7 +219,7 @@ final class PhoneConnection {
             do {
                 try receiveBluetooth(data)
             } catch {
-                Log.link.error("Receive failed: \(String(describing: error), privacy: .public)")
+                Log.link.error("Receive failed: \(LoggableError.describe(error), privacy: .public)")
                 transport?.close(String(describing: error))
             }
         case .advertisement(let context):
@@ -234,6 +250,8 @@ final class PhoneConnection {
             Log.link.info("Handshake complete")
             transport?.send(confirmation.framed)
             self.initiator = nil
+            linkWatchdog?.cancel()
+            linkWatchdog = nil
             self.session = CommandSession(result: result, revision: profile.revision)
             onState?(.connected(peer: result.peer.name))
             didConnect()
@@ -280,7 +298,7 @@ final class PhoneConnection {
                     let port = try await self.commandPort()
                     self.send(.sdkClient, try ClipboardFeature.accept(local: self.profile.localAddress, networks: self.advertisedNetworks(), commandPort: port), via: route)
                 } catch {
-                    Log.clipboard.error("Clipboard session accept failed: \(String(describing: error), privacy: .public)")
+                    Log.clipboard.error("Clipboard session accept failed: \(LoggableError.describe(error), privacy: .public)")
                 }
             }
             return
@@ -502,7 +520,7 @@ final class PhoneConnection {
             listener.start(queue: .main)
             presence = listener
         } catch {
-            Log.link.error("LAN announcement failed: \(String(describing: error), privacy: .public)")
+            Log.link.error("LAN announcement failed: \(LoggableError.describe(error), privacy: .public)")
         }
     }
 
@@ -537,6 +555,8 @@ final class PhoneConnection {
     }
 
     private func teardown() {
+        linkWatchdog?.cancel()
+        linkWatchdog = nil
         imageChannel?.stop()
         imageChannel = nil
         wifiLinks.forEach { $0.close() }
@@ -545,6 +565,7 @@ final class PhoneConnection {
         commandListener = nil
         sdkListener?.cancel()
         sdkListener = nil
+        sdkKeys = []
         presence?.cancel()
         presence = nil
         inboundFeatures.forEach { $0.close() }
@@ -578,7 +599,7 @@ final class PhoneConnection {
         link.onCommand = { [weak self, weak link] packet, command in
             guard let self, let link else { return }
             do { try self.process(packet, command, via: .wifi(link)) } catch {
-                Log.link.error("Wi-Fi command failed: \(String(describing: error), privacy: .public)")
+                Log.link.error("Wi-Fi command failed: \(LoggableError.describe(error), privacy: .public)")
             }
         }
         link.onClose = { [weak self, weak link] reason in
@@ -607,20 +628,43 @@ final class PhoneConnection {
     }
 
     /// Listener the phone may connect to for the clipboard core session.
+    /// Concurrent callers wait on the listener already being set up instead of creating another.
     private func commandPort() async throws -> UInt16 {
-        if let port = commandListener?.port?.rawValue { return port }
-        let listener = try NWListener(using: .tcp, on: .any)
-        commandListener = listener
-        listener.newConnectionHandler = { [weak self] connection in
-            MainActor.assumeIsolated {
-                guard let self, self.wifiLinks.count < 3 else { connection.cancel(); return }
-                self.adopt(CommandLink(socket: FramedSocket(connection: connection), profile: self.profile, role: .responder), label: "inbound")
+        let listener: NWListener
+        if let existing = commandListener {
+            listener = existing
+        } else {
+            listener = try NWListener(using: .tcp, on: .any)
+            commandListener = listener
+            listener.newConnectionHandler = { [weak self] connection in
+                MainActor.assumeIsolated {
+                    guard let self, self.wifiLinks.count < 3 else { connection.cancel(); return }
+                    self.adopt(CommandLink(socket: FramedSocket(connection: connection), profile: self.profile, role: .responder), label: "inbound")
+                }
             }
+            listener.start(queue: .main)
         }
-        listener.start(queue: .main)
-        for _ in 0..<50 where listener.port == nil { try await Task.sleep(for: .milliseconds(100)) }
-        guard let port = listener.port?.rawValue else { throw GalaxyError.rejected(String(localized: "Nessuna porta per il canale di comando.")) }
+        guard let port = try await Self.port(of: listener) else {
+            // Drop it so the next attempt starts over; teardown may already have replaced it.
+            if commandListener === listener { listener.cancel(); commandListener = nil }
+            throw GalaxyError.rejected(String(localized: "Nessuna porta per il canale di comando."))
+        }
         return port
+    }
+
+    /// Waits up to 5 s for a started listener to be ready; nil if it fails or is stopped meanwhile.
+    /// Until it is ready, `port` reads 0 rather than nil, so the state is what tells it is bound.
+    private static func port(of listener: NWListener) async throws -> UInt16? {
+        for _ in 0..<500 {
+            switch listener.state {
+            case .ready:
+                if let port = listener.port?.rawValue, port != 0 { return port }
+            case .failed, .cancelled: return nil
+            default: break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return nil
     }
 
     /// Asks the phone to open an SDK feature (Storage Share = 10, Multi Control = 1).
@@ -630,16 +674,20 @@ final class PhoneConnection {
         // The app key derives from a command key; try the Wi-Fi link's first, then Bluetooth's.
         let keys = try [readyWifi?.sessionKey, bleKey].compactMap { $0 }.map { try FeatureProtocol.appKey(sessionKey: $0, appID: appID) }
         // Samsung's own client always offers an SDK listener port; the phone refuses PT 0 for some features.
-        let sdkPort = try await sdkListenerPort(keys: keys)
+        sdkKeys = keys
+        let sdkPort = try await sdkListenerPort()
         let request = try FeatureProtocol.request(appID: appID, local: profile.localAddress, networks: advertisedNetworks(),
                                                   sdkPort: sdkPort, commandPort: try await commandPort())
         let reply = await withCheckedContinuation { (continuation: CheckedContinuation<FeatureProtocol.Reply, Never>) in
             featureWaiters[appID]?.resume(returning: .refused(String(localized: "richiesta sostituita")))
             featureWaiters[appID] = continuation
+            let token = (featureWaiterTokens[appID] ?? 0) &+ 1
+            featureWaiterTokens[appID] = token
             send(.sdkClient, request)
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(45))
-                guard let self, let waiter = self.featureWaiters.removeValue(forKey: appID) else { return }
+                guard let self, self.featureWaiterTokens[appID] == token,
+                      let waiter = self.featureWaiters.removeValue(forKey: appID) else { return }
                 waiter.resume(returning: .refused(String(localized: "il telefono non ha risposto (controlla la richiesta sul telefono)")))
             }
         }
@@ -654,26 +702,36 @@ final class PhoneConnection {
     }
 
     private var sdkListener: NWListener?
+    /// App keys of the latest feature request: the listener is shared, so inbound sockets use these.
+    private var sdkKeys: [Data] = []
     private var inboundFeatures: [FeatureConnection] = []
 
     /// Listener the phone may use for feature sockets; inbound sockets are authenticated and logged.
-    private func sdkListenerPort(keys: [Data]) async throws -> UInt16 {
-        if let port = sdkListener?.port?.rawValue { return port }
-        let listener = try NWListener(using: .tcp, on: .any)
-        sdkListener = listener
-        listener.newConnectionHandler = { [weak self] connection in
-            MainActor.assumeIsolated {
-                guard let self, self.inboundFeatures.count < 3 else { connection.cancel(); return }
-                Log.link.info("Phone opened an inbound feature socket")
-                let feature = FeatureConnection(socket: FramedSocket(connection: connection), keys: keys)
-                feature.onClose = { [weak self, weak feature] _ in self?.inboundFeatures.removeAll { $0 === feature } }
-                self.inboundFeatures.append(feature)
-                feature.start()
+    /// Concurrent callers wait on the listener already being set up instead of creating another.
+    private func sdkListenerPort() async throws -> UInt16 {
+        let listener: NWListener
+        if let existing = sdkListener {
+            listener = existing
+        } else {
+            listener = try NWListener(using: .tcp, on: .any)
+            sdkListener = listener
+            listener.newConnectionHandler = { [weak self] connection in
+                MainActor.assumeIsolated {
+                    guard let self, self.inboundFeatures.count < 3 else { connection.cancel(); return }
+                    Log.link.info("Phone opened an inbound feature socket")
+                    let feature = FeatureConnection(socket: FramedSocket(connection: connection), keys: self.sdkKeys)
+                    feature.onClose = { [weak self, weak feature] _ in self?.inboundFeatures.removeAll { $0 === feature } }
+                    self.inboundFeatures.append(feature)
+                    feature.start()
+                }
             }
+            listener.start(queue: .main)
         }
-        listener.start(queue: .main)
-        for _ in 0..<50 where listener.port == nil { try await Task.sleep(for: .milliseconds(100)) }
-        guard let port = listener.port?.rawValue else { throw GalaxyError.rejected(String(localized: "Nessuna porta per la funzione.")) }
+        guard let port = try await Self.port(of: listener) else {
+            // Drop it so the next attempt starts over; teardown may already have replaced it.
+            if sdkListener === listener { listener.cancel(); sdkListener = nil }
+            throw GalaxyError.rejected(String(localized: "Nessuna porta per la funzione."))
+        }
         return port
     }
 
@@ -690,10 +748,12 @@ final class PhoneConnection {
                     let accepted = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                         self.featureReply?.resume(returning: false)
                         self.featureReply = continuation
+                        self.featureReplyToken &+= 1
+                        let token = self.featureReplyToken
                         self.send(.sdkClient, request, via: route)
                         Task { [weak self] in
                             try? await Task.sleep(for: .seconds(10))
-                            guard let self, let pending = self.featureReply else { return }
+                            guard let self, self.featureReplyToken == token, let pending = self.featureReply else { return }
                             self.featureReply = nil
                             pending.resume(returning: false)
                         }
@@ -703,7 +763,7 @@ final class PhoneConnection {
                     ready = accepted
                     Log.clipboard.info("Image session: feature \(accepted ? "ok" : "refused", privacy: .public), wifi link \(self.readyWifi == nil ? "missing" : "up", privacy: .public)")
                 } catch {
-                    Log.clipboard.error("Image session failed: \(String(describing: error), privacy: .public)")
+                    Log.clipboard.error("Image session failed: \(LoggableError.describe(error), privacy: .public)")
                 }
             }
             perform(engine.imageSession(sequence: sequence, ready: ready), via: route)
@@ -722,7 +782,7 @@ final class PhoneConnection {
             self?.uploads[id] = nil
             switch result {
             case .success: Log.clipboard.info("Image delivered to the phone")
-            case .failure(let error): Log.clipboard.error("Image upload failed: \(String(describing: error), privacy: .public)")
+            case .failure(let error): Log.clipboard.error("Image upload failed: \(LoggableError.describe(error), privacy: .public)")
             }
         }
         uploads[id] = connection
@@ -823,7 +883,7 @@ final class PhoneConnection {
                 channel.expect(name: name, sequence: sequence)
                 self.send(.communication, try ClipboardData.channelRequest(local: self.profile.localAddress, name: name, networks: networks, port: port), via: route)
             } catch {
-                Log.clipboard.error("Image channel failed: \(String(describing: error), privacy: .public)")
+                Log.clipboard.error("Image channel failed: \(LoggableError.describe(error), privacy: .public)")
             }
         }
     }
