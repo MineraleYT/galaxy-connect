@@ -88,6 +88,14 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
     /// Plays Samsung's login page: reads `state` from the encrypted envelope
     /// and returns the encrypted callback.
     func browser(_ url: URL) throws -> URL {
+        let (redirect, items) = try callback(for: url)
+        var callback = URLComponents(string: redirect)!
+        callback.queryItems = items
+        return callback.url!
+    }
+
+    /// The redirect URI and the encrypted fields of a successful login.
+    func callback(for url: URL) throws -> (redirect: String, items: [URLQueryItem]) {
         let svcParam = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "svcParam" }!.value!
         let envelope = try JSONSerialization.jsonObject(with: Data(base64Encoded: svcParam)!) as! [String: String]
         let aesKeyB64 = try rsa.decrypt(Data(base64Encoded: envelope["svcEncKY"]!)!, padding: ._WEAK_AND_INSECURE_PKCS_V1_5)
@@ -98,14 +106,12 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
         #expect(payload["clientId"] == "yfrtglt53o")
         let state = payload["state"]!
         let responseKey = "RESPONSEKEY12345"
-        var callback = URLComponents(string: payload["redirect_uri"]!)!
-        callback.queryItems = [
+        return (payload["redirect_uri"]!, [
             URLQueryItem(name: "state", value: try SignInCrypto.encryptCallback(responseKey, key: state)),
             URLQueryItem(name: "auth_server_url", value: try SignInCrypto.encryptCallback("eu-auth2.samsungosp.com", key: responseKey)),
             URLQueryItem(name: "code", value: try SignInCrypto.encryptCallback("AUTHCODE", key: responseKey)),
             URLQueryItem(name: "retValue", value: try SignInCrypto.encryptCallback("me@example.com", key: responseKey)),
-        ]
-        return callback.url!
+        ])
     }
 }
 
@@ -150,6 +156,36 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
         fake.lock.withLock { fake.log.removeAll() }
         _ = try await account.refresh(bluetoothAddress: mac)
         #expect(!fake.lock.withLock { fake.log }.contains("POST play.samsungcloud.com/certificate/v2/certificates"))
+    }
+
+    /// An OAuth error redirect carries escapes in its fragment: signing in
+    /// must fail with an ordinary error, not crash while reading it.
+    @Test(arguments: [
+        "error=invalid_request&error_description=Invalid%20request",
+        "error=x&error_description=100%25%20sicuro&next=%23top",
+    ])
+    func escapedErrorFragmentFailsSignIn(fragment: String) async throws {
+        let fake = FakeSamsung(mac: mac, phone: phone)
+        let account = SamsungAccount(http: fake, store: MemoryStore(), region: "IT")
+        let callback = try #require(URL(string: SamsungAccount.redirect.absoluteString + "#" + fragment))
+        await #expect(throws: GalaxyError.self) {
+            _ = try await account.signIn(bluetoothAddress: mac, browser: { _ in callback })
+        }
+    }
+
+    /// The fields may come back in the fragment, percent-encoded.
+    @Test func signInReadsEncodedFieldsFromTheFragment() async throws {
+        let fake = FakeSamsung(mac: mac, phone: phone)
+        let store = MemoryStore()
+        let account = SamsungAccount(http: fake, store: store, region: "IT")
+        _ = try await account.signIn(bluetoothAddress: mac, browser: { url in
+            let (redirect, items) = try fake.callback(for: url)
+            let escaped = items.map { item in
+                item.name + "=" + item.value!.utf8.map { String(format: "%%%02X", $0) }.joined()
+            }
+            return try #require(URL(string: redirect + "#" + (escaped + ["note=ciao%20mondo%2C%20100%25"]).joined(separator: "&")))
+        })
+        #expect(try store.load()?.loginID == "me@example.com")
     }
 
     @Test func rejectsUntrustedAccountServer() {
