@@ -490,15 +490,29 @@ final class SecondScreenController {
         let streamer = SecondScreenStreamer(displayID: display.displayID, width: Self.width, height: Self.height,
                                             target: videoTarget, port: UInt16(port))
         self.streamer = streamer
-        streamer.onError = { [weak self] message in
-            DispatchQueue.main.async { self?.fail(message) }
+        streamer.onError = { [weak self, weak streamer] message in
+            DispatchQueue.main.async {
+                // Late errors from a streamer we already stopped must not end a newer session.
+                guard let self, let streamer, self.streamer === streamer else { return }
+                self.fail(message)
+            }
         }
         Task {
             do {
                 try await streamer.start()
+                // Stopped (or restarted) while the capture was starting: this
+                // session is gone, so its outcome must not touch the state.
+                guard self.streamer === streamer else {
+                    streamer.stop()
+                    return
+                }
                 Log.link.info("Second screen: streaming display \(display.displayID, privacy: .public) (\(String(describing: videoTarget), privacy: .public), port \(port, privacy: .public))")
                 self.state = .streaming
             } catch {
+                guard self.streamer === streamer else {
+                    streamer.stop()
+                    return
+                }
                 self.fail(String(describing: error))
             }
         }
@@ -570,6 +584,12 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private let tunnel: USBTunnelLink?
     private let port: UInt16
     private let framed: Bool
+    /// Guards `stopped`, `stream` and `refresh`: `stop()` runs on the main
+    /// actor while `start()` is still awaiting ScreenCaptureKit elsewhere.
+    private let lifecycle = NSLock()
+    /// Set by `stop()`. `start()` checks it after every await and tears down
+    /// what it built instead of handing a live capture to nobody.
+    private var stopped = false
     private var stream: SCStream?
     private var encoder: VTCompressionSession?
     private var packetizer: MPEGTSPacketizer = {
@@ -618,7 +638,10 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         }
     }
 
+    /// Throws `CancellationError` when `stop()` ran before the capture was up;
+    /// whatever was started by then has been torn down.
     func start() async throws {
+        try abortIfStopped()
         // If the USB relay (or the Wi-Fi path) goes away, stop pretending to
         // stream: the caller shows the error instead of a frozen picture.
         udp?.stateUpdateHandler = { [weak self] state in
@@ -626,13 +649,16 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         }
         udp?.start(queue: queue)
         try makeEncoder()
+        try abortIfStopped()
         // The display needs a moment before ScreenCaptureKit lists it.
         var target: SCDisplay?
         for _ in 0..<20 {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            try abortIfStopped()
             target = content.displays.first { $0.displayID == displayID }
             if target != nil { break }
             try await Task.sleep(for: .milliseconds(150))
+            try abortIfStopped()
         }
         guard let target else { throw GalaxyError.rejected(String(localized: "Schermo virtuale non trovato da ScreenCaptureKit.")) }
         let configuration = SCStreamConfiguration()
@@ -648,23 +674,48 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         let stream = SCStream(filter: SCContentFilter(display: target, excludingWindows: []), configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
-        self.stream = stream
-        // ScreenCaptureKit sends nothing while the screen is still: repeat the last frame.
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 0.5, repeating: 0.25)
-        timer.setEventHandler { [weak self] in
-            guard let self, let buffer = self.lastPixelBuffer, Date().timeIntervalSince(self.lastFrameAt) > 0.25 else { return }
-            self.encode(buffer)
+        // Hand the stream over only if nobody stopped us meanwhile: `stop()`
+        // takes it under the same lock, so it is either kept or torn down here.
+        let kept = lifecycle.withLock { () -> Bool in
+            guard !stopped else { return false }
+            self.stream = stream
+            // ScreenCaptureKit sends nothing while the screen is still: repeat the last frame.
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + 0.5, repeating: 0.25)
+            timer.setEventHandler { [weak self] in
+                guard let self, let buffer = self.lastPixelBuffer, Date().timeIntervalSince(self.lastFrameAt) > 0.25 else { return }
+                self.encode(buffer)
+            }
+            timer.resume()
+            refresh = timer
+            return true
         }
-        timer.resume()
-        refresh = timer
+        guard kept else {
+            releaseEncoder()
+            try? await stream.stopCapture()
+            throw CancellationError()
+        }
     }
 
     func stop() {
+        let (stream, refresh) = lifecycle.withLock {
+            stopped = true
+            defer { self.stream = nil; self.refresh = nil }
+            return (self.stream, self.refresh)
+        }
         refresh?.cancel()
-        refresh = nil
         stream?.stopCapture { _ in }
-        stream = nil
+        releaseEncoder()
+    }
+
+    /// Stopped while `start()` was still running: undo what it built so far.
+    private func abortIfStopped() throws {
+        guard lifecycle.withLock({ stopped }) else { return }
+        releaseEncoder()
+        throw CancellationError()
+    }
+
+    private func releaseEncoder() {
         queue.async { [self] in
             if let encoder { VTCompressionSessionInvalidate(encoder) }
             encoder = nil
