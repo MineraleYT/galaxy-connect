@@ -140,6 +140,9 @@ public struct RegistrarTiming: Sendable {
                 try? await Task.sleep(nanoseconds: UInt64(timing.afterUnregister * 1_000_000_000))
                 status("Registro questo Mac…")
                 try await register(expires: requestedExpires)
+                // A hang-up right after the 200 may have been handled before `registered` was set, and so
+                // ignored by `transportClosed`: treat it as a failed attempt, whatever order things ran in.
+                guard !dispatcher.closed else { throw GalaxyError.rejected("La connessione alle chiamate si è chiusa.") }
                 startKeepAlive()
                 startRefresh()
                 startSubscriptions()
@@ -396,7 +399,9 @@ public struct RegistrarTiming: Sendable {
     }
 
     private func transportClosed(_ error: Error?) {
-        guard registered || transport != nil else { return }
+        // Only a registration that was up is lost. During an attempt the failed request ends it and
+        // `connectAndRegister` tears down and moves on, so nothing is reported and nothing is torn down here.
+        guard registered else { return }
         registered = false
         let callback = onClosed
         Task {
@@ -417,6 +422,8 @@ public struct RegistrarTiming: Sendable {
         refreshTask = nil
         keepAliveTask = nil
         readTask = nil
+        // A teardown we start is not a lost connection: a failed attempt must not report one.
+        dispatcher?.onClosed = nil
         dispatcher?.shutdown()
         dispatcher = nil
         transport?.close()

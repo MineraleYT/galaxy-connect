@@ -166,6 +166,81 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         await registrar.stop()
     }
 
+    @Test func failedAttemptOnAnOpenConnectionDoesNotReportAClosedRegistration() async throws {
+        let refusing = Self.friendlyServer(registerStatus: 503)
+        let good = Self.friendlyServer()
+        let registrar = SIPRegistrar(context: Self.context(servers: ["a.example.invalid:1", "b.example.invalid:2"]),
+                                     wlanNodeID: "", connector: { server in server.hasPrefix("a.") ? refusing : good },
+                                     timing: Self.fast, contextProvider: { Self.context() })
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        try await registrar.connectAndRegister()
+        #expect(refusing.closed)
+        await waitFor({ !closed.events.isEmpty }, seconds: 0.5)
+        #expect(closed.events.isEmpty)
+        #expect(registrar.registered && !good.closed)
+        await registrar.stop()
+    }
+
+    @Test func serverClosingDuringAnAttemptDoesNotReportAClosedRegistration() async throws {
+        let closing = Self.friendlyServer()
+        let answer = closing.reply
+        closing.reply = { [weak closing] message in
+            // Hangs up while the real REGISTER is in flight; the unregister before it is answered.
+            guard message.method == "REGISTER", message.header("expires") != "0" else { return answer(message) }
+            guard let closing else { return [] }
+            DispatchQueue.global().async { closing.close() }
+            return []
+        }
+        let good = Self.friendlyServer()
+        let registrar = SIPRegistrar(context: Self.context(servers: ["a.example.invalid:1", "b.example.invalid:2"]),
+                                     wlanNodeID: "", connector: { server in server.hasPrefix("a.") ? closing : good },
+                                     timing: Self.fast, contextProvider: { Self.context() })
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        let started = Date()
+        try await registrar.connectAndRegister()
+        // The hang-up must end the attempt at once, not the REGISTER timeout.
+        #expect(Date().timeIntervalSince(started) < Self.fast.requestTimeout / 2)
+        await waitFor({ !closed.events.isEmpty || good.closed }, seconds: 0.5)
+        #expect(closing.closed)
+        #expect(closed.events.isEmpty)
+        #expect(registrar.registered && !good.closed)
+        await registrar.stop()
+    }
+
+    @Test func serverClosingRightAfterAcceptingIsNeverASilentRegistration() async throws {
+        let closing = Self.friendlyServer()
+        let answer = closing.reply
+        closing.reply = { [weak closing] message in
+            // Accepts the real REGISTER, then hangs up straight away.
+            guard message.method == "REGISTER", message.header("expires") != "0" else { return answer(message) }
+            guard let closing else { return [] }
+            let accepted = answer(message)
+            DispatchQueue.global().async {
+                for raw in accepted { closing.inject(raw) }
+                closing.close()
+            }
+            return []
+        }
+        let good = Self.friendlyServer()
+        let attempts = Attempts()
+        let registrar = SIPRegistrar(context: Self.context(servers: ["a.example.invalid:1", "b.example.invalid:2"]),
+                                     wlanNodeID: "", connector: { server in
+            attempts.record(server)
+            return server.hasPrefix("a.") ? closing : good
+        }, timing: Self.fast, contextProvider: { Self.context() })
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        try await registrar.connectAndRegister()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(closing.closed)
+        // Either the attempt failed over to a live server, or the loss was reported: never "registered" on a dead one.
+        let failedOver = registrar.registered && attempts.servers.last == "b.example.invalid:2" && !good.closed
+        #expect(failedOver || (!closed.events.isEmpty && !registrar.registered))
+        await registrar.stop()
+    }
+
     @Test func acknowledgesNotifyAndExposesDialogStates() async throws {
         let server = Self.friendlyServer()
         let registrar = registrar(server)
