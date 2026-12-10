@@ -48,6 +48,21 @@ import Testing
         #expect(String(decoding: again, as: UTF8.self).contains("\"SEQ\":3"))
     }
 
+    /// `pressMedia` takes the focus for a moment and gives it back with `release()`.
+    /// If the phone then echoes the focus change, that is not a hand-back from the
+    /// user (no `.focusReturned`, so no blue edge bar on the Mac).
+    @Test func releasedFocusEchoIsNotAHandBack() throws {
+        var session = MultiControlSession(local: mac, hostWidth: 1440, hostHeight: 900)
+        let info = #"{"MSG":"DEVICE_INFORMATION","PARAM":{"DEVICE_LIST":[{"DEVICE_ID":"phone1","DEVICE_TYPE":1,"LEFT":0,"TOP":0,"RIGHT":1080,"BOTTOM":2340}]}}"# + "\n"
+        _ = try session.receive(Data(info.utf8))
+        _ = try session.takeControl(entry: 0.5)
+        #expect(try session.release().count == 2)
+        #expect(!session.controlling)
+        let echo = #"{"MSG":"FOCUS_DEVICE_CHANGED","PARAM":{"TARGET":"\#(session.ownID)","SEQ":3}}"# + "\n"
+        #expect(try session.receive(Data(echo.utf8)).isEmpty)
+        #expect(try session.release().isEmpty)
+    }
+
     @Test func scanCodes() {
         #expect(ScanCodes.scanCode(forKeyCode: 0x00) == 0x1E)   // A
         #expect(ScanCodes.scanCode(forKeyCode: 0x24) == 0x1C)   // Return

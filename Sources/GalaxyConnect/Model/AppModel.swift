@@ -450,7 +450,7 @@ final class AppModel {
         // One Multi Control session per phone: the user's replaces the one for media keys.
         if mediaKeysDeviceID == id { mediaKeys.disconnect(); mediaKeysDeviceID = nil }
         multiControlDeviceID = id
-        multi.connect(using: connection, local: profile.localAddress)
+        multi.connect(using: connection, local: profile.localAddress, kind: devices.first { $0.id == id }?.kind ?? .phone)
     }
 
     func disconnectMultiControl() {
