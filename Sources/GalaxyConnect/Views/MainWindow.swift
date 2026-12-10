@@ -275,10 +275,12 @@ private struct SidebarToggle: View {
     @Binding var visible: Bool
     @State private var hovering = false
 
+    private func toggle() {
+        withAnimation(.smooth(duration: 0.28)) { visible.toggle() }
+    }
+
     var body: some View {
-        Button {
-            withAnimation(.smooth(duration: 0.28)) { visible.toggle() }
-        } label: {
+        Button(action: toggle) {
             Image(systemName: "sidebar.left")
                 .font(.system(size: 14))
                 .foregroundStyle(hovering ? Theme.foreground : Theme.mutedForeground)
@@ -289,6 +291,14 @@ private struct SidebarToggle: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .keyboardShortcut("s", modifiers: [.control, .command])
+        // A button takes one shortcut, so ⌘B gets its own invisible one.
+        .background {
+            Button("", action: toggle)
+                .keyboardShortcut("b", modifiers: .command)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        }
         .help(visible ? "Nascondi barra laterale" : "Mostra barra laterale")
         .accessibilityLabel(visible ? Text("Nascondi barra laterale") : Text("Mostra barra laterale"))
     }
