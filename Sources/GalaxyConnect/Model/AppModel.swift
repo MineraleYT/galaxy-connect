@@ -660,13 +660,28 @@ final class AppModel {
         if let saved { apply(saved) }
         // Renew keys and the device list in the background.
         guard let address = MacBluetooth.address() else { return }
+        let signOuts = self.signOuts
         do {
             let fresh = try await samsung.refresh(bluetoothAddress: address)
+            guard signOuts == self.signOuts else { return discardRefresh() }
             await Task.detached(priority: .utility) { try? ProfileStore.save(fresh) }.value
+            guard signOuts == self.signOuts else { return discardRefresh() }
             if fresh != profile { apply(fresh) }
         } catch {
+            guard signOuts == self.signOuts else { return discardRefresh() }
             if profile == nil { accountError = String(describing: error) }
         }
+    }
+
+    /// Bumped by `signOut()`, so a refresh that was in flight does not bring the account back.
+    @ObservationIgnored private var signOuts = 0
+
+    /// The user signed out while `restore()` was renewing keys: the refresh may have saved
+    /// credentials and a profile again. Remove them, unless the user has signed in again since.
+    private func discardRefresh() {
+        guard account == .signedOut else { return }
+        try? ProfileStore.delete()
+        try? KeychainCredentialStore().delete()
     }
 
     func signIn() {
@@ -708,6 +723,7 @@ final class AppModel {
     }
 
     func signOut() {
+        signOuts += 1
         // Calls belong to the account: hang up and remove this Mac from the line
         // (the lease it holds still carries its own tokens, so this works after the Keychain is cleared).
         callsController.cancel()
