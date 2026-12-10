@@ -25,6 +25,8 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private static let services = ["F8620674-A1ED-41AB-A8B9-DE9AD655729D", "00001101-0000-1000-8000-00805F9B34FD", "00001101-0000-1000-8000-00805F9B34FB"]
 
     private var channel: IOBluetoothRFCOMMChannel?
+    /// Address of the Buds `channel` is open to; it must match before the channel is reused.
+    private var channelBuds: String?
     private var opening: CheckedContinuation<Void, Error>?
     private var querying: CheckedContinuation<Void, Error>?
     private var decoder = BudsDecoder()
@@ -58,6 +60,9 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
 
     func setAutoSwitch(_ buds: Buds?) {
         autoSwitch = buds
+        // Different Buds chosen: release the previous pair's control channel.
+        // Not mid-switch; takeAudio checks the channel's Buds itself.
+        if let buds, !busy, channel != nil, channelBuds != buds.id { closeChannel() }
         pollTimer?.invalidate()
         pollTimer = nil
         guard buds != nil else { return }
@@ -83,6 +88,10 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
         defer { busy = false }
         onState?(.switching)
         do {
+            if channel != nil, channelBuds != buds.id {
+                Log.link.info("Buds control channel belongs to other Buds; reconnecting")
+                closeChannel()
+            }
             if channel == nil { try await connect(buds) }
             try send(.takeAudio)
             // The Buds need a moment to bring up the audio link to the Mac.
@@ -127,6 +136,7 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
             var newChannel: IOBluetoothRFCOMMChannel?
             let result = device.openRFCOMMChannelAsync(&newChannel, withChannelID: number, delegate: self)
             channel = newChannel
+            channelBuds = newChannel == nil ? nil : buds.id
             if result != kIOReturnSuccess { fail(GalaxyError.rejected(String(localized: "Apertura del controllo Buds non riuscita."))) }
         }
         try send(.features)
@@ -157,8 +167,13 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private func fail(_ error: Error) {
         let q = querying; querying = nil; q?.resume(throwing: error)
         let o = opening; opening = nil; o?.resume(throwing: error)
+        closeChannel()
+    }
+
+    private func closeChannel() {
         if let channel { _ = channel.setDelegate(nil); _ = channel.close() }
         channel = nil
+        channelBuds = nil
         decoder = BudsDecoder()
     }
 
@@ -175,7 +190,7 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
             let pending = opening
             opening = nil
             if error == kIOReturnSuccess { pending?.resume() } else {
-                channel = nil
+                if rfcommChannel === channel { channel = nil; channelBuds = nil }
                 pending?.resume(throwing: GalaxyError.rejected(String(localized: "Le Buds hanno rifiutato il collegamento.")))
             }
         }
@@ -195,7 +210,10 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
 
     nonisolated func rfcommChannelClosed(_ rfcommChannel: IOBluetoothRFCOMMChannel!) {
         MainActor.assumeIsolated {
+            // A late close from a channel already replaced must not drop the current one.
+            guard rfcommChannel === channel else { return }
             channel = nil
+            channelBuds = nil
             decoder = BudsDecoder()
         }
     }
