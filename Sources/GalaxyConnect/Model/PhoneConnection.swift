@@ -627,20 +627,41 @@ final class PhoneConnection {
     }
 
     /// Listener the phone may connect to for the clipboard core session.
+    /// Concurrent callers wait on the listener already being set up instead of creating another.
     private func commandPort() async throws -> UInt16 {
-        if let port = commandListener?.port?.rawValue { return port }
-        let listener = try NWListener(using: .tcp, on: .any)
-        commandListener = listener
-        listener.newConnectionHandler = { [weak self] connection in
-            MainActor.assumeIsolated {
-                guard let self, self.wifiLinks.count < 3 else { connection.cancel(); return }
-                self.adopt(CommandLink(socket: FramedSocket(connection: connection), profile: self.profile, role: .responder), label: "inbound")
+        let listener: NWListener
+        if let existing = commandListener {
+            listener = existing
+        } else {
+            listener = try NWListener(using: .tcp, on: .any)
+            commandListener = listener
+            listener.newConnectionHandler = { [weak self] connection in
+                MainActor.assumeIsolated {
+                    guard let self, self.wifiLinks.count < 3 else { connection.cancel(); return }
+                    self.adopt(CommandLink(socket: FramedSocket(connection: connection), profile: self.profile, role: .responder), label: "inbound")
+                }
             }
+            listener.start(queue: .main)
         }
-        listener.start(queue: .main)
-        for _ in 0..<50 where listener.port == nil { try await Task.sleep(for: .milliseconds(100)) }
-        guard let port = listener.port?.rawValue else { throw GalaxyError.rejected(String(localized: "Nessuna porta per il canale di comando.")) }
+        guard let port = try await Self.port(of: listener) else {
+            // Drop it so the next attempt starts over; teardown may already have replaced it.
+            if commandListener === listener { listener.cancel(); commandListener = nil }
+            throw GalaxyError.rejected(String(localized: "Nessuna porta per il canale di comando."))
+        }
         return port
+    }
+
+    /// Waits up to 5 s for a started listener's port; nil if it never gets one or is stopped meanwhile.
+    private static func port(of listener: NWListener) async throws -> UInt16? {
+        for _ in 0..<50 {
+            switch listener.state {
+            case .failed, .cancelled: return nil
+            default: break
+            }
+            if let port = listener.port?.rawValue { return port }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return listener.port?.rawValue
     }
 
     /// Asks the phone to open an SDK feature (Storage Share = 10, Multi Control = 1).
@@ -680,23 +701,31 @@ final class PhoneConnection {
     private var inboundFeatures: [FeatureConnection] = []
 
     /// Listener the phone may use for feature sockets; inbound sockets are authenticated and logged.
+    /// Concurrent callers wait on the listener already being set up instead of creating another.
     private func sdkListenerPort(keys: [Data]) async throws -> UInt16 {
-        if let port = sdkListener?.port?.rawValue { return port }
-        let listener = try NWListener(using: .tcp, on: .any)
-        sdkListener = listener
-        listener.newConnectionHandler = { [weak self] connection in
-            MainActor.assumeIsolated {
-                guard let self, self.inboundFeatures.count < 3 else { connection.cancel(); return }
-                Log.link.info("Phone opened an inbound feature socket")
-                let feature = FeatureConnection(socket: FramedSocket(connection: connection), keys: keys)
-                feature.onClose = { [weak self, weak feature] _ in self?.inboundFeatures.removeAll { $0 === feature } }
-                self.inboundFeatures.append(feature)
-                feature.start()
+        let listener: NWListener
+        if let existing = sdkListener {
+            listener = existing
+        } else {
+            listener = try NWListener(using: .tcp, on: .any)
+            sdkListener = listener
+            listener.newConnectionHandler = { [weak self] connection in
+                MainActor.assumeIsolated {
+                    guard let self, self.inboundFeatures.count < 3 else { connection.cancel(); return }
+                    Log.link.info("Phone opened an inbound feature socket")
+                    let feature = FeatureConnection(socket: FramedSocket(connection: connection), keys: keys)
+                    feature.onClose = { [weak self, weak feature] _ in self?.inboundFeatures.removeAll { $0 === feature } }
+                    self.inboundFeatures.append(feature)
+                    feature.start()
+                }
             }
+            listener.start(queue: .main)
         }
-        listener.start(queue: .main)
-        for _ in 0..<50 where listener.port == nil { try await Task.sleep(for: .milliseconds(100)) }
-        guard let port = listener.port?.rawValue else { throw GalaxyError.rejected(String(localized: "Nessuna porta per la funzione.")) }
+        guard let port = try await Self.port(of: listener) else {
+            // Drop it so the next attempt starts over; teardown may already have replaced it.
+            if sdkListener === listener { listener.cancel(); sdkListener = nil }
+            throw GalaxyError.rejected(String(localized: "Nessuna porta per la funzione."))
+        }
         return port
     }
 
