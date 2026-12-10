@@ -189,13 +189,30 @@ final class StorageShareController {
     }
 
     func disconnect() {
-        if case .mounted(let url) = state {
-            guard unmount(url.path, 0) == 0 else {
-                state = .failed(String(localized: "Chiudi i file aperti dal telefono, poi riprova."))
-                return
-            }
+        if case .mounted(let url) = state, unmount(url.path, 0) != 0 {
+            state = .failed(String(localized: "Chiudi i file aperti dal telefono, poi riprova."))
+            return
         }
-        if let user { send("smbDeleteCredentialsReq#" + user) }
+        tearDown(deletingCredentials: true)
+    }
+
+    /// Ends the session for good (sign-out, device removed from the account), never forcing:
+    /// with files still open the volume stays mounted and the phone keeps its SMB credentials,
+    /// so those files stay usable until they are closed and the volume is ejected in Finder.
+    /// Returns false when the volume was left mounted.
+    @discardableResult
+    func end() -> Bool {
+        if case .mounted(let url) = state, unmount(url.path, 0) != 0 {
+            Log.link.notice("Files: volume busy, left mounted (errno \(errno, privacy: .public))")
+            tearDown(deletingCredentials: false)
+            return false
+        }
+        tearDown(deletingCredentials: true)
+        return true
+    }
+
+    private func tearDown(deletingCredentials: Bool) {
+        if deletingCredentials, let user { send("smbDeleteCredentialsReq#" + user) }
         keepAlive?.invalidate()
         keepAlive = nil
         connection?.close()

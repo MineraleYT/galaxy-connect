@@ -660,13 +660,28 @@ final class AppModel {
         if let saved { apply(saved) }
         // Renew keys and the device list in the background.
         guard let address = MacBluetooth.address() else { return }
+        let signOuts = self.signOuts
         do {
             let fresh = try await samsung.refresh(bluetoothAddress: address)
+            guard signOuts == self.signOuts else { return discardRefresh() }
             await Task.detached(priority: .utility) { try? ProfileStore.save(fresh) }.value
+            guard signOuts == self.signOuts else { return discardRefresh() }
             if fresh != profile { apply(fresh) }
         } catch {
+            guard signOuts == self.signOuts else { return discardRefresh() }
             if profile == nil { accountError = String(describing: error) }
         }
+    }
+
+    /// Bumped by `signOut()`, so a refresh that was in flight does not bring the account back.
+    @ObservationIgnored private var signOuts = 0
+
+    /// The user signed out while `restore()` was renewing keys: the refresh may have saved
+    /// credentials and a profile again. Remove them, unless the user has signed in again since.
+    private func discardRefresh() {
+        guard account == .signedOut else { return }
+        try? ProfileStore.delete()
+        try? KeychainCredentialStore().delete()
     }
 
     func signIn() {
@@ -708,6 +723,11 @@ final class AppModel {
     }
 
     func signOut() {
+        signOuts += 1
+        // Calls belong to the account: hang up and remove this Mac from the line
+        // (the lease it holds still carries its own tokens, so this works after the Keychain is cleared).
+        callsController.cancel()
+        endSessions(keeping: [])
         connections.values.forEach { $0.stop() }
         connections = [:]
         links = [:]
@@ -719,9 +739,32 @@ final class AppModel {
         devices = []
         recentClips = []
         account = .signedOut
-        mediaKeys.disconnect()
-        mediaKeysDeviceID = nil
         applyPhoneMedia()
+    }
+
+    /// Ends Multi Control, Files, Camera share and media keys with every device not in `keep`.
+    /// They run on their own sockets: stopping the device connections does not end them, and once
+    /// the device is gone from `devices` the app no longer shows them, so they could not be ended by hand.
+    private func endSessions(keeping keep: Set<String>) {
+        if let id = multiControlDeviceID, !keep.contains(id) {
+            if multiControl != .off { multi.disconnect() }
+            multiControlDeviceID = nil
+        }
+        if let id = storageDeviceID, !keep.contains(id) {
+            if storage != .idle, !storageShare.end() {
+                Notifier.post(title: String(localized: "I file del telefono sono ancora nel Finder"),
+                              body: String(localized: "Chiudi i file aperti dal telefono, poi espelli il volume dal Finder."))
+            }
+            storageDeviceID = nil
+        }
+        if let id = cameraShareDeviceID, !keep.contains(id) {
+            stopCameraShare()
+            cameraShareDeviceID = nil
+        }
+        if let id = mediaKeysDeviceID, !keep.contains(id) {
+            mediaKeys.disconnect()
+            mediaKeysDeviceID = nil
+        }
     }
 
     // MARK: Connection
@@ -730,6 +773,11 @@ final class AppModel {
         self.profile = profile
         // Only phones and tablets talk the continuity protocol to a Mac; monitors and PCs are hidden.
         devices = profile.peers.map(Device.init(peer:)).filter { $0.kind == .phone || $0.kind == .tablet }
+        endSessions(keeping: Set(devices.map(\.id)))
+        if secondScreen != .off, !devices.contains(where: { $0.kind == .tablet }) {
+            secondScreenController.stop()
+            secondScreen = .off
+        }
         restartConnection()
         applyPhoneMedia()
     }
