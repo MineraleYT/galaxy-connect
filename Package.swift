@@ -78,7 +78,7 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: products,
     dependencies: [
-        .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.1.1"),
+        .package(url: "https://github.com/apple/swift-crypto.git", exact: "5.2.0"),
     ],
     targets: targets
 )
