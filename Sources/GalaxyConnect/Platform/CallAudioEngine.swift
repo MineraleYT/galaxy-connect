@@ -184,15 +184,18 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
 
     /// A device change rebuilds the engine rather than restarting it. The old engine keeps stale
     /// formats: a tap reinstalled at the previous device's rate (16 kHz from a Bluetooth headset)
-    /// gets no buffers from the new 48 kHz microphone, and the new device combination may not accept
-    /// voice processing. A fresh engine reads the current formats and tries voice processing again.
+    /// gets no buffers from the new 48 kHz microphone. The fresh engine runs without voice
+    /// processing for the rest of the call: the new device combination may reject it (-10875), and
+    /// when it accepts it, enabling it reconfigures the device and posts another configuration
+    /// change, so the engine would be rebuilt in a loop.
     private func routeChanged() {
         guard running else { return }
         teardown()
         engine = AVAudioEngine()
+        observeConfigurationChanges()
         do {
-            try startFreshEngine()
-            Log.calls.info("Call audio restarted after a route change (voice processing: \(self.voiceProcessing))")
+            try startEngine(voiceProcessing: false)
+            Log.calls.info("Call audio rebuilt without voice processing after a route change")
         } catch {
             Log.calls.error("Call audio restart after a route change failed, the call has no audio: \(String(describing: error), privacy: .public)")
         }
