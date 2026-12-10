@@ -37,6 +37,26 @@ import Testing
         #expect(idr.contains(.keyFrameRequested))
     }
 
+    /// A sink port beyond 65535 (in M3 or in the SETUP Transport) is ignored like a non-numeric one,
+    /// so PLAY never hands out a port the app can't turn into a UInt16.
+    @Test(arguments: [(m3: 70000, setup: 19000), (m3: 19000, setup: 70000), (m3: 70000, setup: 70000), (m3: 65536, setup: 65536)])
+    func outOfRangeSinkPortIgnored(m3: Int, setup: Int) throws {
+        var source = WFDSource()
+        func text(_ outputs: [WFDSource.Output]) -> [String] {
+            outputs.compactMap { if case .send(let d) = $0 { String(decoding: d, as: UTF8.self) } else { nil } }
+        }
+        _ = source.start()
+        _ = try source.receive(Data("RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n".utf8))
+        _ = try source.receive(Data("OPTIONS * RTSP/1.0\r\nCSeq: 1\r\nRequire: org.wfa.wfd1.0\r\n\r\n".utf8))
+        let caps = "wfd_client_rtp_ports: RTP/AVP/UDP;unicast \(m3) 0 mode=play\r\n"
+        let m4 = text(try source.receive(Data("RTSP/1.0 200 OK\r\nCSeq: 2\r\nContent-Length: \(caps.utf8.count)\r\n\r\n\(caps)".utf8)))
+        #expect(m4.first?.contains("wfd_client_rtp_ports: RTP/AVP/UDP;unicast 19000 0 mode=play") == true)
+        _ = try source.receive(Data("SETUP rtsp://127.0.0.1/wfd1.0/streamid=0 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/UDP;unicast;client_port=\(setup)\r\n\r\n".utf8))
+        let play = try source.receive(Data("PLAY rtsp://127.0.0.1/wfd1.0/streamid=0 RTSP/1.0\r\nCSeq: 3\r\nSession: \(source.session)\r\n\r\n".utf8))
+        #expect(play.contains(.play(rtpPort: 19000)))
+        #expect(source.rtpPort == 19000)
+    }
+
     @Test func messagesSplitAcrossReads() throws {
         var buffer = Data("RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 4\r\n\r\nab".utf8)
         #expect(try RTSPMessage.parse(&buffer).isEmpty)
