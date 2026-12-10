@@ -301,6 +301,13 @@ public struct RegistrarTiming: Sendable {
         if let method = request.method, requestCounts.count < 32 || requestCounts[method] != nil {
             requestCounts[method, default: 0] += 1
         }
+        // The dispatcher hands requests of a live call to that call by Call-ID, so a request with a To-tag
+        // that gets here belongs to a dialog that is over (or never was ours): a re-INVITE must not ring as a
+        // new call, nor an UPDATE get 200. NOTIFYs are left alone: our subscriptions' carry a To-tag too.
+        if onRequest == nil, let method = request.method, method != "ACK", method != "NOTIFY", request.tag(of: "to") != nil {
+            dispatcher?.reply(request, 481, "Call/Transaction Does Not Exist")
+            return
+        }
         if request.method == "INVITE", onRequest == nil, ringsIncoming {
             ring(request)
             return
