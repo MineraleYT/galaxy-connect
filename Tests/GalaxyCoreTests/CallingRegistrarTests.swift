@@ -368,3 +368,26 @@ final class Notified: @unchecked Sendable {
     func record(_ value: String) { lock.withLock { list.append(value) } }
     var events: [String] { lock.withLock { list } }
 }
+
+// MARK: - Dead connection detection (RFC 5626 keepalive pongs)
+
+@Suite struct SIPKeepalivePongTests {
+    @Test func pongsAreCountedAndDoNotBreakTheNextMessage() throws {
+        let invite = try SIPMessage.encode("INVITE sip:a SIP/2.0", headers: [("Call-ID", "c"), ("CSeq", "1 INVITE")])
+        var stream = SIPStream()
+        try stream.append(Data("\r\n".utf8))
+        #expect(try stream.next() == nil)
+        #expect(stream.keepalives == 1)
+        try stream.append(Data("\r".utf8)) // a pong split across reads
+        #expect(try stream.next() == nil)
+        #expect(stream.keepalives == 1)
+        try stream.append(Data("\n".utf8) + invite.prefix(10))
+        #expect(try stream.next() == nil)
+        #expect(stream.keepalives == 2)
+        try stream.append(invite.dropFirst(10) + Data("\r\n".utf8) + invite)
+        #expect(try stream.next()?.startLine == "INVITE sip:a SIP/2.0")
+        #expect(try stream.next()?.callID == "c")
+        #expect(stream.keepalives == 3)
+        #expect(try stream.next() == nil)
+    }
+}
