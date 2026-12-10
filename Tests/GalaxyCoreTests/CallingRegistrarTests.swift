@@ -391,3 +391,98 @@ final class Notified: @unchecked Sendable {
         #expect(try stream.next() == nil)
     }
 }
+
+/// A scripted P-CSCF that answers each CRLFCRLF keepalive with a pong while `answersKeepalives` is set,
+/// and swallows everything once `silent` is set, like a connection that died without a FIN.
+final class PongingSIP: SIPTransport, @unchecked Sendable {
+    let inner: ScriptedSIP
+    private let lock = NSLock()
+    private var pongs = 0
+    private var answering: Bool
+    private var deaf = false
+
+    init(_ inner: ScriptedSIP, answersKeepalives: Bool = true) {
+        self.inner = inner
+        answering = answersKeepalives
+    }
+
+    var pongsReceived: Int { lock.withLock { pongs } }
+    var silent: Bool {
+        get { lock.withLock { deaf } }
+        set { lock.withLock { deaf = newValue } }
+    }
+
+    func send(_ data: Data) async throws {
+        let forward = lock.withLock { () -> Bool in
+            if deaf { return false }
+            if answering, data == Data("\r\n\r\n".utf8) { pongs += 1 }
+            return true
+        }
+        if forward { try await inner.send(data) }
+    }
+
+    func receive() async throws -> SIPMessage { try await inner.receive() }
+    func close() { inner.close() }
+}
+
+@MainActor @Suite struct CallingDeadConnectionTests {
+    /// Keepalive and pong timeout shrunk; refreshes and subscription renewals pushed out of the way, so
+    /// keepalives are the only traffic.
+    nonisolated static var timing: RegistrarTiming {
+        var timing = CallingRegistrarTests.fast
+        timing.keepAlive = 0.1
+        timing.pongTimeout = 0.1
+        timing.minimumRefresh = 60
+        return timing
+    }
+
+    func registrar(_ server: PongingSIP) -> SIPRegistrar {
+        SIPRegistrar(context: CallingRegistrarTests.context(), wlanNodeID: "", connector: { _ in server },
+                     timing: Self.timing, contextProvider: { CallingRegistrarTests.context() })
+    }
+
+    func waitFor(_ condition: @MainActor () -> Bool, seconds: Double) async {
+        let end = Date().addingTimeInterval(seconds)
+        while !condition(), Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    @Test func answeredKeepalivesKeepTheRegistration() async throws {
+        let server = PongingSIP(CallingRegistrarTests.friendlyServer())
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        await waitFor({ server.inner.keepaliveCount >= 5 || !closed.events.isEmpty }, seconds: 3)
+        #expect(server.inner.keepaliveCount >= 5)
+        #expect(closed.events.isEmpty && registrar.registered && !server.inner.closed)
+        await registrar.stop()
+    }
+
+    @Test func missingPongClosesTheRegistration() async throws {
+        let server = PongingSIP(CallingRegistrarTests.friendlyServer())
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        await waitFor({ server.pongsReceived >= 1 }, seconds: 2)
+        #expect(server.pongsReceived >= 1)
+        server.silent = true
+        // One keepalive interval plus one pong timeout, with margin; well under the request timeout.
+        await waitFor({ !closed.events.isEmpty }, seconds: 1)
+        #expect(closed.events == ["closed"])
+        #expect(!registrar.registered && server.inner.closed)
+    }
+
+    /// Some P-CSCFs never answer keepalives: without a first pong the check stays off.
+    @Test func serverThatNeverPongsIsNotDeclaredDead() async throws {
+        let server = PongingSIP(CallingRegistrarTests.friendlyServer(), answersKeepalives: false)
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        await waitFor({ server.inner.keepaliveCount >= 5 || !closed.events.isEmpty }, seconds: 3)
+        #expect(server.inner.keepaliveCount >= 5)
+        #expect(closed.events.isEmpty && registrar.registered)
+        await registrar.stop()
+    }
+}

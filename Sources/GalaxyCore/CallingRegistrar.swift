@@ -5,6 +5,9 @@ public struct RegistrarTiming: Sendable {
     /// Pause after the initial unregister: the CMC server ignores an unregister sent together with a register.
     public var afterUnregister: TimeInterval = 1
     public var keepAlive: TimeInterval = 120
+    /// How long to wait for the RFC 5626 pong (or any other traffic) after a keepalive before the connection
+    /// is considered dead. Applies only once the server has answered a keepalive on this connection.
+    public var pongTimeout: TimeInterval = 10
     public var connectTimeout: TimeInterval = 12
     public var requestTimeout: TimeInterval = 20
     /// Fraction of the granted expiry after which registration and subscriptions are refreshed.
