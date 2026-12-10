@@ -24,7 +24,10 @@ final class PhoneConnection {
     var onClip: ((ClipText) -> Void)?
     var onImage: ((Data, String) -> Void)?
     var onHotspot: ((AutoHotspot.Credentials) -> Void)?
-    var onBattery: ((Int) -> Void)?
+    /// The battery from a status reply, or nil when the device answered other commands
+    /// but not the status request: phones answer it only while "Auto Hotspot" is on,
+    /// and One UI turns that off with airplane mode.
+    var onBattery: ((Int?) -> Void)?
     /// The phone's "My devices" panel asks to switch a feature on or off; return whether it worked.
     var onFeatureRequest: ((MyDeviceCommand.Request) async -> Bool)?
     /// A device other than ours authenticated on our LAN announcement: hand it to its connection.
@@ -55,6 +58,12 @@ final class PhoneConnection {
     private var pasteboardTimer: Timer?
     private var keepAliveTimer: Timer?
     private var statusTimer: Timer?
+    /// Waits for the answer to the latest status request.
+    private var statusCheck: Task<Void, Never>?
+    /// Whether the device sent anything since the latest status request: a device
+    /// that answers nothing at all says nothing about its status setting.
+    private var heardSinceStatusRequest = false
+    private static let statusTimeout: Duration = .seconds(15)
     private var retryTask: Task<Void, Never>?
     /// Bounds the time from the BLE connect to an authenticated session: CoreBluetooth
     /// connects never time out, so a phone gone mid-connect would block the link forever.
@@ -270,6 +279,7 @@ final class PhoneConnection {
         case .bluetooth: routeName = "ble"
         }
         if DebugLog.verbose { Log.link.info("RX[\(self.logTag, privacy: .public)/\(routeName, privacy: .public)] handler \(packet.handler, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)") }
+        heardSinceStatusRequest = true
 
         if packet.handler == CommandPacket.Handler.communication.rawValue, command.id == 1 || command.id == 2,
            command.kind == Command.Kind.request.rawValue, let offer = WifiOffer.parse(command.payload) {
@@ -338,7 +348,10 @@ final class PhoneConnection {
         if let reply = AutoHotspot.parse(handler: packet.handler, command: command) {
             switch reply {
             case .credentials(let credentials): onHotspot?(credentials)
-            case .status(let status): if let battery = status.battery { onBattery?(battery) }
+            case .status(let status):
+                statusCheck?.cancel()
+                statusCheck = nil
+                if let battery = status.battery { onBattery?(battery) }
             }
             return
         }
@@ -490,6 +503,22 @@ final class PhoneConnection {
     }
     #endif
 
+    /// Asks for the status, which carries the battery. The answer arrives through `onBattery`.
+    func requestStatus() {
+        guard session != nil else { return }
+        heardSinceStatusRequest = false
+        send(.sdkClient, AutoHotspot.statusRequest())
+        statusCheck?.cancel()
+        statusCheck = Task { [weak self] in
+            try? await Task.sleep(for: Self.statusTimeout)
+            guard let self, !Task.isCancelled, self.session != nil else { return }
+            self.statusCheck = nil
+            guard self.heardSinceStatusRequest else { return }
+            Log.link.info("No status reply from \(self.logTag, privacy: .public): Auto Hotspot is probably off")
+            self.onBattery?(nil)
+        }
+    }
+
     /// Asks the phone to turn on its hotspot. The answer arrives through `onHotspot`.
     @discardableResult
     func requestHotspot() -> Bool {
@@ -532,9 +561,9 @@ final class PhoneConnection {
         if ResearchRecorder.dumpResources { requestResources() }
         #endif
         // Status replies carry the phone battery; refresh every few minutes.
-        send(.sdkClient, AutoHotspot.statusRequest())
+        requestStatus()
         statusTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.send(.sdkClient, AutoHotspot.statusRequest()) }
+            MainActor.assumeIsolated { self?.requestStatus() }
         }
         lastChangeCount = NSPasteboard.general.changeCount
         pasteboardTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -583,6 +612,8 @@ final class PhoneConnection {
         keepAliveTimer = nil
         statusTimer?.invalidate()
         statusTimer = nil
+        statusCheck?.cancel()
+        statusCheck = nil
         session = nil
         initiator = nil
     }
