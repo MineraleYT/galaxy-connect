@@ -81,7 +81,7 @@ final class CallsController {
                 lines.append(String(localized: "Registrazione rimossa."))
                 phase = .idle
             } catch {
-                Log.calls.error("Leftover cleanup failed: \(String(describing: error), privacy: .public)")
+                Log.calls.error("Leftover cleanup failed: \(LoggableError.describe(error), privacy: .public)")
                 phase = .failed(String(describing: error))
             }
         }
@@ -113,7 +113,7 @@ final class CallsController {
                 _ = try call.accept(localIP: ip, port: Int(socket.port)) // media starts from onMedia(.start)
             } catch {
                 callError = String(describing: error)
-                Log.calls.error("Answer failed: \(String(describing: error), privacy: .public)")
+                Log.calls.error("Answer failed: \(LoggableError.describe(error), privacy: .public)")
                 endMedia()
             }
         }
@@ -161,7 +161,7 @@ final class CallsController {
             setCall(nil)
             endMedia()
             if let failure, !(failure is CancellationError) {
-                Log.calls.error("Registration failed: \(String(describing: failure), privacy: .public)")
+                Log.calls.error("Registration failed: \(LoggableError.describe(failure), privacy: .public)")
                 phase = .failed(String(describing: failure))
             } else {
                 phase = .succeeded
@@ -177,7 +177,7 @@ final class CallsController {
             Task { @MainActor in
                 self?.connectionLost = true
                 self?.note(String(localized: "Connessione al server chiamate persa."))
-                Log.calls.error("Registration connection lost: \(String(describing: error), privacy: .public)")
+                Log.calls.error("Registration connection lost: \(LoggableError.describe(error), privacy: .public)")
             }
         }
         registrar.ringsIncoming = true
@@ -298,7 +298,7 @@ final class CallsController {
             Log.calls.info("Call audio started (mode \(plan.encoderMode, privacy: .public), \(plan.suite, privacy: .public))")
         } catch {
             callError = String(localized: "L'audio della chiamata non è partito: \(String(describing: error))")
-            Log.calls.error("Call audio failed: \(String(describing: error), privacy: .public)")
+            Log.calls.error("Call audio failed: \(LoggableError.describe(error), privacy: .public)")
             call?.hangUp()
         }
     }
@@ -360,7 +360,7 @@ final class CallsController {
             note(String(localized: "Fatto: nessun dispositivo è stato lasciato sul tuo account."))
         } catch {
             note(String(localized: "Non sono riuscito a confermare la rimozione. Il Mac ritenterà alla prossima apertura."))
-            Log.calls.error("Lease release failed: \(String(describing: error), privacy: .public)")
+            Log.calls.error("Lease release failed: \(LoggableError.describe(error), privacy: .public)")
         }
     }
 

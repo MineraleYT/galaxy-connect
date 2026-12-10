@@ -101,7 +101,7 @@ final class FeatureConnection {
                 ready(key: key, iv: iv)
             }
         } catch {
-            Log.link.error("Feature channel: \(String(describing: error), privacy: .public)")
+            Log.link.error("Feature channel: \(LoggableError.describe(error), privacy: .public)")
             socket.close(String(describing: error))
         }
     }

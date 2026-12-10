@@ -104,7 +104,7 @@ final class ImageChannel {
                     self.onImage?(data, name)
                 }
             case .failure(let error):
-                Log.clipboard.error("\(media ? "Remote media" : "Image", privacy: .public) transfer failed: \(String(describing: error), privacy: .public)")
+                Log.clipboard.error("\(media ? "Remote media" : "Image", privacy: .public) transfer failed: \(LoggableError.describe(error), privacy: .public)")
                 if media { self.onMediaEnd?(String(describing: error)) }
             }
         }

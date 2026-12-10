@@ -219,7 +219,7 @@ final class PhoneConnection {
             do {
                 try receiveBluetooth(data)
             } catch {
-                Log.link.error("Receive failed: \(String(describing: error), privacy: .public)")
+                Log.link.error("Receive failed: \(LoggableError.describe(error), privacy: .public)")
                 transport?.close(String(describing: error))
             }
         case .advertisement(let context):
@@ -298,7 +298,7 @@ final class PhoneConnection {
                     let port = try await self.commandPort()
                     self.send(.sdkClient, try ClipboardFeature.accept(local: self.profile.localAddress, networks: self.advertisedNetworks(), commandPort: port), via: route)
                 } catch {
-                    Log.clipboard.error("Clipboard session accept failed: \(String(describing: error), privacy: .public)")
+                    Log.clipboard.error("Clipboard session accept failed: \(LoggableError.describe(error), privacy: .public)")
                 }
             }
             return
@@ -520,7 +520,7 @@ final class PhoneConnection {
             listener.start(queue: .main)
             presence = listener
         } catch {
-            Log.link.error("LAN announcement failed: \(String(describing: error), privacy: .public)")
+            Log.link.error("LAN announcement failed: \(LoggableError.describe(error), privacy: .public)")
         }
     }
 
@@ -599,7 +599,7 @@ final class PhoneConnection {
         link.onCommand = { [weak self, weak link] packet, command in
             guard let self, let link else { return }
             do { try self.process(packet, command, via: .wifi(link)) } catch {
-                Log.link.error("Wi-Fi command failed: \(String(describing: error), privacy: .public)")
+                Log.link.error("Wi-Fi command failed: \(LoggableError.describe(error), privacy: .public)")
             }
         }
         link.onClose = { [weak self, weak link] reason in
@@ -763,7 +763,7 @@ final class PhoneConnection {
                     ready = accepted
                     Log.clipboard.info("Image session: feature \(accepted ? "ok" : "refused", privacy: .public), wifi link \(self.readyWifi == nil ? "missing" : "up", privacy: .public)")
                 } catch {
-                    Log.clipboard.error("Image session failed: \(String(describing: error), privacy: .public)")
+                    Log.clipboard.error("Image session failed: \(LoggableError.describe(error), privacy: .public)")
                 }
             }
             perform(engine.imageSession(sequence: sequence, ready: ready), via: route)
@@ -782,7 +782,7 @@ final class PhoneConnection {
             self?.uploads[id] = nil
             switch result {
             case .success: Log.clipboard.info("Image delivered to the phone")
-            case .failure(let error): Log.clipboard.error("Image upload failed: \(String(describing: error), privacy: .public)")
+            case .failure(let error): Log.clipboard.error("Image upload failed: \(LoggableError.describe(error), privacy: .public)")
             }
         }
         uploads[id] = connection
@@ -883,7 +883,7 @@ final class PhoneConnection {
                 channel.expect(name: name, sequence: sequence)
                 self.send(.communication, try ClipboardData.channelRequest(local: self.profile.localAddress, name: name, networks: networks, port: port), via: route)
             } catch {
-                Log.clipboard.error("Image channel failed: \(String(describing: error), privacy: .public)")
+                Log.clipboard.error("Image channel failed: \(LoggableError.describe(error), privacy: .public)")
             }
         }
     }

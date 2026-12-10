@@ -196,10 +196,10 @@ final class CameraShareController {
                     Log.camera.info("Camera share: RTSP playing")
                 } catch {
                     guard self.rtsp === client else {
-                        Log.camera.info("Camera share RTSP: stale attempt ended (\(String(describing: error), privacy: .public))")
+                        Log.camera.info("Camera share RTSP: stale attempt ended (\(LoggableError.describe(error), privacy: .public))")
                         return
                     }
-                    Log.camera.error("Camera share RTSP: \(String(describing: error), privacy: .public)")
+                    Log.camera.error("Camera share RTSP: \(LoggableError.describe(error), privacy: .public)")
                     self.teardownStream()
                     self.state = .failed(String(describing: error))
                 }
