@@ -1,6 +1,7 @@
 import os
 
 /// Diagnostics. Never log tokens, keys, clipboard contents or full addresses.
+/// Log errors as `LoggableError.describe(error)`: `String(describing:)` can print a failing URL with account IDs.
 /// Read with: log show --last 10m --predicate 'subsystem == "io.github.mineraleyt.galaxyconnect"' --info
 enum Log {
     static let app = Logger(subsystem: "io.github.mineraleyt.galaxyconnect", category: "app")

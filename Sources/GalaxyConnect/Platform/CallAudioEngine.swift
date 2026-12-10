@@ -105,7 +105,7 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
         do {
             try startEngine(voiceProcessing: true)
         } catch {
-            Log.calls.info("Call audio continues without voice processing: \(String(describing: error), privacy: .public)")
+            Log.calls.info("Call audio continues without voice processing: \(LoggableError.describe(error), privacy: .public)")
             teardown()
             engine = AVAudioEngine()
             try startEngine(voiceProcessing: false)
@@ -197,7 +197,7 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
             try startEngine(voiceProcessing: false)
             Log.calls.info("Call audio rebuilt without voice processing after a route change")
         } catch {
-            Log.calls.error("Call audio restart after a route change failed, the call has no audio: \(String(describing: error), privacy: .public)")
+            Log.calls.error("Call audio restart after a route change failed, the call has no audio: \(LoggableError.describe(error), privacy: .public)")
         }
     }
 

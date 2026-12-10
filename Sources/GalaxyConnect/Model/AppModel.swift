@@ -710,7 +710,7 @@ final class AppModel {
                 Log.account.info("Sign-in cancelled")
                 account = .signedOut
             } catch {
-                Log.account.error("Sign-in failed: \(String(describing: error), privacy: .public)")
+                Log.account.error("Sign-in failed: \(LoggableError.describe(error), privacy: .public)")
                 account = .signedOut
                 accountError = String(describing: error)
             }
@@ -1072,7 +1072,7 @@ final class AppModel {
             } catch is CancellationError {
                 self.hotspot = .idle
             } catch {
-                Log.hotspot.error("Join failed: \(String(describing: error), privacy: .public)")
+                Log.hotspot.error("Join failed: \(LoggableError.describe(error), privacy: .public)")
                 self.hotspot = .failed(String(describing: error))
             }
         }

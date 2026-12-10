@@ -96,7 +96,7 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
             }
             throw GalaxyError.rejected(String(localized: "Le Buds non sono comparse tra le uscite audio del Mac."))
         } catch {
-            Log.link.error("Buds switch failed: \(String(describing: error), privacy: .public)")
+            Log.link.error("Buds switch failed: \(LoggableError.describe(error), privacy: .public)")
             onState?(.failed(String(describing: error)))
         }
     }

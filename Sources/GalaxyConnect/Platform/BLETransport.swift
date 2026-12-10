@@ -179,7 +179,7 @@ extension BLETransport: CBCentralManagerDelegate {
 extension BLETransport: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didOpen channel: CBL2CAPChannel?, error: Error?) {
         guard let channel, error == nil else {
-            Log.link.error("L2CAP open failed: \(String(describing: error), privacy: .public)")
+            Log.link.error("L2CAP open failed: \(LoggableError.describe(error), privacy: .public)")
             close(String(localized: "Il telefono non ha aperto il canale."))
             return
         }
