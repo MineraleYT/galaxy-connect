@@ -421,6 +421,16 @@
         }
       }
     },
+    "Apple Silicon (arm64)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Silicon (arm64)"
+          }
+        }
+      }
+    },
     "Appunti" : {
       "localizations" : {
         "en" : {
@@ -517,6 +527,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open the window"
+          }
+        }
+      }
+    },
+    "Architettura" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Architecture"
           }
         }
       }
@@ -2557,6 +2577,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Installing the webcam…"
+          }
+        }
+      }
+    },
+    "Intel (x86_64)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intel (x86_64)"
+          }
+        }
+      }
+    },
+    "Intel (x86_64) con Rosetta. Senza Rosetta è più veloce: nel Finder apri le Informazioni dell'app e togli «Apri con Rosetta»." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Intel (x86_64) through Rosetta. It runs faster without: in Finder, open the app's Get Info window and turn off “Open using Rosetta”."
           }
         }
       }

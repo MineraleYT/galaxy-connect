@@ -38,8 +38,8 @@ screen, phone camera as webcam, the phone's music controls and Galaxy Buds. Writ
 3. Sign in with your Samsung account under **General**. Phones and tablets on the
    same account connect by themselves over Bluetooth when they are nearby.
 
-Requires macOS 15 or later. The app is in English and Italian: it follows the system
-language, or pick one under **General > Language**.
+Requires macOS 15 or later, on Apple Silicon or Intel Macs. The app is in English and
+Italian: it follows the system language, or pick one under **General > Language**.
 
 ### Updates
 
@@ -71,6 +71,9 @@ Requires macOS 15 and Xcode 16 or later.
 swift test                 # protocol tests (also run on Linux)
 bash scripts/build-app.sh  # creates dist/Galaxy Connect.app
 ```
+
+The app is a universal binary (Apple Silicon and Intel). For a quicker local build of one
+architecture only, run `ARCHS=arm64 bash scripts/build-app.sh` (or `ARCHS=x86_64`).
 
 The interface is written in Italian, the source language; English lives in
 `Sources/GalaxyConnect/Resources/Localizable.xcstrings`. After changing text in

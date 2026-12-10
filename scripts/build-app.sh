@@ -7,8 +7,17 @@ CONFIG="${CONFIG:-release}"
 if [ "${GALAXY_SKIP_CALLING:-0}" != "1" ]; then
     python3 -I scripts/build-calling-libs.py
 fi
-swift build -c "$CONFIG" --product GalaxyConnect
-BIN="$(swift build -c "$CONFIG" --show-bin-path)/GalaxyConnect"
+# Universal app (Apple Silicon and Intel). ARCHS=arm64 (or x86_64) builds one architecture only,
+# quicker for local testing.
+ARCHS="${ARCHS:-arm64 x86_64}"
+ARCH_FLAGS=()
+for arch in $ARCHS; do ARCH_FLAGS+=(--arch "$arch"); done
+swift build -c "$CONFIG" "${ARCH_FLAGS[@]}" --product GalaxyConnect
+BIN_DIR="$(swift build -c "$CONFIG" "${ARCH_FLAGS[@]}" --show-bin-path)"
+BIN="$BIN_DIR/GalaxyConnect"
+for arch in $ARCHS; do
+  lipo "$BIN" -verify_arch "$arch" || { echo "GalaxyConnect lacks $arch (got: $(lipo -archs "$BIN"))" >&2; exit 1; }
+done
 APP="dist/Galaxy Connect.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -51,10 +60,10 @@ if [ "$IDENTITY" = "-" ]; then IDENTITY=""; fi
 # the System Extension capability; EXT_PROFILE optional). No SIP changes.
 APP_ENTITLEMENTS=()
 if [ -n "${TEAM_ID:-}" ] && [ -n "$IDENTITY" ]; then
-  swift build -c "$CONFIG" --product GalaxyCamera
+  swift build -c "$CONFIG" "${ARCH_FLAGS[@]}" --product GalaxyCamera
   EXT="$APP/Contents/Library/SystemExtensions/io.github.mineraleyt.galaxyconnect.camera.systemextension"
   mkdir -p "$EXT/Contents/MacOS"
-  cp "$(swift build -c "$CONFIG" --show-bin-path)/GalaxyCamera" "$EXT/Contents/MacOS/GalaxyCamera"
+  cp "$BIN_DIR/GalaxyCamera" "$EXT/Contents/MacOS/GalaxyCamera"
   sed "s/__TEAM_ID__/$TEAM_ID/g" Resources/CameraExtension/Info.plist > "$EXT/Contents/Info.plist"
   if [ -n "${EXT_PROFILE:-}" ]; then cp "$EXT_PROFILE" "$EXT/Contents/embedded.provisionprofile"; fi
   if [ -n "${APP_PROFILE:-}" ]; then cp "$APP_PROFILE" "$APP/Contents/embedded.provisionprofile"; fi
@@ -73,4 +82,4 @@ else
   codesign --force --sign - --requirements '=designated => identifier "io.github.mineraleyt.galaxyconnect"' "$APP"
 fi
 codesign --verify --strict "$APP"
-echo "Built $APP"
+echo "Built $APP ($(lipo -archs "$APP/Contents/MacOS/GalaxyConnect"))"

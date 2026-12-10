@@ -774,10 +774,19 @@ struct AboutPage: View {
         return text
     }
 
+    private var architectureDetail: LocalizedStringKey {
+        switch AppArchitecture.current {
+        case .appleSilicon: "Apple Silicon (arm64)"
+        case .intel: "Intel (x86_64)"
+        case .rosetta: "Intel (x86_64) con Rosetta. Senza Rosetta è più veloce: nel Finder apri le Informazioni dell'app e togli «Apri con Rosetta»."
+        }
+    }
+
     var body: some View {
         SettingsSection(title: "Galaxy Connect") {
             SettingsGroup {
                 SettingsRow("Versione", detail: LocalizedStringKey(versionDetail)) { EmptyView() }
+                SettingsRow("Architettura", detail: architectureDetail) { EmptyView() }
                 UpdateRow(updater: updater)
                 if updater.isReleaseBuild {
                     SettingsToggleRow("Controlla automaticamente",
