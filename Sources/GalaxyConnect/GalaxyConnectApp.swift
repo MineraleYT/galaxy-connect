@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = AppLanguage.atLaunch
         DebugLog.shared.start()
         Updater.shared.start()
+        Notifier.setUp()
         guard UserDefaults.standard.object(forKey: Prefs.openWindowAtLaunch) as? Bool ?? true else {
             // SwiftUI may still restore the window; close it so only the menu bar item stays.
             DispatchQueue.main.async { NSApp.windows.filter { $0.identifier?.rawValue == WindowID.main }.forEach { $0.close() } }

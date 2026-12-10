@@ -471,6 +471,16 @@
         }
       }
     },
+    "Apri la finestra" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open the window"
+          }
+        }
+      }
+    },
     "Aspetto" : {
       "localizations" : {
         "en" : {
@@ -1177,6 +1187,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "How it works"
+          }
+        }
+      }
+    },
+    "Come il Mac ti mostra chi chiama, con Accetta e Rifiuta. Perché la notifica resti sullo schermo con i pulsanti visibili, scegli lo stile Avvisi per Galaxy Connect in Impostazioni di Sistema > Notifiche." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How the Mac shows who is calling, with Accept and Decline. To keep the notification on screen with its buttons visible, choose the Alerts style for Galaxy Connect in System Settings > Notifications."
           }
         }
       }
@@ -2711,16 +2731,6 @@
         }
       }
     },
-    "Mostra chi chiama in un riquadro in alto a destra, sopra le altre app, per accettare o rifiutare senza aprire questa finestra." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Shows who is calling in a card at the top right, above other apps, so you can accept or decline without opening this window."
-          }
-        }
-      }
-    },
     "Mostra fotocamera" : {
       "localizations" : {
         "en" : {
@@ -3101,6 +3111,16 @@
         }
       }
     },
+    "Notifica di sistema" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System notification"
+          }
+        }
+      }
+    },
     "Notifiche" : {
       "localizations" : {
         "en" : {
@@ -3147,6 +3167,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "To use it as a webcam: in OBS click \"Start Virtual Camera\" once, then quit OBS."
+          }
+        }
+      }
+    },
+    "Pop-up" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pop-up"
           }
         }
       }

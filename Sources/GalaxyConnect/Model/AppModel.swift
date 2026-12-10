@@ -983,8 +983,8 @@ enum Prefs {
     static let clipboardImages = "feature.clipboard.images"
     static let clipboardHistory = "feature.clipboard.history"
     static let calls = "feature.calls"
-    /// A pop-up with the caller and Accept / Decline when a call rings here (on unless turned off).
-    static let callPopup = "feature.calls.popup"
+    /// How a call ringing here is announced: CallsController.Alert, a notification unless changed.
+    static let callAlert = "feature.calls.alert"
     static let files = "feature.files"
     static let multiControl = "feature.multiControl"
     static let budsSwitch = "feature.buds.autoSwitch"
@@ -1012,7 +1012,7 @@ enum Prefs {
     static let updateBetas = "about.updateBetas"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
-    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callPopup, files, multiControl,
+    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, files, multiControl,
                                      budsSwitch, budsDevice, secondScreen, openWindowAtLaunch, appearance,
                                      notifyConnections, notifyImages, notifyBattery, notifyMissedCalls,
                                      hideDockIcon, defaultDevice]

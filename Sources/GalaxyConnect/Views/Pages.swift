@@ -432,7 +432,7 @@ struct BudsPage: View {
 /// Calls are still being built. Everything here starts from an explicit click, and this Mac never dials.
 struct CallsPage: View {
     @Environment(AppModel.self) private var model
-    @AppStorage(Prefs.callPopup) private var callPopup = true
+    @AppStorage(Prefs.callAlert) private var callAlert = CallsController.Alert.notification
 
     var body: some View {
         let calls = model.callsController
@@ -466,9 +466,18 @@ struct CallsPage: View {
                     if calls.isOn {
                         CallsStatusRow(readySince: calls.readySince)
                     }
-                    SettingsToggleRow("Avviso di chiamata in arrivo",
-                                      detail: "Mostra chi chiama in un riquadro in alto a destra, sopra le altre app, per accettare o rifiutare senza aprire questa finestra.",
-                                      isOn: $callPopup)
+                    SettingsRow("Avviso di chiamata in arrivo",
+                                detail: "Come il Mac ti mostra chi chiama, con Accetta e Rifiuta. Perché la notifica resti sullo schermo con i pulsanti visibili, scegli lo stile Avvisi per Galaxy Connect in Impostazioni di Sistema > Notifiche.") {
+                        Picker("Avviso di chiamata in arrivo", selection: $callAlert) {
+                            Text("Notifica di sistema").tag(CallsController.Alert.notification)
+                            Text("Pop-up").tag(CallsController.Alert.popup)
+                            Text("Apri la finestra").tag(CallsController.Alert.window)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                        .onChange(of: callAlert) { _, alert in if alert == .notification { Notifier.requestPermission() } }
+                    }
                 }
                 if model.account == .signedOut {
                     Text("Accedi con Samsung in Generale per usare le chiamate.")

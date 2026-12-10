@@ -50,8 +50,24 @@ final class CallsController {
     /// memory only: names and numbers are never written to disk.
     private(set) var recentCalls: [RecentCall] = []
 
-    /// Brings the main window forward on the Calls page: when a call rings without the pop-up,
-    /// or from the pop-up (answered, or clicked to see the call).
+    /// How a call ringing here is announced (Calls page).
+    enum Alert: String, CaseIterable, Identifiable {
+        /// A macOS notification with Accept and Decline.
+        case notification
+        /// The app's own card at the top right of the screen.
+        case popup
+        /// Neither: the window comes forward instead.
+        case window
+
+        var id: Self { self }
+
+        static var saved: Alert {
+            UserDefaults.standard.string(forKey: Prefs.callAlert).flatMap(Alert.init(rawValue:)) ?? .notification
+        }
+    }
+
+    /// Brings the main window forward on the Calls page: when a call rings with no other alert,
+    /// or from the alert (answered, or clicked to see the call).
     @ObservationIgnored var onShowCall: (() -> Void)?
 
     @ObservationIgnored private let account: SamsungAccount
@@ -63,11 +79,28 @@ final class CallsController {
     @ObservationIgnored private var media: CallMediaControl?
     @ObservationIgnored private var ringer: Timer?
     @ObservationIgnored private let popup = IncomingCallPanel()
+    /// The call whose notification is on screen, to take it away once it stops ringing.
+    @ObservationIgnored private var notifiedCallID: String?
 
     init(account: SamsungAccount) {
         self.account = account
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         journal = FileCallingJournal(url: support.appendingPathComponent("Galaxy Connect/cmc-pending-cleanup.json"))
+        Notifier.onCallAction = { [weak self] id, action in
+            guard let self else { return }
+            let ringing = self.call.map { $0.callID == id && $0.isRinging } ?? false
+            switch action {
+            case .accept where ringing:
+                self.onShowCall?()
+                self.answer()
+            case .decline where ringing:
+                self.decline()
+            case .open, .accept:
+                self.onShowCall?()
+            case .decline:
+                break
+            }
+        }
     }
 
     var isRunning: Bool { phase == .running }
@@ -92,7 +125,10 @@ final class CallsController {
     /// Turns calls off, or stops a running check. Hangs up and cleans up.
     func cancel() { task?.cancel() }
 
-    func turnOn() { start() }
+    func turnOn() {
+        if Alert.saved == .notification { Notifier.requestPermission() }
+        start()
+    }
 
     // MARK: Call controls
 
@@ -230,7 +266,7 @@ final class CallsController {
             setCall(changed)
             if isNew, changed.isRinging {
                 note(String(localized: "Chiamata in arrivo."))
-                if !showPopup(for: changed) { onShowCall?() }
+                alert(for: changed)
             }
         }
     }
@@ -275,14 +311,38 @@ final class CallsController {
         } else {
             stopRinging()
             popup.dismiss()
+            if let id = notifiedCallID {
+                Notifier.removeIncomingCall(id: id)
+                notifiedCallID = nil
+            }
         }
     }
 
-    /// The pop-up with the caller and Accept / Decline, unless it is turned off on the Calls page.
-    /// It goes away by itself once the call stops ringing here (`setCall`).
-    @discardableResult
-    private func showPopup(for call: IncomingCall) -> Bool {
-        guard UserDefaults.standard.object(forKey: Prefs.callPopup) as? Bool ?? true else { return false }
+    /// Announces a call that started ringing here, as chosen on the Calls page. The notification
+    /// or pop-up goes away by itself once the call stops ringing here (`setCall`).
+    private func alert(for call: IncomingCall) {
+        switch Alert.saved {
+        case .window:
+            onShowCall?()
+        case .popup:
+            showPopup(for: call)
+        case .notification:
+            Task {
+                let allowed = await Notifier.canAlert()
+                guard self.call === call, call.isRinging else { return }
+                guard allowed else {
+                    // Notifications are off for the app in System Settings: a call must not go unseen.
+                    showPopup(for: call)
+                    return
+                }
+                notifiedCallID = call.callID
+                Notifier.postIncomingCall(id: call.callID, name: call.caller.name, number: call.caller.number)
+            }
+        }
+    }
+
+    /// The card with the caller and Accept / Decline.
+    private func showPopup(for call: IncomingCall) {
         popup.show(.init(name: call.caller.name, number: call.caller.number),
                    accept: { [weak self] in
                        // The window shows the call's controls (mute, hang up) and any answer error.
@@ -291,7 +351,6 @@ final class CallsController {
                    },
                    decline: { [weak self] in self?.decline() },
                    open: { [weak self] in self?.onShowCall?() })
-        return true
     }
 
     #if DEBUG
