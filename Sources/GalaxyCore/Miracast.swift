@@ -174,8 +174,8 @@ public struct WFDSource: Sendable {
         case "M3":
             sinkParameters = message.parameters
             if let ports = sinkParameters["wfd_client_rtp_ports"],
-               let port = ports.split(separator: " ").dropFirst().first.flatMap({ Int($0) }), port > 0 {
-                rtpPort = port
+               let port = ports.split(separator: " ").dropFirst().first.flatMap({ UInt16($0) }), port > 0 {
+                rtpPort = Int(port)
             }
             let body = "wfd_video_formats: \(videoFormat)\r\n"
                 + "wfd_audio_codecs: \(audioCodecs)\r\n"
@@ -203,8 +203,8 @@ public struct WFDSource: Sendable {
         case "SETUP":
             let transport = message.header("Transport") ?? "RTP/AVP/UDP;unicast;client_port=\(rtpPort)"
             if let range = transport.range(of: "client_port="),
-               let port = Int(transport[range.upperBound...].prefix { $0.isNumber }), port > 0 {
-                rtpPort = port
+               let port = UInt16(transport[range.upperBound...].prefix { $0.isNumber }), port > 0 {
+                rtpPort = Int(port)
             }
             return [reply(cseq, [("Session", "\(session);timeout=30"), ("Transport", "\(transport);server_port=\(rtpPort)-\(rtpPort + 1)")])]
         case "PLAY":
