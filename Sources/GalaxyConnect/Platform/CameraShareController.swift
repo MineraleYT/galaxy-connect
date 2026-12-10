@@ -302,13 +302,17 @@ final class RTSPClient {
     private func send(_ method: String, _ url: String, _ headers: [(String, String)] = []) async throws -> RTSPResponse {
         let request = RTSPRequest(method: method, url: url, cseq: cseq, headers: headers)
         cseq += 1
+        // Times out this request only: cancelled as soon as it is answered,
+        // so it cannot fail a later request still waiting for its reply.
+        let timeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard !Task.isCancelled else { return }
+            self?.fail(GalaxyError.rejected(String(localized: "Il telefono non risponde a \(method).")))
+        }
+        defer { timeout.cancel() }
         let response = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RTSPResponse, Error>) in
             waiter = continuation
             connection.send(content: request.encoded, completion: .contentProcessed { _ in })
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(10))
-                self?.fail(GalaxyError.rejected(String(localized: "Il telefono non risponde a \(method).")))
-            }
         }
         Log.camera.info("RTSP \(method, privacy: .public): \(response.status, privacy: .public)")
         guard response.status == 200 else { throw GalaxyError.rejected("RTSP \(method): \(response.status)") }
