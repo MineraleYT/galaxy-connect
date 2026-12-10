@@ -652,17 +652,19 @@ final class PhoneConnection {
         return port
     }
 
-    /// Waits up to 5 s for a started listener's port; nil if it never gets one or is stopped meanwhile.
+    /// Waits up to 5 s for a started listener to be ready; nil if it fails or is stopped meanwhile.
+    /// Until it is ready, `port` reads 0 rather than nil, so the state is what tells it is bound.
     private static func port(of listener: NWListener) async throws -> UInt16? {
-        for _ in 0..<50 {
+        for _ in 0..<500 {
             switch listener.state {
+            case .ready:
+                if let port = listener.port?.rawValue, port != 0 { return port }
             case .failed, .cancelled: return nil
             default: break
             }
-            if let port = listener.port?.rawValue { return port }
-            try await Task.sleep(for: .milliseconds(100))
+            try await Task.sleep(for: .milliseconds(10))
         }
-        return listener.port?.rawValue
+        return nil
     }
 
     /// Asks the phone to open an SDK feature (Storage Share = 10, Multi Control = 1).
