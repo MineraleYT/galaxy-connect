@@ -22,6 +22,18 @@ extension AppModel {
         observe("multiControl") { model, object in model.connectMultiControl(on: model.debugDevice(object)) }
         observe("multiControlStop") { model, _ in model.disconnectMultiControl() }
         observe("hotspot") { model, _ in model.connectToHotspot() }
+        // Object "<name>|<number>" (either may be empty): the incoming call pop-up, without a call.
+        observe("callPopup") { model, object in
+            let parts = (object ?? "Mario Rossi|+39 333 123 4567").split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+            model.callsController.previewPopup(name: parts[0], number: parts.count > 1 ? parts[1] : "")
+        }
+        // Same object: the incoming call notification, without a call (its buttons only open the window).
+        observe("callNotification") { _, object in
+            let parts = (object ?? "Mario Rossi|+39 333 123 4567").split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+            Notifier.requestPermission { _ in
+                Notifier.postIncomingCall(id: "preview", name: parts[0], number: parts.count > 1 ? parts[1] : "")
+            }
+        }
         // Saves every device's resource tree under ~/Library/Logs/GalaxyConnect.
         observe("dumpResources") { model, _ in model.researchConnections.forEach { $0.requestResources() } }
         // Object "<kind>:<type>": "phone:1" photo, "phone:4" document scan, "phone:0" cancel.

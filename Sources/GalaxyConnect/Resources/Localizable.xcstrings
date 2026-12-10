@@ -241,6 +241,16 @@
         }
       }
     },
+    "Accetta" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accept"
+          }
+        }
+      }
+    },
     "Account Samsung" : {
       "localizations" : {
         "en" : {
@@ -461,6 +471,16 @@
         }
       }
     },
+    "Apri la finestra" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open the window"
+          }
+        }
+      }
+    },
     "Aspetto" : {
       "localizations" : {
         "en" : {
@@ -641,6 +661,16 @@
         }
       }
     },
+    "Avviso di chiamata in arrivo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incoming call alert"
+          }
+        }
+      }
+    },
     "Batteria %lld%%" : {
       "localizations" : {
         "en" : {
@@ -801,6 +831,16 @@
         }
       }
     },
+    "Chiamata in arrivo da %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incoming call from %@"
+          }
+        }
+      }
+    },
     "Chiamata in arrivo." : {
       "localizations" : {
         "en" : {
@@ -927,6 +967,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Asking the phone to share its files…"
+          }
+        }
+      }
+    },
+    "Chiudi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close"
           }
         }
       }
@@ -1147,6 +1197,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "How it works"
+          }
+        }
+      }
+    },
+    "Come il Mac ti mostra chi chiama. Il pop-up ha l'aspetto di una notifica, con Accetta e Rifiuta sempre visibili; nella notifica di sistema macOS li mette sotto Opzioni." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How the Mac shows who is calling. The pop-up looks like a notification, with Accept and Decline always visible; in a system notification macOS puts them under Options."
           }
         }
       }
@@ -3061,6 +3121,16 @@
         }
       }
     },
+    "Notifica di sistema" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System notification"
+          }
+        }
+      }
+    },
     "Notifiche" : {
       "localizations" : {
         "en" : {
@@ -3107,6 +3177,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "To use it as a webcam: in OBS click \"Start Virtual Camera\" once, then quit OBS."
+          }
+        }
+      }
+    },
+    "Pop-up" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pop-up"
           }
         }
       }
