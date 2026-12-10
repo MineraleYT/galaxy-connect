@@ -2201,6 +2201,16 @@
         }
       }
     },
+    "Il telefono non ha completato il collegamento in tempo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone did not finish connecting in time."
+          }
+        }
+      }
+    },
     "Il telefono non ha descritto il video." : {
       "localizations" : {
         "en" : {

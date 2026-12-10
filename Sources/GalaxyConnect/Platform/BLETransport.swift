@@ -8,6 +8,8 @@ import GalaxyCore
 final class BLETransport: NSObject {
     enum Event {
         case state(String)
+        /// The account's phone was found and a connection to it started.
+        case connecting
         case opened
         case frame(Data)
         /// A fresh account advertisement seen while connected (clipboard copy events).
@@ -152,7 +154,7 @@ extension BLETransport: CBCentralManagerDelegate {
         self.peripheral = peripheral
         self.psm = CBL2CAPPSM(psm)
         peripheral.delegate = self
-        onEvent?(.state(String(localized: "Telefono trovato, mi collego…")))
+        onEvent?(.connecting)
         central.connect(peripheral)
     }
 

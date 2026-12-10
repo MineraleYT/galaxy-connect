@@ -56,6 +56,10 @@ final class PhoneConnection {
     private var keepAliveTimer: Timer?
     private var statusTimer: Timer?
     private var retryTask: Task<Void, Never>?
+    /// Bounds the time from the BLE connect to an authenticated session: CoreBluetooth
+    /// connects never time out, so a phone gone mid-connect would block the link forever.
+    private var linkWatchdog: Task<Void, Never>?
+    private static let linkTimeout: Duration = .seconds(25)
     private var imageChannel: ImageChannel?
     private var wifiLinks: [CommandLink] = []
     private var commandListener: NWListener?
@@ -193,6 +197,15 @@ final class PhoneConnection {
         switch event {
         case .state(let text):
             onState?(.searching(text))
+        case .connecting:
+            onState?(.searching(String(localized: "Telefono trovato, mi collego…")))
+            linkWatchdog?.cancel()
+            linkWatchdog = Task { [weak self, weak transport = self.transport] in
+                try? await Task.sleep(for: Self.linkTimeout)
+                guard !Task.isCancelled, let self, let transport, transport === self.transport else { return }
+                Log.link.error("Link not ready in time, starting over")
+                transport.close(String(localized: "Il telefono non ha completato il collegamento in tempo."))
+            }
         case .opened:
             do {
                 let initiator = try Handshake.Initiator(profile: profile, expectedPeer: target)
@@ -237,6 +250,8 @@ final class PhoneConnection {
             Log.link.info("Handshake complete")
             transport?.send(confirmation.framed)
             self.initiator = nil
+            linkWatchdog?.cancel()
+            linkWatchdog = nil
             self.session = CommandSession(result: result, revision: profile.revision)
             onState?(.connected(peer: result.peer.name))
             didConnect()
@@ -540,6 +555,8 @@ final class PhoneConnection {
     }
 
     private func teardown() {
+        linkWatchdog?.cancel()
+        linkWatchdog = nil
         imageChannel?.stop()
         imageChannel = nil
         wifiLinks.forEach { $0.close() }
