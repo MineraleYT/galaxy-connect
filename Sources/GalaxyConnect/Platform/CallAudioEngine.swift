@@ -65,7 +65,6 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
     let playback = PCMRing(capacity: 8_000)
     private var engine = AVAudioEngine()
     private var source: AVAudioSourceNode?
-    private var converter = CaptureConverter()
     private var observer: NSObjectProtocol?
     private var running = false
     /// Whether echo cancellation is active for the current call.
@@ -161,12 +160,13 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
         inputDescription = "\(Int(format.sampleRate))Hz/\(format.channelCount)ch"
         counterLock.unlock()
         guard format.sampleRate > 0, format.channelCount > 0 else { return }
-        converter = CaptureConverter()
-        let ring = capture
+        // Each tap owns its converter: the tap block runs on the audio thread, so it must not read
+        // state that the main thread replaces on a route change.
+        let converter = CaptureConverter(), ring = capture
         input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self] buffer, _ in
             guard let self, buffer.frameLength > 0 else { return }
             self.counterLock.lock(); self.tapCalls += 1; self.counterLock.unlock()
-            guard let out = try? self.converter.convert(buffer) else {
+            guard let out = try? converter.convert(buffer) else {
                 self.counterLock.lock(); self.convertErrors += 1; self.counterLock.unlock()
                 return
             }
@@ -210,7 +210,6 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
         engine.stop()
         if let source { engine.detach(source) }
         source = nil
-        converter = CaptureConverter()
     }
 
     func stop() {
