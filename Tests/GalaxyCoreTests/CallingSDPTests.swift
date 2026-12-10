@@ -163,6 +163,22 @@ import Testing
         #expect(message.header("Call-ID") == "abc" && message.header("i") == "abc" && message.header("via") != nil)
     }
 
+    /// A caller name (CNAP) in Latin-1 must not tear down the signaling connection:
+    /// the INVITE is still delivered, readable, and the next message in the buffer follows it.
+    @Test func nonUTF8HeaderBytesAreDecodedAsLatin1() throws {
+        var stream = SIPStream()
+        let invite = Data("INVITE sip:a@b SIP/2.0\r\nCall-ID: latin1\r\nFrom: \"Societ".utf8) + Data([0xE0])
+            + Data("\" <sip:+390000000@example.invalid>;tag=1\r\nContent-Length: 2\r\n\r\nok".utf8)
+        let next = Data("SIP/2.0 200 OK\r\nCall-ID: after\r\nContent-Length: 0\r\n\r\n".utf8)
+        try stream.append(invite + next)
+        let message = try #require(try stream.next())
+        #expect(message.method == "INVITE" && message.header("call-id") == "latin1" && message.body == Data("ok".utf8))
+        #expect(message.header("from") == "\"Società\" <sip:+390000000@example.invalid>;tag=1")
+        let following = try #require(try stream.next())
+        #expect(following.status == 200 && following.header("call-id") == "after")
+        #expect(try stream.next() == nil)
+    }
+
     @Test func ambiguousLengthAndInjectionFailClosed() throws {
         var stream = SIPStream()
         try stream.append(Data("SIP/2.0 200 OK\r\nContent-Length: 0\r\nl: 3\r\n\r\nabc".utf8))
