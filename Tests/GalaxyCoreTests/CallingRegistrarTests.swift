@@ -264,6 +264,122 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         await registrar.stop()
     }
 
+    /// A NOTIFY on the server side of our `dialog` subscription: same Call-ID, To-tag = our From-tag.
+    func subscriptionNotify(_ server: ScriptedSIP, state: String, id: String = "n") throws -> Data {
+        let subscribe = try #require(server.sent.last { $0.method == "SUBSCRIBE" && $0.header("event") == "dialog" })
+        return try SIPMessage.encode("NOTIFY sip:gruu@samsungims.com SIP/2.0", headers: [
+            ("Via", "SIP/2.0/TLS pcscf.example.invalid;branch=z9hG4bK\(id)"), ("From", "<sip:LINE1@samsungims.com>;tag=srv"),
+            ("To", "<sip:LINE1@samsungims.com>;tag=\(subscribe.tag(of: "from") ?? "")"), ("Call-ID", subscribe.callID ?? ""),
+            ("CSeq", "1 NOTIFY"), ("Event", "dialog"), ("Subscription-State", state),
+        ])
+    }
+
+    func dialogSubscribes(_ server: ScriptedSIP) -> [SIPMessage] {
+        server.sent.filter { $0.method == "SUBSCRIBE" && $0.header("event") == "dialog" }
+    }
+
+    /// RFC 6665 §4.1.3: after `deactivated` the subscription is re-created at once, not at the next refresh
+    /// (3.6 s with these timings, up to ~14 h in production).
+    @Test func deactivatedSubscriptionIsRenewedAtOnce() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        await waitFor { registrar.subscribeStatus["dialog"] == 200 }
+        let first = try #require(dialogSubscribes(server).first)
+        server.inject(try subscriptionNotify(server, state: "terminated;reason=deactivated"))
+        await waitFor({ self.dialogSubscribes(server).count >= 2 }, seconds: 1)
+        let again = try #require(dialogSubscribes(server).dropFirst().first)
+        #expect(again.callID != first.callID) // a new initial SUBSCRIBE, outside the old dialog
+        #expect(again.tag(of: "to") == nil)
+        await waitFor { registrar.subscribeStatus["dialog"] == 200 && registrar.notifyCounts["dialog"] == 1 }
+        #expect(registrar.subscribeStatus["dialog"] == 200)
+        await registrar.stop()
+    }
+
+    /// `rejected` means "do not try again": neither at once nor at the next refresh.
+    @Test func rejectedSubscriptionIsNotRetried() async throws {
+        let server = Self.friendlyServer()
+        var timing = Self.fast
+        timing.refreshFraction = 0.3 / 3600 // refresh every 0.3 s
+        let registrar = SIPRegistrar(context: Self.context(), wlanNodeID: "", connector: { _ in server },
+                                     timing: timing, contextProvider: { Self.context() })
+        try await registrar.connectAndRegister()
+        await waitFor { registrar.subscribeStatus["dialog"] == 200 }
+        server.inject(try subscriptionNotify(server, state: "terminated;reason=rejected"))
+        await waitFor { registrar.notifyCounts["dialog"] == 1 }
+        let count = dialogSubscribes(server).count
+        try await Task.sleep(nanoseconds: 800_000_000)
+        #expect(dialogSubscribes(server).count == count)
+        #expect(registrar.registered)
+        await registrar.stop()
+    }
+
+    /// `probation` with `retry-after` waits that long, then subscribes again (well before the 3.6 s refresh).
+    @Test func probationWaitsForRetryAfter() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        await waitFor { registrar.subscribeStatus["dialog"] == 200 }
+        let count = dialogSubscribes(server).count
+        server.inject(try subscriptionNotify(server, state: "terminated;reason=probation;retry-after=1"))
+        await waitFor { registrar.notifyCounts["dialog"] == 1 }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        #expect(dialogSubscribes(server).count == count)
+        await waitFor({ self.dialogSubscribes(server).count > count }, seconds: 1.5)
+        #expect(dialogSubscribes(server).count > count)
+        await registrar.stop()
+    }
+
+    /// A request inside a dialog (To-tag set) for a call that no longer exists on this Mac.
+    func staleInDialog(_ method: String, id: String) throws -> Data {
+        try SIPMessage.encode("\(method) sip:gruu@samsungims.com SIP/2.0", headers: [
+            ("Via", "SIP/2.0/TLS pcscf.example.invalid;branch=z9hG4bK\(id)"), ("From", "<sip:caller@samsungims.com>;tag=c"),
+            ("To", "<sip:LINE1@samsungims.com>;tag=ended"), ("Call-ID", "gone-\(id)"), ("CSeq", "11 \(method)"),
+            ("Contact", "<sip:peer@sbc.example.invalid;transport=tls>"),
+        ])
+    }
+
+    /// A re-INVITE for a call already over must not ring as a new call: 481, no IncomingCall.
+    @Test func reinviteOfAnEndedCallGets481AndDoesNotRing() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        registrar.ringsIncoming = true
+        let rang = Notified()
+        registrar.onIncomingCall = { rang.record($0.callID) }
+        try await registrar.connectAndRegister()
+        server.inject(try staleInDialog("INVITE", id: "ri"))
+        await waitFor { server.sent.contains { $0.status != nil && $0.cseq?.method == "INVITE" && $0.status != 100 } }
+        let answers = server.sent.filter { $0.status != nil && $0.cseq?.method == "INVITE" }
+        #expect(answers.map(\.status) == [481])
+        #expect(registrar.incomingCalls.isEmpty && rang.events.isEmpty)
+        await registrar.stop()
+    }
+
+    @Test func updateOutsideAnyDialogGets481() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        for method in ["UPDATE", "INFO", "PRACK"] { server.inject(try staleInDialog(method, id: method.lowercased())) }
+        await waitFor { ["UPDATE", "INFO", "PRACK"].allSatisfy { m in server.sent.contains { $0.status != nil && $0.cseq?.method == m } } }
+        for method in ["UPDATE", "INFO", "PRACK"] {
+            #expect(server.sent.first { $0.status != nil && $0.cseq?.method == method }?.status == 481)
+        }
+        await registrar.stop()
+    }
+
+    /// The NOTIFYs of our own subscriptions carry a To-tag too: they are still acknowledged with 200.
+    @Test func subscriptionNotifyWithToTagIsStillAccepted() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        await waitFor { registrar.subscribeStatus["dialog"] == 200 }
+        server.inject(try subscriptionNotify(server, state: "active;expires=3600"))
+        await waitFor { server.sent.contains { $0.status != nil && $0.cseq?.method == "NOTIFY" } }
+        #expect(server.sent.first { $0.status != nil && $0.cseq?.method == "NOTIFY" }?.status == 200)
+        #expect(registrar.notifyCounts["dialog"] == 1)
+        await registrar.stop()
+    }
+
     @Test func invitesReachTheControllerAndOptionsAreAnswered() async throws {
         let server = Self.friendlyServer()
         let registrar = registrar(server)
