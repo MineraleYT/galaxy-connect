@@ -1,0 +1,18 @@
+version: 2
+updates:
+  # Actions used by ci.yml and release.yml, including the SHA-pinned ones.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: CI
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # swift-crypto, pinned exactly in Package.swift and Package.resolved.
+  - package-ecosystem: swift
+    directory: /
+    schedule:
+      interval: weekly
