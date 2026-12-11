@@ -348,7 +348,9 @@ final class AppModel {
     }
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private let joiner = HotspotJoiner()
-    @ObservationIgnored private var hotspotTask: Task<Void, Never>?
+    /// The hotspot request or join under way. Only the newest may write `hotspot`:
+    /// a cancelled one still finishes, and would overwrite the new state.
+    @ObservationIgnored private let hotspotTask = LatestTask()
     @ObservationIgnored private var remoteMediaTimeout: Task<Void, Never>?
     @ObservationIgnored private let buds = BudsController()
     @ObservationIgnored private let storageShare = StorageShareController()
@@ -1097,31 +1099,34 @@ final class AppModel {
             return
         }
         hotspot = .requesting
-        hotspotTask?.cancel()
-        hotspotTask = Task { [weak self] in
+        hotspotTask.run { [weak self] isCurrent in
             try? await Task.sleep(for: .seconds(15))
-            guard let self, !Task.isCancelled, self.hotspot == .requesting else { return }
+            guard let self, isCurrent(), self.hotspot == .requesting else { return }
             self.hotspot = .failed(String(localized: "Il telefono non ha risposto. Controlla che l'hotspot automatico sia attivo."))
         }
     }
 
     private func joinHotspot(_ credentials: AutoHotspot.Credentials) {
-        hotspotTask?.cancel()
         guard credentials.usable, let ssid = credentials.ssid else {
+            hotspotTask.cancel()
             hotspot = .failed(HotspotJoiner.failureText(credentials.mhsfailed_reason))
             return
         }
         hotspot = .joining(ssid: ssid)
-        hotspotTask = Task { [weak self] in
+        hotspotTask.run { [weak self] isCurrent in
             guard let self else { return }
             do {
                 try await self.joiner.join(credentials)
+                guard isCurrent() else { return }
                 self.hotspot = .joined(ssid: ssid)
-            } catch is CancellationError {
-                self.hotspot = .idle
             } catch {
-                Log.hotspot.error("Join failed: \(LoggableError.describe(error), privacy: .public)")
-                self.hotspot = .failed(String(describing: error))
+                guard isCurrent() else { return }
+                if error is CancellationError {
+                    self.hotspot = .idle
+                } else {
+                    Log.hotspot.error("Join failed: \(LoggableError.describe(error), privacy: .public)")
+                    self.hotspot = .failed(String(describing: error))
+                }
             }
         }
     }
