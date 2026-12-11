@@ -142,6 +142,45 @@ import Testing
         await registrar.stop()
     }
 
+    @Test func hangingUpBeforeTheAckSendsTheByeOnlyAfterIt() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        _ = try call.accept(localIP: "192.0.2.10", port: 50000)
+        call.hangUp()
+        #expect(call.state == .ending)
+        #expect(recorder.media.last == .stop) // the audio stops at once, the BYE waits
+        try await Task.sleep(nanoseconds: 100_000_000)
+        #expect(!server.sent.contains { $0.method == "BYE" }) // RFC 3261 15: no BYE before the ACK
+
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { server.sent.contains { $0.method == "BYE" } }
+        #expect(server.sent.filter { $0.method == "BYE" }.count == 1)
+        await waitFor { call.isOver }
+        #expect(call.state == .ended(.localHangup) && call.connectedAt == nil)
+        #expect(recorder.media.filter { $0 == .stop }.count == 1)
+        await registrar.stop()
+    }
+
+    @Test func cancelThatCrossesTheAnswerGets200AndNoEffect() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        _ = try call.accept(localIP: "192.0.2.10", port: 50000)
+        server.inject(try request("CANCEL", cseq: 10, toTag: "", branch: "a")) // same branch as the INVITE
+        await waitFor { !self.responses(server, "CANCEL").isEmpty }
+        #expect(responses(server, "CANCEL").map(\.status) == [200])
+        #expect(!responses(server, "INVITE").contains { $0.status == 487 })
+        #expect(call.state == .connecting)
+
+        server.inject(try request("CANCEL", cseq: 10, toTag: "", branch: "other")) // no such transaction
+        await waitFor { self.responses(server, "CANCEL").count == 2 }
+        #expect(responses(server, "CANCEL").map(\.status) == [200, 481])
+
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { call.state == .active }
+        #expect(call.state == .active && recorder.media.count == 1)
+        await registrar.stop()
+    }
+
     @Test func holdAndResumeMirrorTheDirectionWithTheSameKeys() async throws {
         let (server, registrar, recorder) = try await setUp()
         let (call, tag) = try await ringing(server, registrar)
