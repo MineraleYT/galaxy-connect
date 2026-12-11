@@ -35,6 +35,9 @@ final class MultiControlController {
     private var lastMove = Date()
     /// Where the Mac pointer is held while the phone has the input (global display coordinates).
     private var anchor: CGPoint?
+    /// The screen whose right edge control was last taken from: the pointer comes
+    /// back there and the edge bar shows there.
+    private var edgeDisplay: CGDirectDisplayID?
     /// macOS counts hides: each one needs its own show, or the pointer stays hidden.
     private var cursorHides = 0
     /// What went down on the phone, so releases of what went down on the Mac go back there.
@@ -292,34 +295,51 @@ final class MultiControlController {
     }
 
     /// Shows where the phone is, as Samsung does when it connects and whenever
-    /// the input moves between devices: on the right edge of the rightmost screen.
+    /// the input moves between devices: on the right edge of the screen control
+    /// was taken from, or of the rightmost screen before the first crossing.
     /// Only for Multi Control itself, never for media keys (a keys-only session
     /// or the brief focus `pressMedia` takes).
     private func flashEdgeBar() {
         guard !keysOnly, !mediaFocus else { return }
-        guard let screen = NSScreen.screens.max(by: { $0.frame.maxX < $1.frame.maxX }) else { return }
+        let screens = NSScreen.screens
+        guard let screen = screens.first(where: { edgeDisplay != nil && Self.displayID(of: $0) == edgeDisplay })
+                ?? screens.max(by: { $0.frame.maxX < $1.frame.maxX }) else { return }
         edgeBar.flash(on: screen)
     }
 
+    private static func displayID(of screen: NSScreen) -> CGDirectDisplayID? {
+        screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    }
+
+    /// The active displays and their bounds, in global display coordinates.
+    private static func displays() -> [(id: CGDirectDisplayID, bounds: CGRect)] {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
+        return ids.prefix(Int(count)).map { ($0, CGDisplayBounds($0)) }
+    }
+
     private func checkEdge(_ event: NSEvent) {
-        guard state == .ready, Date() >= armedAt, event.deltaX > 0 else { return }
+        guard state == .ready, Date() >= armedAt, event.deltaX > 0,
+              let location = CGEvent(source: nil)?.location else { return }
         // A button still down (a drag the monitors didn't see, or a click held while
         // moving) belongs to the Mac until it comes up.
         guard NSEvent.pressedMouseButtons == 0 else { return }
-        let location = NSEvent.mouseLocation
         // The screen under the pointer, and nothing else to its right at this height:
         // that edge is where the phone sits.
-        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(location, $0.frame, false) }),
-              location.x >= screen.frame.maxX - 2,
-              !NSScreen.screens.contains(where: { $0 != screen && NSMouseInRect(NSPoint(x: screen.frame.maxX + 2, y: location.y), $0.frame, false) }) else { return }
-        let entry = 1 - (location.y - screen.frame.minY) / screen.frame.height
-        takeControl(entry: entry)
+        let displays = Self.displays()
+        guard let index = MultiControlEdge.edgeScreen(at: location, among: displays.map(\.bounds)) else { return }
+        let bounds = displays[index].bounds
+        let entry = (location.y - bounds.minY) / bounds.height
+        takeControl(entry: entry, from: displays[index].id)
     }
 
-    private func takeControl(entry: Double) {
+    private func takeControl(entry: Double, from display: CGDirectDisplayID) {
         guard var session, let out = try? session.takeControl(entry: entry) else { return }
         self.session = session
         guard startCapture() else { return }
+        edgeDisplay = display
         // The phone may still hold the focus for a media key: it is the user's now,
         // so the pending release must not hand it back while the input is captured.
         mediaFocus = false
@@ -385,16 +405,19 @@ final class MultiControlController {
         if let tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), tapSource, .commonModes) }
         self.tap = nil
         tapSource = nil
+        let leftAt = anchor
         anchor = nil
         CGAssociateMouseAndMouseCursorPosition(1)
         while cursorHides > 0 {
             CGDisplayShowCursor(CGMainDisplayID())
             cursorHides -= 1
         }
-        // Put the Mac pointer just inside the right edge.
-        if let screen = NSScreen.screens.max(by: { $0.frame.maxX < $1.frame.maxX }) {
-            let point = CGPoint(x: screen.frame.maxX - 20, y: NSScreen.screens[0].frame.maxY - NSEvent.mouseLocation.y)
-            CGWarpMouseCursorPosition(point)
+        // Put the Mac pointer just inside the right edge it left from. If that
+        // screen is gone, the rightmost one takes its place.
+        let displays = Self.displays()
+        if let leftAt,
+           let screen = displays.first(where: { $0.id == edgeDisplay }) ?? displays.max(by: { $0.bounds.maxX < $1.bounds.maxX }) {
+            CGWarpMouseCursorPosition(MultiControlEdge.returnPoint(leftAt: leftAt, on: screen.bounds))
         }
     }
 

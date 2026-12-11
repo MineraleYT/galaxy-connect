@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import Testing
 @testable import GalaxyCore
 
@@ -96,6 +99,35 @@ import Testing
         guard case .send(let take) = try session.takeControl().first else { Issue.record("no focus"); return }
         #expect(String(decoding: take, as: UTF8.self).contains("\"SEQ\":\(Int(Int32.max) + 1)"))
         #expect(try session.release().count == 2)
+    }
+
+    /// A laptop on the left and, to its right, a taller external monitor that
+    /// sits higher, so the laptop's lower right edge is uncovered.
+    let laptop = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let external = CGRect(x: 1440, y: -600, width: 2560, height: 1440)
+
+    @Test func edgeIsTheUncoveredRightEdgeOfAnyScreen() {
+        let screens = [laptop, external]
+        // Below the external monitor: the laptop's edge.
+        #expect(MultiControlEdge.edgeScreen(at: CGPoint(x: 1439, y: 870), among: screens) == 0)
+        // Beside the external monitor: it continues there, no phone.
+        #expect(MultiControlEdge.edgeScreen(at: CGPoint(x: 1439, y: 500), among: screens) == nil)
+        // The external monitor's own right edge.
+        #expect(MultiControlEdge.edgeScreen(at: CGPoint(x: 3999, y: -100), among: screens) == 1)
+        // Away from any right edge.
+        #expect(MultiControlEdge.edgeScreen(at: CGPoint(x: 2000, y: 0), among: screens) == nil)
+        #expect(MultiControlEdge.edgeScreen(at: CGPoint(x: -5, y: 0), among: screens) == nil)
+    }
+
+    /// Control taken from the laptop comes back to the laptop, not to the
+    /// rightmost screen.
+    @Test func pointerReturnsToTheScreenItLeftFrom() {
+        #expect(MultiControlEdge.returnPoint(leftAt: CGPoint(x: 1439, y: 870), on: laptop) == CGPoint(x: 1420, y: 870))
+        #expect(MultiControlEdge.returnPoint(leftAt: CGPoint(x: 3999, y: -100), on: external) == CGPoint(x: 3980, y: -100))
+        // The screen moved or shrank meanwhile: the pointer stays on it.
+        #expect(MultiControlEdge.returnPoint(leftAt: CGPoint(x: 1439, y: 1200), on: laptop) == CGPoint(x: 1420, y: 899))
+        #expect(MultiControlEdge.returnPoint(leftAt: CGPoint(x: 1439, y: -50), on: laptop) == CGPoint(x: 1420, y: 0))
+        #expect(MultiControlEdge.returnPoint(leftAt: .zero, on: CGRect(x: 10, y: 10, width: 8, height: 1)) == CGPoint(x: 10, y: 10))
     }
 
     /// A key or button already down on the Mac when control moved to the phone
