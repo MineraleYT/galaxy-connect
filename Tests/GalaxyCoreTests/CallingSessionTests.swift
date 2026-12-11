@@ -57,6 +57,54 @@ import Testing
         jitter.push(sequence: 5_000, frame: [1])
         #expect(jitter.depth == 1)
     }
+
+    /// Plays `count` frames from `start` through the buffer and returns what came out.
+    func play(_ jitter: inout JitterBuffer, from start: UInt16, count: Int, ssrc: UInt32) -> [[Int16]] {
+        var out: [[Int16]] = []
+        for i in 0..<count {
+            let sequence = start &+ UInt16(i)
+            jitter.push(sequence: sequence, frame: [Int16(truncatingIfNeeded: sequence)], ssrc: ssrc)
+            if let frame = jitter.pop().frame { out.append(frame) }
+        }
+        return out
+    }
+
+    @Test func jitterFollowsANewSourceWhoseSequenceIsBehind() {
+        var jitter = JitterBuffer(capacity: 10, prefill: 2)
+        #expect(play(&jitter, from: 30_000, count: 50, ssrc: 1).count >= 45)
+        // Same session, new SSRC and a sequence just behind (within the window a late packet would fall in).
+        let after = play(&jitter, from: 29_990, count: 50, ssrc: 2)
+        #expect(after.count >= 45)
+        #expect(after.first == [Int16(truncatingIfNeeded: 29_990)])
+        #expect(jitter.resyncs == 1 && jitter.late == 0)
+    }
+
+    @Test func jitterResyncsAfterALargeBackwardJump() {
+        var jitter = JitterBuffer(capacity: 10, prefill: 2)
+        _ = play(&jitter, from: 40_000, count: 30, ssrc: 1)
+        let after = play(&jitter, from: 8_000, count: 30, ssrc: 1) // half the sequence space behind
+        #expect(after.count >= 25 && after.first == [Int16(truncatingIfNeeded: 8_000)])
+        #expect(jitter.resyncs == 1 && jitter.late == 0)
+    }
+
+    @Test func jitterResyncsWhenTheStreamKeepsComingFromBehind() {
+        var jitter = JitterBuffer(capacity: 10, prefill: 2)
+        _ = play(&jitter, from: 1_000, count: 30, ssrc: 1)
+        // 20 behind: each packet alone looks late, but the stream goes on from there. `capacity` packets are
+        // dropped as late, and the next one starts the buffer over.
+        let after = play(&jitter, from: 1_010, count: 40, ssrc: 1)
+        #expect(jitter.late == 10 && jitter.resyncs == 1)
+        #expect(after.count >= 25)
+    }
+
+    @Test func jitterStillDropsAFewLatePacketsWithoutResyncing() {
+        var jitter = JitterBuffer(capacity: 10, prefill: 2)
+        _ = play(&jitter, from: 500, count: 20, ssrc: 7)
+        jitter.push(sequence: 505, frame: [0], ssrc: 7)
+        jitter.push(sequence: 506, frame: [0], ssrc: 7)
+        #expect(jitter.late == 2 && jitter.resyncs == 0)
+        #expect(play(&jitter, from: 520, count: 5, ssrc: 7).count == 5) // the stream carries on where it was
+    }
 }
 
 #if canImport(CallingMediaC) && canImport(Darwin)
