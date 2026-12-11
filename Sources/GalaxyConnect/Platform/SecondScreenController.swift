@@ -64,6 +64,8 @@ final class SecondScreenController {
     private var videoTarget: SecondScreenStreamer.Target?
     /// Samsung's USB channel, when it replaces adb.
     private var tunnel: USBTunnelLink?
+    /// The tablet's connections come through adb (the USB channel did not open).
+    private var usingADB = false
     private var sourceID = UUID()
     private var loggedSinkParameters = false
     /// Set while the virtual display is coming online; cleared by `stop()`.
@@ -108,6 +110,7 @@ final class SecondScreenController {
                 return
             }
             guard isCurrent(session) else { return }
+            usingADB = true
             // The tablet re-enumerates on USB when it switches to its Second
             // screen mode: wait until adb sees it again.
             await ADBBridge.waitForDevice()
@@ -164,6 +167,7 @@ final class SecondScreenController {
         tunnel?.onEnd = nil
         tunnel?.stop()
         tunnel = nil
+        usingADB = false
         displayRequest = nil
         session = nil
         display = nil
@@ -344,8 +348,35 @@ final class SecondScreenController {
         self.listener = listener
     }
 
+    /// Any local process can connect to the RTSP and touch ports, and touch events become real
+    /// clicks posted with this app's Accessibility permission. Through Samsung's USB channel the
+    /// tablet's connections are opened by the link itself, from local ports it knows: anything else
+    /// is refused, and so is everything before the session has chosen its path. Through adb they
+    /// come from the adb server, which cannot be told apart from another local process.
+    private func isFromTablet(_ connection: NWConnection) async -> Bool {
+        if usingADB { return true }
+        guard let tunnel, case .hostPort(_, let port) = connection.endpoint else { return false }
+        // The listener may see the connection a moment before the link sees it ready.
+        for _ in 0..<20 {
+            if tunnel.carries(localPort: port.rawValue) { return true }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return false
+    }
+
     private func accept(_ connection: NWConnection) {
-        guard rtsp == nil else { connection.cancel(); return }
+        guard rtsp == nil, let session else { connection.cancel(); return }
+        Task {
+            guard await isFromTablet(connection), self.session == session, rtsp == nil else {
+                Log.link.error("Second screen: RTSP connection refused (not from the tablet)")
+                connection.cancel()
+                return
+            }
+            open(rtsp: connection)
+        }
+    }
+
+    private func open(rtsp connection: NWConnection) {
         Log.link.info("Second screen: tablet connected for RTSP")
         rtsp = connection
         connection.stateUpdateHandler = { [weak self] state in
@@ -416,18 +447,25 @@ final class SecondScreenController {
         listener.newConnectionHandler = { [weak self] connection in
             MainActor.assumeIsolated {
                 // Any local process can reach this port and its events become
-                // real clicks: only one input connection, and only once the
-                // tablet's RTSP session is up.
-                guard let self, self.rtsp != nil, self.uibc == nil else {
+                // real clicks: only one input connection, only once the
+                // tablet's RTSP session is up, and only from the tablet.
+                guard let self, let rtsp = self.rtsp, self.uibc == nil else {
                     Log.link.error("Second screen: input connection refused")
                     connection.cancel()
                     return
                 }
-                Log.link.info("Second screen: tablet connected for touch input")
-                self.uibc = connection
-                self.uibcParser = UIBCParser()
-                connection.start(queue: .main)
-                self.receiveInput(on: connection)
+                Task {
+                    guard await self.isFromTablet(connection), self.rtsp === rtsp, self.uibc == nil else {
+                        Log.link.error("Second screen: input connection refused (not from the tablet)")
+                        connection.cancel()
+                        return
+                    }
+                    Log.link.info("Second screen: tablet connected for touch input")
+                    self.uibc = connection
+                    self.uibcParser = UIBCParser()
+                    connection.start(queue: .main)
+                    self.receiveInput(on: connection)
+                }
             }
         }
         listener.start(queue: .main)
