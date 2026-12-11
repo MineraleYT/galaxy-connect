@@ -511,6 +511,16 @@
         }
       }
     },
+    "Apri Impostazioni…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Settings…"
+          }
+        }
+      }
+    },
     "Apri OBS" : {
       "localizations" : {
         "en" : {
@@ -1667,6 +1677,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Earbuds"
+          }
+        }
+      }
+    },
+    "Da consentire in Impostazioni di Sistema" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs your approval in System Settings"
           }
         }
       }
@@ -4817,6 +4837,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "USB read failed: %@"
+          }
+        }
+      }
+    },
+    "macOS apre Galaxy Connect all'accesso solo dopo che lo attivi in Generali > Elementi login ed estensioni." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS opens Galaxy Connect at login only after you turn it on in General > Login Items & Extensions."
           }
         }
       }
