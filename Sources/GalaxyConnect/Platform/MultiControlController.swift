@@ -40,8 +40,8 @@ final class MultiControlController {
     private var edgeDisplay: CGDirectDisplayID?
     /// macOS counts hides: each one needs its own show, or the pointer stays hidden.
     private var cursorHides = 0
-    private var heldKeys: Set<UInt16> = []
-    private var heldButtons: Set<UInt8> = []
+    /// What went down on the phone, so releases of what went down on the Mac go back there.
+    private var held = MultiControlHeldInput()
     private var sentMoves = 0
     private var armedAt = Date.distantPast
     private var hint: NSPanel?
@@ -272,13 +272,15 @@ final class MultiControlController {
 
     // MARK: Edge detection
 
+    /// Only plain movement crosses: a drag (a window, a file, a selection) stays on
+    /// the Mac, which would otherwise never see its button come up.
     private func installEdgeMonitor() {
         guard edgeMonitor == nil else { return }
-        edgeMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
+        edgeMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
             MainActor.assumeIsolated { self?.checkEdge(event) }
         }
         // Global monitors miss events sent to this app's own windows.
-        localEdgeMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
+        localEdgeMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
             MainActor.assumeIsolated { self?.checkEdge(event) }
             return event
         }
@@ -321,6 +323,9 @@ final class MultiControlController {
     private func checkEdge(_ event: NSEvent) {
         guard state == .ready, Date() >= armedAt, event.deltaX > 0,
               let location = CGEvent(source: nil)?.location else { return }
+        // A button still down (a drag the monitors didn't see, or a click held while
+        // moving) belongs to the Mac until it comes up.
+        guard NSEvent.pressedMouseButtons == 0 else { return }
         // The screen under the pointer, and nothing else to its right at this height:
         // that edge is where the phone sits.
         let displays = Self.displays()
@@ -393,10 +398,9 @@ final class MultiControlController {
         hint = nil
         guard let tap else { return }
         // Release anything still held on the phone.
-        for key in heldKeys { connection?.send(MultiControlWire.key(scanCode: key, down: false)) }
-        for button in heldButtons { connection?.send(MultiControlWire.click(button: button, down: false)) }
-        heldKeys = []
-        heldButtons = []
+        let (keys, buttons) = held.releaseAll()
+        for scan in keys.compactMap(ScanCodes.scanCode(forKeyCode:)) { connection?.send(MultiControlWire.key(scanCode: scan, down: false)) }
+        for button in buttons { connection?.send(MultiControlWire.click(button: button, down: false)) }
         CGEvent.tapEnable(tap: tap, enable: false)
         if let tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), tapSource, .commonModes) }
         self.tap = nil
@@ -475,8 +479,11 @@ final class MultiControlController {
             default: 3
             }
             let down = type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown
-            if down { heldButtons.insert(button) } else { heldButtons.remove(button) }
-            connection.send(MultiControlWire.click(button: button, down: down))
+            switch held.button(button, down: down) {
+            case .phone: connection.send(MultiControlWire.click(button: button, down: down))
+            case .mac: return false     // it went down on the Mac: let the Mac finish its click
+            case .drop: break
+            }
         case .scrollWheel:
             let dy = Int(event.getIntegerValueField(.scrollWheelEventDeltaAxis1))
             let dx = Int(event.getIntegerValueField(.scrollWheelEventDeltaAxis2))
@@ -485,9 +492,14 @@ final class MultiControlController {
             let code = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
             let down = type == .keyDown
             if code == 0x35, down, escapeTriple() { return true }
-            guard let scan = ScanCodes.scanCode(forKeyCode: code) else { return true }
-            if down { heldKeys.insert(scan) } else { heldKeys.remove(scan) }
-            connection.send(MultiControlWire.key(scanCode: scan, down: down))
+            let autorepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            switch held.key(code, down: down, autorepeat: autorepeat) {
+            case .phone:
+                guard let scan = ScanCodes.scanCode(forKeyCode: code) else { return true }
+                connection.send(MultiControlWire.key(scanCode: scan, down: down))
+            case .mac: return false     // pressed on the Mac before crossing: released there
+            case .drop: break           // repeats of that key, for neither side
+            }
         case .flagsChanged:
             let code = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
             guard let scan = ScanCodes.scanCode(forKeyCode: code),
@@ -497,10 +509,14 @@ final class MultiControlController {
                 connection.send(MultiControlWire.key(scanCode: scan, down: true))
                 connection.send(MultiControlWire.key(scanCode: scan, down: false))
             case .pressed:
-                if heldKeys.insert(scan).inserted { connection.send(MultiControlWire.key(scanCode: scan, down: true)) }
+                if !held.keys.contains(code), held.key(code, down: true) == .phone {
+                    connection.send(MultiControlWire.key(scanCode: scan, down: true))
+                }
             case .released:
-                // A key already held when control moved to the phone was never pressed there.
-                if heldKeys.remove(scan) != nil { connection.send(MultiControlWire.key(scanCode: scan, down: false)) }
+                // A modifier already held when control moved to the phone was never
+                // pressed there: the Mac saw it go down, so it sees it come up.
+                guard held.key(code, down: false) == .phone else { return false }
+                connection.send(MultiControlWire.key(scanCode: scan, down: false))
             }
         default:
             return false

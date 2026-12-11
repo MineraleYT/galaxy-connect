@@ -130,6 +130,36 @@ import Testing
         #expect(MultiControlEdge.returnPoint(leftAt: .zero, on: CGRect(x: 10, y: 10, width: 8, height: 1)) == CGPoint(x: 10, y: 10))
     }
 
+    /// A key or button already down on the Mac when control moved to the phone
+    /// comes back up on the Mac; the phone only sees what went down on it.
+    @Test func heldBeforeCrossingIsReleasedOnTheMac() {
+        var held = MultiControlHeldInput()
+        let shift: UInt16 = 0x38, a: UInt16 = 0x00
+        // Shift and A were held on the Mac while crossing.
+        #expect(held.key(a, down: true, autorepeat: true) == .drop)
+        #expect(held.key(a, down: false) == .mac)
+        #expect(held.key(shift, down: false) == .mac)
+        // The left button went down on the Mac (a drag that reached the edge).
+        #expect(held.button(1, down: false) == .mac)
+        #expect(held.keys.isEmpty && held.buttons.isEmpty)
+    }
+
+    @Test func pressedOnThePhoneIsReleasedOnThePhone() {
+        var held = MultiControlHeldInput()
+        #expect(held.key(0x00, down: true) == .phone)
+        #expect(held.key(0x00, down: true, autorepeat: true) == .phone)
+        #expect(held.key(0x00, down: false) == .phone)
+        #expect(held.button(2, down: true) == .phone)
+        #expect(held.button(2, down: false) == .phone)
+        // Still down when control comes back: the caller releases them on the phone.
+        _ = held.key(0x38, down: true)
+        _ = held.button(1, down: true)
+        let left = held.releaseAll()
+        #expect(left.keys == [0x38] && left.buttons == [1])
+        #expect(held.keys.isEmpty && held.buttons.isEmpty)
+        #expect(held.key(0x38, down: false) == .mac)
+    }
+
     @Test func scanCodes() {
         #expect(ScanCodes.scanCode(forKeyCode: 0x00) == 0x1E)   // A
         #expect(ScanCodes.scanCode(forKeyCode: 0x24) == 0x1C)   // Return
