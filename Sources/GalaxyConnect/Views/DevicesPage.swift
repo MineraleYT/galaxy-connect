@@ -93,6 +93,8 @@ private struct DeviceHub: View {
                     pickUp(device, at: location)
                 } ended: { device in
                     dockedDropped(device)
+                } release: { device in
+                    releasing = device
                 }
 
                 Text(macName)
@@ -120,6 +122,8 @@ private struct DeviceHub: View {
                 pickUp(device, at: location)
             } dropped: { device in
                 trayDropped(device)
+            } connect: { device in
+                connectFromTray(device)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
@@ -201,6 +205,16 @@ private struct DeviceHub: View {
                 spots[device.id] = dock(freeAngle(near: angle(of: landing), excluding: device.id))
             }
         }
+    }
+
+    /// What dropping a device on the orb does, for VoiceOver's Connetti action: it docks
+    /// down and to the left of the orb (`placeNewcomers`), as a device connected from its panel.
+    private func connectFromTray(_ device: Device) {
+        guard device.connected else {
+            show(String(localized: "\(device.name) non è raggiungibile."), for: 3)
+            return
+        }
+        connect(device)
     }
 
     /// Let go inside the bubble, a docked device moves to that side of the orb;
@@ -351,6 +365,11 @@ struct HubInfoButton: View {
 /// Click to open a device, drag it to move it. One drag gesture does both: a
 /// tap gesture next to a drag on the same view wins the click on macOS and the
 /// drag never starts, so a press that barely moves counts as the click instead.
+///
+/// Dragging needs a pointer, so the view also works as a button: it takes keyboard
+/// focus (with keyboard navigation on), Space or Return does what a click does, and
+/// VoiceOver sees a button whose action is the click. Whatever the drag does is
+/// offered as named accessibility actions where the view is used.
 struct DragOrTap: ViewModifier {
     /// The coordinate space `moved` reports locations in.
     let space: String
@@ -373,6 +392,13 @@ struct DragOrTap: ViewModifier {
                         dragging = false
                     }
             )
+            .focusable(interactions: .activate)
+            .onKeyPress(keys: [.space, .return]) { _ in
+                tap()
+                return .handled
+            }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { tap() }
     }
 }
 
@@ -475,6 +501,8 @@ private struct DockedLayer: View {
     let open: (Device) -> Void
     let moved: (Device, CGPoint) -> Void
     let ended: (Device) -> Void
+    /// Asks before disconnecting, as dragging it out of the bubble does.
+    let release: (Device) -> Void
 
     static let size: CGFloat = 50
 
@@ -505,6 +533,7 @@ private struct DockedLayer: View {
                     } ended: {
                         ended(device)
                     }
+                    .accessibilityAction(named: Text("Disconnetti")) { release(device) }
                     .transition(.asymmetric(insertion: device.id == landingID ? .identity : .scale(scale: 0.3).combined(with: .opacity),
                                             removal: .scale(scale: 0.3).combined(with: .opacity)))
             }
@@ -541,6 +570,10 @@ private struct DockedDevice: View {
         .frame(width: Self.size + 10, height: Self.size + 10)
         .contentShape(Circle())
         .help(device.name)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: device.name))
+        .accessibilityValue(session == .active ? Text("Connesso") : Text("Connessione in corso"))
+        .accessibilityHint(Text("Apre il pannello del dispositivo"))
     }
 }
 
@@ -762,12 +795,15 @@ private struct Tray: View {
     let tap: (Device) -> Void
     let moved: (Device, CGPoint) -> Void
     let dropped: (Device) -> Void
+    /// Connects without dragging: what dropping it on the orb does.
+    let connect: (Device) -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 22) {
             ForEach(devices) { device in
                 TrayItem(device: device, lifted: dragging == device.id)
                     .dragOrTap(in: DeviceHub.space) { tap(device) } moved: { moved(device, $0) } ended: { dropped(device) }
+                    .accessibilityAction(named: Text("Connetti")) { connect(device) }
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
             }
             if devices.isEmpty {
@@ -819,6 +855,9 @@ private struct TrayItem: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .help(device.connected ? "Trascinalo sul cerchio per collegarlo" : "Non raggiungibile: accendi il Bluetooth sul dispositivo")
+        // One element: the name, then the battery or why it can't be connected.
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(Text("Apre il pannello del dispositivo"))
     }
 
     /// Battery when it is known, or why the device can't be dragged in. Drawn in
