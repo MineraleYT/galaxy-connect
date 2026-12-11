@@ -108,6 +108,7 @@ final class FeatureConnection {
 
     private func ready(key: Data, iv: Data) {
         channel = FeatureProtocol.Channel(key: key, iv: iv)
+        socket.authenticated()
         Log.link.info("Feature channel authenticated (\(self.inbound ? "inbound" : "outbound", privacy: .public))")
         onReady?()
     }

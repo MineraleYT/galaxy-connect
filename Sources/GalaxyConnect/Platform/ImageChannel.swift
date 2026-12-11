@@ -125,7 +125,7 @@ private final class ImageConnection {
     private let connection: NWConnection
     private let responder: Handshake.Responder?
     private let claim: (String) -> ImageChannel.Purpose?
-    private var reader = FrameReader()
+    private var reader = FrameReader(maximumFrame: FrameReader.handshakeLimit)
     private var stage = 0  // 0 hello, 1 confirm, 2 data
     private var key = Data()
     private var download: ImageDownload?
@@ -210,6 +210,7 @@ private final class ImageConnection {
         case 1:
             key = try responder.confirm(CommandPacket(decoding: frame)).sessionKey
             stage = 2
+            reader.maximumFrame = ProtoWire.maximumMessage
             try perform(download?.start() ?? [])
         default:
             if var media {
