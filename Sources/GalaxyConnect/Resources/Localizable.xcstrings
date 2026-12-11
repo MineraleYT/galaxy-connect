@@ -2561,6 +2561,16 @@
         }
       }
     },
+    "Impossibile scaricare la firma dell'aggiornamento: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't download the update's signature: %@"
+          }
+        }
+      }
+    },
     "Impostazioni dispositivo…" : {
       "localizations" : {
         "en" : {
@@ -2807,6 +2817,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The Samsung sign-in wasn't completed."
+          }
+        }
+      }
+    },
+    "L'aggiornamento non è firmato da Galaxy Connect e non è stato installato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The update isn't signed by Galaxy Connect and wasn't installed."
           }
         }
       }

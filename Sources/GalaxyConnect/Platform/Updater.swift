@@ -10,8 +10,9 @@ import os
 /// The releases come from the GitHub API (UpdateFeed). A release build (Info.plist
 /// GalaxyConnectInstallsUpdates, set by .github/workflows/release.yml) in a folder the user can
 /// write to installs an update when asked: it downloads the release's GalaxyConnect.dmg, checks
-/// its size and SHA-256 against what GitHub reports, opens it, checks the app's identifier and
-/// signature, and copies it next to itself as ".Galaxy Connect.app.new". When Galaxy Connect quits
+/// its size and SHA-256 against what GitHub reports and its Ed25519 signature (UpdateSignature)
+/// against the key built into the app, opens it, checks the app's identifier and code signature,
+/// and copies it next to itself as ".Galaxy Connect.app.new". When Galaxy Connect quits
 /// a small script waits for it to end, puts the new bundle in place and, after "Riavvia", opens it.
 /// Anything else (a build from source) only says that an update exists, with a link to it.
 @MainActor @Observable
@@ -228,7 +229,27 @@ final class Updater {
         guard size == download.size, try Self.sha256(of: file) == download.sha256 else {
             throw UpdateError(String(localized: "L'aggiornamento scaricato è danneggiato e non è stato installato."))
         }
+        try await verifySignature(of: download, version: offer.version)
         return file
+    }
+
+    /// The image's hash (checked above against the file) must carry the release key's signature
+    /// for this version: GitHub's checksum alone comes from the same place as the file.
+    private func verifySignature(of download: UpdateOffer.Download, version: AppVersion) async throws {
+        var request = URLRequest(url: download.signature, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue("GalaxyConnect/\(currentVersionString)", forHTTPHeaderField: "User-Agent")
+        let signature: Data
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            signature = data
+        } catch {
+            throw UpdateError(String(localized: "Impossibile scaricare la firma dell'aggiornamento: \(error.localizedDescription)"))
+        }
+        guard UpdateSignature.isValid(signature, version: version.description, sha256: download.sha256) else {
+            Self.log.error("Update \(version.description, privacy: .public): signature does not match the release key")
+            throw UpdateError(String(localized: "L'aggiornamento non è firmato da Galaxy Connect e non è stato installato."))
+        }
     }
 
     private nonisolated static func sha256(of file: URL) throws -> String {
