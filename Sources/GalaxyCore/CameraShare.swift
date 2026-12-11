@@ -317,9 +317,16 @@ public struct H264Depacketizer: Sendable {
         }
     }
 
+    /// Most bytes one access unit may hold, open fragment included: far above
+    /// any real frame, low enough that a stream without end bits or markers can't exhaust memory.
+    public let maxUnitBytes: Int
+    /// Most NAL units one access unit may hold. Phones send a handful of slices per frame.
+    public let maxNALUnits: Int
+
     public private(set) var sps: Data?
     public private(set) var pps: Data?
     private var nalUnits: [Data] = []
+    private var nalBytes = 0
     private var fragment: Data?
     private var timestamp: UInt32?
     private var lastSequence: UInt16?
@@ -328,7 +335,13 @@ public struct H264Depacketizer: Sendable {
     /// Why the last incomplete unit was dropped (diagnostics).
     public private(set) var lastDamage: String?
 
-    public init() {}
+    public init(maxUnitBytes: Int = 8 << 20, maxNALUnits: Int = 1024) {
+        self.maxUnitBytes = maxUnitBytes
+        self.maxNALUnits = maxNALUnits
+    }
+
+    /// Bytes held for the unit being rebuilt.
+    public var pendingBytes: Int { nalBytes + (fragment?.count ?? 0) }
 
     private mutating func damage(_ reason: String) {
         damaged = true
@@ -418,6 +431,11 @@ public struct H264Depacketizer: Sendable {
         case 28:  // FU-A
             guard b.count > 2 else { return }
             let start = b[1] & 0x80 != 0, end = b[1] & 0x40 != 0
+            // A sender that never sets the end bit (or the marker) must not grow the unit forever.
+            // The start replaces any open fragment; a continuation extends it.
+            if start || fragment != nil, (start ? nalBytes + b.count - 1 : pendingBytes + b.count - 2) > maxUnitBytes {
+                return discardOversize()
+            }
             if start {
                 fragment = Data([header & 0xE0 | b[1] & 0x1F]) + Data(b[2...])
             } else if fragment != nil {
@@ -427,8 +445,8 @@ public struct H264Depacketizer: Sendable {
                 return
             }
             if end, let nal = fragment {
-                add(nal)
                 fragment = nil
+                add(nal)
             }
         default:
             break
@@ -438,7 +456,19 @@ public struct H264Depacketizer: Sendable {
     private mutating func add(_ nal: Data) {
         guard let type = nal.first.map({ $0 & 0x1F }) else { return }
         if type == 7 { sps = nal } else if type == 8 { pps = nal }
+        guard nalUnits.count < maxNALUnits, pendingBytes + nal.count <= maxUnitBytes else { return discardOversize() }
         nalUnits.append(nal)
+        nalBytes += nal.count
+    }
+
+    /// Drops the unit being rebuilt: it can't be decoded whole anyway. What
+    /// follows is marked as coming after a loss, so the decoder waits for a keyframe.
+    private mutating func discardOversize() {
+        damage("unit over \(maxUnitBytes) bytes or \(maxNALUnits) NAL units")
+        nalUnits = []
+        nalBytes = 0
+        fragment = nil
+        lossBefore = true
     }
 
     /// Emits the pending unit. Parameter sets alone (sent just before an IDR,
@@ -448,6 +478,7 @@ public struct H264Depacketizer: Sendable {
         if fragment != nil { lastDamage = "FU-A without end at unit end" }
         let unit = AccessUnit(timestamp: timestamp ?? 0, nalUnits: nalUnits, complete: !damaged && fragment == nil, afterLoss: lossBefore)
         nalUnits = []
+        nalBytes = 0
         fragment = nil
         damaged = false
         lossBefore = false
