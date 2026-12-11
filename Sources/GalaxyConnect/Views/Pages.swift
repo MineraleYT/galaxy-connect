@@ -4,7 +4,9 @@ import GalaxyCore
 
 struct GeneralPage: View {
     @Environment(AppModel.self) private var model
-    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
+    /// What macOS says about Galaxy Connect as a login item. The switch reads it and never
+    /// writes it back, so refreshing it can't register or unregister anything by itself.
+    @State private var loginItem = SMAppService.mainApp.status
     @State private var loginError: String?
     @State private var confirmSignOut = false
     @State private var confirmReset = false
@@ -113,8 +115,18 @@ struct GeneralPage: View {
 
         SettingsSection(title: "Avvio") {
             SettingsGroup {
-                SettingsToggleRow("Apri all'accesso", detail: "Galaxy Connect parte quando accedi al Mac.", isOn: $launchAtLogin)
-                    .onChange(of: launchAtLogin) { _, enabled in setLaunchAtLogin(enabled) }
+                SettingsToggleRow("Apri all'accesso", detail: "Galaxy Connect parte quando accedi al Mac.", isOn: Binding(
+                    // Waiting for approval counts as on: it is registered, and turning it off withdraws it.
+                    get: { loginItem == .enabled || loginItem == .requiresApproval },
+                    set: { setLaunchAtLogin($0) }
+                ))
+                if loginItem == .requiresApproval {
+                    SettingsRow("Da consentire in Impostazioni di Sistema",
+                                detail: "macOS apre Galaxy Connect all'accesso solo dopo che lo attivi in Generali > Elementi login ed estensioni.") {
+                        Button("Apri Impostazioni…") { SMAppService.openSystemSettingsLoginItems() }
+                            .buttonStyle(OutlineButtonStyle())
+                    }
+                }
                 SettingsToggleRow("Mostra la finestra all'avvio",
                                   detail: "Se è spento, Galaxy Connect parte solo nella barra dei menu.", isOn: $openWindow)
                 SettingsToggleRow("Nascondi dal Dock",
@@ -125,6 +137,10 @@ struct GeneralPage: View {
             if let loginError {
                 Text(loginError).font(.rowDetail).foregroundStyle(Theme.destructive).padding(.horizontal, 12)
             }
+        }
+        // Coming back from System Settings, where the login item may have been allowed or removed.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            loginItem = SMAppService.mainApp.status
         }
 
         SettingsSection(title: "Aspetto") {
@@ -223,7 +239,7 @@ struct GeneralPage: View {
         } catch {
             loginError = String(localized: "macOS non ha permesso di cambiare l'avvio automatico. Controlla Impostazioni di Sistema > Generali > Elementi login ed estensioni.")
         }
-        launchAtLogin = SMAppService.mainApp.status == .enabled
+        loginItem = SMAppService.mainApp.status
     }
 }
 
