@@ -358,7 +358,9 @@ final class AppModel {
     }
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private let joiner = HotspotJoiner()
-    @ObservationIgnored private var hotspotTask: Task<Void, Never>?
+    /// The hotspot request or join under way. Only the newest may write `hotspot`:
+    /// a cancelled one still finishes, and would overwrite the new state.
+    @ObservationIgnored private let hotspotTask = LatestTask()
     @ObservationIgnored private var remoteMediaTimeout: Task<Void, Never>?
     @ObservationIgnored private let buds = BudsController()
     @ObservationIgnored private let storageShare = StorageShareController()
@@ -1127,15 +1129,14 @@ final class AppModel {
         hotspotDeviceID = device.id
         if isDemo { demoHotspot(on: device); return }
         guard let (_, connection) = liveConnection(device), connection.requestHotspot() else {
-            hotspotTask?.cancel()
+            hotspotTask.cancel()
             hotspot = .failed(String(localized: "Il telefono non è collegato."))
             return
         }
         hotspot = .requesting
-        hotspotTask?.cancel()
-        hotspotTask = Task { [weak self] in
+        hotspotTask.run { [weak self] isCurrent in
             try? await Task.sleep(for: .seconds(15))
-            guard let self, !Task.isCancelled, self.hotspot == .requesting else { return }
+            guard let self, isCurrent(), self.hotspot == .requesting else { return }
             self.hotspot = .failed(String(localized: "Il telefono non ha risposto. Controlla che l'hotspot automatico sia attivo."))
         }
     }
@@ -1143,31 +1144,34 @@ final class AppModel {
     /// Leaves the phone's network (if the Mac is still on it) and forgets the request.
     /// The phone turns its hotspot off by itself once nothing uses it.
     func disconnectHotspot() {
-        hotspotTask?.cancel()
-        hotspotTask = nil
+        hotspotTask.cancel()
         if case .joined(let ssid) = hotspot, !isDemo { joiner.leave(ssid) }
         hotspot = .idle
         hotspotDeviceID = nil
     }
 
     private func joinHotspot(_ credentials: AutoHotspot.Credentials, from id: String) {
-        hotspotTask?.cancel()
         hotspotDeviceID = id
         guard credentials.usable, let ssid = credentials.ssid else {
+            hotspotTask.cancel()
             hotspot = .failed(HotspotJoiner.failureText(credentials.mhsfailed_reason))
             return
         }
         hotspot = .joining(ssid: ssid)
-        hotspotTask = Task { [weak self] in
+        hotspotTask.run { [weak self] isCurrent in
             guard let self else { return }
             do {
                 try await self.joiner.join(credentials)
+                guard isCurrent() else { return }
                 self.hotspot = .joined(ssid: ssid)
-            } catch is CancellationError {
-                self.hotspot = .idle
             } catch {
-                Log.hotspot.error("Join failed: \(LoggableError.describe(error), privacy: .public)")
-                self.hotspot = .failed(String(describing: error))
+                guard isCurrent() else { return }
+                if error is CancellationError {
+                    self.hotspot = .idle
+                } else {
+                    Log.hotspot.error("Join failed: \(LoggableError.describe(error), privacy: .public)")
+                    self.hotspot = .failed(String(describing: error))
+                }
             }
         }
     }
@@ -1189,13 +1193,12 @@ final class AppModel {
     /// Demo: pretend the phone turns its hotspot on and the Mac joins it.
     private func demoHotspot(on device: Device) {
         hotspot = .requesting
-        hotspotTask?.cancel()
-        hotspotTask = Task { [weak self] in
+        hotspotTask.run { [weak self] isCurrent in
             try? await Task.sleep(for: .seconds(1))
-            guard let self, !Task.isCancelled else { return }
+            guard let self, isCurrent() else { return }
             self.hotspot = .joining(ssid: device.name)
             try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled else { return }
+            guard isCurrent() else { return }
             self.hotspot = .joined(ssid: device.name)
         }
     }
