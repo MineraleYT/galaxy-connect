@@ -88,6 +88,17 @@ public actor SamsungAccount {
 
     public func signedInLogin() -> String? { (try? store.load())?.loginID }
 
+    /// Saves credentials renewed from the ones in the store. Each renewal waits for Samsung's
+    /// servers, and the actor lets other calls run meanwhile: the user may sign out, or sign in
+    /// again (which always brings a new master token). The renewed copy then belongs to a session
+    /// that is gone, and saving it would bring that account back: it is dropped instead.
+    func saveRefreshed(_ value: SamsungCredentials) throws {
+        guard let current = try store.load(), current.masterToken == value.masterToken, current.userID == value.userID else {
+            throw GalaxyError.rejected("L'account Samsung è cambiato mentre lo aggiornavo.")
+        }
+        try store.save(value)
+    }
+
     public func signOut() throws { try store.delete() }
 
     /// Full sign-in: opens Samsung's login page through `browser`, then enrolls this Mac.
@@ -224,7 +235,7 @@ public actor SamsungAccount {
                 "client_id": Self.continuityClient, "client_secret": "", "physical_address_text": original.deviceID,
             ])
             let value = try updating(original, token: token)
-            try store.save(value)
+            try saveRefreshed(value)
             return value
         } catch let error as SamsungHTTPError where [400, 401, 403].contains(error.status) {
             return try await authorizeService(original)
@@ -256,7 +267,7 @@ public actor SamsungAccount {
             "physical_address_text": original.deviceID, "code_verifier": verifier,
         ])
         let value = try updating(original, token: token)
-        try store.save(value)
+        try saveRefreshed(value)
         return value
     }
 
@@ -299,7 +310,7 @@ public actor SamsungAccount {
         value.registrationID = device
         value.cloudToken = access
         value.cloudExpires = expiry(token)
-        try store.save(value)
+        try saveRefreshed(value)
     }
 
     func cloudCredentials(_ original: SamsungCredentials) async throws -> SamsungCredentials {
@@ -316,7 +327,7 @@ public actor SamsungAccount {
                 guard let access = token["accessToken"] as? String, !access.isEmpty else { throw GalaxyError.rejected("Samsung Cloud non ha rinnovato il token.") }
                 value.cloudToken = access
                 value.cloudExpires = expiry(token)
-                try store.save(value)
+                try saveRefreshed(value)
             } catch let error as SamsungHTTPError where [400, 401, 403].contains(error.status) {
                 value.registrationID = ""
                 value.cloudToken = ""
@@ -357,7 +368,7 @@ public actor SamsungAccount {
             let bundle = try CertificateBundle.decode(try await json(Self.certificates, headers: headers))
             if let this = bundle.thisDevice?.btAddress, (try? BluetoothAddress(this)) == bluetoothAddress {
                 value.bluetoothAddress = bluetoothAddress.description
-                try store.save(value)
+                try saveRefreshed(value)
                 let profile = try bundle.profile(local: bluetoothAddress, now: now())
                 guard rename, bundle.registeredName(local: bluetoothAddress) != deviceName else { return profile }
                 existing = profile
@@ -371,7 +382,7 @@ public actor SamsungAccount {
             let request = try CertificateRequest.make(commonName: value.registrationID)
             value.csr = request.csr.base64EncodedString()
             value.privateKey = request.privateKey
-            try store.save(value)
+            try saveRefreshed(value)
         }
         let body: [String: Any] = [
             "csr": value.csr,
@@ -389,7 +400,7 @@ public actor SamsungAccount {
         }
         let profile = try bundle.profile(local: bluetoothAddress, now: now())
         value.bluetoothAddress = bluetoothAddress.description
-        try store.save(value)
+        try saveRefreshed(value)
         return profile
     }
 
@@ -488,9 +499,14 @@ struct CertificateBundle: Decodable {
 
 /// URLSession client that refuses redirects (every Samsung URL is checked up front).
 public final class URLSessionHTTPClient: NSObject, HTTPClient, URLSessionTaskDelegate, @unchecked Sendable {
-    private lazy var session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+    /// Set once in `init`, before the client can be shared: a `lazy var` would race on the first
+    /// concurrent `send`.
+    private var session: URLSession!
 
-    public override init() { super.init() }
+    public override init() {
+        super.init()
+        session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+    }
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request)
