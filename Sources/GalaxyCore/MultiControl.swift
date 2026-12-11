@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Multi Control (SDK app 1): newline-terminated JSON control messages and
 /// big-endian binary input packets over the feature channel.
@@ -264,5 +267,33 @@ public enum ScanCodes {
         let sameModifier = modifierMasks.values.filter { $0.shared == mask.shared }.reduce(UInt64(0)) { $0 | $1.device }
         let down = flags & sameModifier == 0 ? flags & mask.shared != 0 : flags & mask.device != 0
         return down ? .pressed : .released
+    }
+}
+
+/// Which Mac screen edge the phone sits behind, and where the pointer comes back.
+/// Screens are display bounds in global display coordinates (origin at the top
+/// left of the main display, y growing down), as `CGDisplayBounds` gives them.
+public enum MultiControlEdge {
+    /// The index of the screen under `point` whose right edge it is at (within
+    /// `margin`) with no other screen to its right at that height; nil elsewhere.
+    public static func edgeScreen(at point: CGPoint, among screens: [CGRect], margin: CGFloat = 2) -> Int? {
+        func contains(_ rect: CGRect, _ p: CGPoint) -> Bool {
+            p.x >= rect.minX && p.x < rect.maxX && p.y >= rect.minY && p.y < rect.maxY
+        }
+        guard let index = screens.firstIndex(where: { contains($0, point) }) else { return nil }
+        let screen = screens[index]
+        guard point.x >= screen.maxX - margin else { return nil }
+        let beyond = CGPoint(x: screen.maxX + margin, y: point.y)
+        guard !screens.indices.contains(where: { $0 != index && contains(screens[$0], beyond) }) else { return nil }
+        return index
+    }
+
+    /// Where the pointer goes when control comes back: `inset` inside the right
+    /// edge of the screen it left from, at the height it left at, kept on that
+    /// screen (it may have been rearranged meanwhile).
+    public static func returnPoint(leftAt anchor: CGPoint, on screen: CGRect, inset: CGFloat = 20) -> CGPoint {
+        let x = max(screen.minX, screen.maxX - inset)
+        let y = min(max(anchor.y, screen.minY), max(screen.minY, screen.maxY - 1))
+        return CGPoint(x: x, y: y)
     }
 }
