@@ -104,6 +104,57 @@ import Testing
         await registrar.stop()
     }
 
+    @Test func aSecondCallStillRingingIsNextWhenTheFirstEnds() async throws {
+        let (server, registrar) = try await setUp()
+        // "ended → next" each time a call ends, as the controller would see it.
+        var handovers: [String] = []
+        registrar.onIncomingCall = { [weak registrar] call in
+            if call.isOver { handovers.append(call.callID + " → " + (registrar?.nextRingingCall?.callID ?? "none")) }
+        }
+        server.inject(try invite("a"))
+        await waitFor { registrar.ringingCalls.count == 1 }
+        server.inject(try invite("b"))
+        server.inject(try invite("c"))
+        await waitFor { registrar.ringingCalls.count == 3 }
+        #expect(registrar.nextRingingCall?.callID == "call-a")
+
+        // A's caller hangs up: B, the one that has rung the longest since, takes its place.
+        server.inject(try cancel("a"))
+        await waitFor { handovers.count == 1 }
+        #expect(handovers == ["call-a → call-b"])
+        #expect(registrar.ringingCalls.map(\.id) == ["invite:call-b", "invite:call-c"])
+        // B's leg was not answered on the network side: only A got a final response (sent asynchronously).
+        await waitFor { self.answers(server, "INVITE").contains { $0.status == 487 } }
+        #expect(answers(server, "INVITE").filter { ($0.status ?? 0) >= 200 }.map(\.callID) == ["call-a"])
+
+        server.inject(try cancel("b"))
+        server.inject(try cancel("c"))
+        await waitFor { handovers.count == 3 }
+        #expect(handovers == ["call-a → call-b", "call-b → call-c", "call-c → none"])
+        await registrar.stop()
+    }
+
+    @Test(arguments: [false, true]) func endingEverythingHandsOverToNoCall(connectionLost: Bool) async throws {
+        let (server, registrar) = try await setUp()
+        var handovers: [String] = []
+        registrar.onIncomingCall = { [weak registrar] call in
+            if call.isOver { handovers.append(call.callID + " → " + (registrar?.nextRingingCall?.callID ?? "none")) }
+        }
+        server.inject(try invite("a"))
+        server.inject(try invite("b"))
+        await waitFor { registrar.ringingCalls.count == 2 }
+        if connectionLost {
+            server.close()
+        } else {
+            await registrar.stop() // calls turned off
+        }
+        await waitFor { handovers.count == 2 }
+        // In any order: a lost connection ends its dialogs in no particular one.
+        #expect(handovers.sorted() == ["call-a → none", "call-b → none"])
+        if !connectionLost { #expect(answers(server, "INVITE").filter { $0.status == 480 }.count == 2) }
+        await registrar.stop()
+    }
+
     @Test func withoutRingingTheLegIsDeclinedAtOnce() async throws {
         let (server, registrar) = try await setUp()
         registrar.ringsIncoming = false

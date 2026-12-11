@@ -230,7 +230,7 @@ final class CallsController {
             if self.lineCalls != registrar.lineCalls { self.lineCalls = registrar.lineCalls }
             self.activity = Self.describe(registrar)
         }
-        registrar.onIncomingCall = { [weak self] call in self?.incoming(call) }
+        registrar.onIncomingCall = { [weak self, weak registrar] call in self?.incoming(call, next: { registrar?.nextRingingCall }) }
         do {
             try await registrar.connectAndRegister { [weak self] text in self?.note(text) }
             note(String(localized: "Registrazione SIP riuscita (scadenza \(registrar.expires) s, GRUU: \(registrar.publicGruu != nil ? "sì" : "no"))."))
@@ -252,7 +252,8 @@ final class CallsController {
 
     // MARK: Incoming calls
 
-    private func incoming(_ changed: IncomingCall) {
+    /// `next` gives the call still ringing here that should take the place of the one on screen once it is over.
+    private func incoming(_ changed: IncomingCall, next: () -> IncomingCall?) {
         if changed.onMedia == nil {
             changed.onMedia = { [weak self] event in self?.mediaEvent(event) }
         }
@@ -264,16 +265,25 @@ final class CallsController {
                     remember(changed)
                 }
                 setCall(nil)
+                // Another call that started ringing meanwhile is still ringing: it is shown and rings now,
+                // or it could not be answered and would give up unseen.
+                if let waiting = next() { show(waiting) }
             }
             return
         }
-        if call == nil || call === changed {
-            let isNew = call == nil
+        if call == nil {
+            show(changed)
+        } else if call === changed {
             setCall(changed)
-            if isNew, changed.isRinging {
-                note(String(localized: "Chiamata in arrivo."))
-                alert(for: changed)
-            }
+        }
+    }
+
+    /// Makes `call` the one on screen and, while it rings, announces it.
+    private func show(_ call: IncomingCall) {
+        setCall(call)
+        if call.isRinging {
+            note(String(localized: "Chiamata in arrivo."))
+            alert(for: call)
         }
     }
 
