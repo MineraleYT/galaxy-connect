@@ -1188,6 +1188,12 @@ enum Prefs {
     static let autoUpdateCheck = "about.autoUpdateCheck"
     /// Updates include betas (Informazioni); unset follows the installed version.
     static let updateBetas = "about.updateBetas"
+    /// The welcome screens were finished with Fine: they are not shown again.
+    static let onboardingDone = "onboarding.done"
+    /// The welcome screens were shown at least once. Tells a new user who signed in
+    /// there and quit before Fine (shown again) from one who signed in before they
+    /// existed (never shown).
+    static let onboardingStarted = "onboarding.started"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, files, multiControl,

@@ -191,6 +191,26 @@
         }
       }
     },
+    "Accedi con Samsung…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign In with Samsung…"
+          }
+        }
+      }
+    },
+    "Accedi con il tuo account Samsung" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in with your Samsung account"
+          }
+        }
+      }
+    },
     "Accedi con il tuo account Samsung in Generale per trovare i tuoi dispositivi Galaxy." : {
       "localizations" : {
         "en" : {
@@ -287,6 +307,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Samsung account connected"
+          }
+        }
+      }
+    },
+    "Account collegato" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Account connected"
           }
         }
       }
@@ -747,6 +777,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Low battery"
+          }
+        }
+      }
+    },
+    "Benvenuto in Galaxy Connect" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welcome to Galaxy Connect"
           }
         }
       }
@@ -1461,6 +1501,26 @@
         }
       }
     },
+    "Continua" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue"
+          }
+        }
+      }
+    },
+    "Continua senza accedere" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue without signing in"
+          }
+        }
+      }
+    },
     "Controlla aggiornamenti" : {
       "localizations" : {
         "en" : {
@@ -1557,6 +1617,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copy the number"
+          }
+        }
+      }
+    },
+    "Copia su un dispositivo, incolla sull'altro" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy on one device, paste on the other"
           }
         }
       }
@@ -1701,6 +1771,16 @@
         }
       }
     },
+    "Ecco fatto. Premi Fine per iniziare a usare Galaxy Connect." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That's it. Click Done to start using Galaxy Connect."
+          }
+        }
+      }
+    },
     "Elementi mostrati qui sotto e nel menu della barra dei menu." : {
       "localizations" : {
         "en" : {
@@ -1817,6 +1897,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Done: no device was left on your account."
+          }
+        }
+      }
+    },
+    "File nel Finder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Files in Finder"
+          }
+        }
+      }
+    },
+    "Fine" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Done"
           }
         }
       }
@@ -1987,6 +2087,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Galaxy Connect removes keys and tokens from this Mac. Your other devices don't change."
+          }
+        }
+      }
+    },
+    "Galaxy Connect è un progetto indipendente: non è affiliato a Samsung né approvato da Samsung. Galaxy è un marchio di Samsung Electronics." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect is an independent project: it is not affiliated with or endorsed by Samsung. Galaxy is a trademark of Samsung Electronics."
           }
         }
       }
@@ -2361,6 +2471,16 @@
         }
       }
     },
+    "Il tuo Mac insieme ai tuoi telefoni e tablet Galaxy." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your Mac together with your Galaxy phones and tablets."
+          }
+        }
+      }
+    },
     "Immagine da %@" : {
       "localizations" : {
         "en" : {
@@ -2501,6 +2621,16 @@
         }
       }
     },
+    "Indietro" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back"
+          }
+        }
+      }
+    },
     "Indirizzo Bluetooth del telefono non valido." : {
       "localizations" : {
         "en" : {
@@ -2547,6 +2677,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "About"
+          }
+        }
+      }
+    },
+    "Inizia" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Get Started"
           }
         }
       }
@@ -2741,6 +2881,16 @@
         }
       }
     },
+    "La memoria del telefono come un disco" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone's storage as a drive"
+          }
+        }
+      }
+    },
     "La nuova lingua si applica al riavvio di Galaxy Connect." : {
       "localizations" : {
         "en" : {
@@ -2777,6 +2927,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The Buds didn't show up among the Mac's audio outputs."
+          }
+        }
+      }
+    },
+    "Le chiamate al telefono squillano anche sul Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calls to your phone ring on the Mac too"
           }
         }
       }
@@ -2901,6 +3061,16 @@
         }
       }
     },
+    "Mostra" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show"
+          }
+        }
+      }
+    },
     "Mostra barra laterale" : {
       "localizations" : {
         "en" : {
@@ -2937,6 +3107,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Shows Galaxy Connect's diagnostic messages below. Passwords, tokens and clipboard contents never appear."
+          }
+        }
+      }
+    },
+    "Mouse e tastiera del Mac sul telefono o sul tablet" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Mac's mouse and keyboard on your phone or tablet"
           }
         }
       }
@@ -3027,6 +3207,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "In the clipboard and in Downloads (%@)."
+          }
+        }
+      }
+    },
+    "Nell'app, un clic apre il pannello con tutte le funzioni di %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In the app, a click opens the panel with everything %@ can do."
           }
         }
       }
@@ -3341,6 +3531,26 @@
         }
       }
     },
+    "Ora trascinalo fuori dal cerchio per scollegarlo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Now drag it out of the circle to disconnect it."
+          }
+        }
+      }
+    },
+    "Passaggio %lld di %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Step %1$lld of %2$lld"
+          }
+        }
+      }
+    },
     "Pausa" : {
       "localizations" : {
         "en" : {
@@ -3391,6 +3601,16 @@
         }
       }
     },
+    "Potrai accedere più tardi in Generale." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can sign in later in General."
+          }
+        }
+      }
+    },
     "Precedente" : {
       "localizations" : {
         "en" : {
@@ -3407,6 +3627,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Preparing sign-in…"
+          }
+        }
+      }
+    },
+    "Presentazione" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Introduction"
           }
         }
       }
@@ -3447,6 +3677,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ready: incoming calls ring on this Mac too."
+          }
+        }
+      }
+    },
+    "Prova come funziona" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try how it works"
           }
         }
       }
@@ -3507,6 +3747,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "These earbuds don't have Galaxy Buds controls."
+          }
+        }
+      }
+    },
+    "Questi sono i tuoi dispositivi. È solo una prova: non si collega niente davvero." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "These are your devices. It's only a try-out: nothing really connects."
           }
         }
       }
@@ -3797,6 +4047,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Answered on this Mac · %@"
+          }
+        }
+      }
+    },
+    "Rivedi il benvenuto e la prova di come si collega un dispositivo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "See the welcome and the try-out of connecting a device again."
           }
         }
       }
@@ -4201,12 +4461,32 @@
         }
       }
     },
+    "Tieni acceso il Bluetooth del Mac: serve per registrarlo sul tuo account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep the Mac's Bluetooth on: it's needed to register the Mac with your account."
+          }
+        }
+      }
+    },
     "Togli dalla cronologia" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Remove from history"
+          }
+        }
+      }
+    },
+    "Trascina un dispositivo sul cerchio" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drag a device onto the circle"
           }
         }
       }
@@ -4237,6 +4517,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Drag it out of the circle to disconnect it."
+          }
+        }
+      }
+    },
+    "Trascinalo fuori per scollegarlo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drag it out to disconnect it"
           }
         }
       }
@@ -4291,6 +4581,16 @@
         }
       }
     },
+    "Una prova con dispositivi di esempio: non si collega niente davvero." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A try-out with example devices: nothing really connects."
+          }
+        }
+      }
+    },
     "Usa %@ come schermo del Mac, con un cavo USB" : {
       "localizations" : {
         "en" : {
@@ -4327,6 +4627,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Use %@'s camera as a webcam"
+          }
+        }
+      }
+    },
+    "Usa lo stesso account del tuo telefono: così Galaxy Connect trova i tuoi telefoni e tablet. La password la inserisci solo sulla pagina di Samsung." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use the same account as your phone, so Galaxy Connect finds your phones and tablets. You enter your password only on Samsung's page."
           }
         }
       }

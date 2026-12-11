@@ -64,7 +64,8 @@ Control, or click it to open its panel with everything it can do.
 2. The app is not notarized, so macOS blocks it the first time. Run
    `xattr -dr com.apple.quarantine "/Applications/Galaxy Connect.app"` in Terminal, then
    open it again.
-3. Sign in with your Samsung account under **General**.
+3. The welcome screens walk you through signing in with your Samsung account and let you
+   try the device hub. You can see them again from **General > Advanced > Introduction**.
 
 You need a Mac with macOS 15 or later and Bluetooth, and a Galaxy phone or tablet signed in
 to the same Samsung account. The app is in English and Italian: it follows the system
@@ -166,6 +167,10 @@ for screenshots and UI work. The screenshots above come from it.
 | `GALAXY_CONNECT_DEMO_SIDEBAR` | `0` hides the sidebar, `1` shows it |
 | `GALAXY_CONNECT_DEMO_DOCKED` | `1`: the tablet is connected with Multi Control on |
 | `GALAXY_CONNECT_DEMO_SHEET` | with `DOCKED=1`: `phone` or `1` (the tablet) opens that device's panel |
+| `GALAXY_CONNECT_WALLPAPER` | a picture's path to use instead of the desktop's behind the hub and the welcome screens, or `none` for the plain gradient |
+
+`GALAXY_CONNECT_ONBOARDING=1` shows the welcome screens for one run (with or without demo
+mode), without changing whether they were already finished.
 
 ```sh
 GALAXY_CONNECT_DEMO=1 GALAXY_CONNECT_DEMO_PAGE=clipboard GALAXY_CONNECT_DEMO_APPEARANCE=dark \

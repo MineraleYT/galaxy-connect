@@ -18,6 +18,8 @@ struct GeneralPage: View {
     @AppStorage(Prefs.notifyMissedCalls) private var notifyMissedCalls = false
     @FocusState private var nameFocused: Bool
     @State private var language = AppLanguage.saved
+    @AppStorage(Prefs.onboardingDone) private var onboardingDone = false
+    @AppStorage(Prefs.onboardingStarted) private var onboardingStarted = false
 
     var body: some View {
         SettingsSection(title: "Account Samsung") {
@@ -183,6 +185,14 @@ struct GeneralPage: View {
 
         SettingsSection(title: "Avanzate") {
             SettingsGroup {
+                SettingsRow("Presentazione",
+                            detail: "Rivedi il benvenuto e la prova di come si collega un dispositivo.") {
+                    Button("Mostra") {
+                        onboardingStarted = true
+                        withAnimation(.easeInOut(duration: 0.35)) { onboardingDone = false }
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                }
                 SettingsRow("Ripristina le impostazioni",
                             detail: "Riporta interruttori e preferenze ai valori iniziali. Account e dispositivi restano.") {
                     Button("Ripristina…") { confirmReset = true }
