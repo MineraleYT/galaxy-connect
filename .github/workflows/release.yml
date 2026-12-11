@@ -7,6 +7,8 @@ name: Release
 #   (e.g. 0.1.1 for a stable release). The tag v<version> is created on the current main commit.
 # - Tag: pushing a tag like v0.2.0 does the same.
 # Versions with a suffix (0.2.0-beta, 1.0.0-rc1) are published as pre-releases.
+# A push to main that touches only documentation (README, docs/, notes) publishes no beta.
+# Tags always release: GitHub doesn't apply path filters to tag pushes.
 on:
   workflow_dispatch:
     inputs:
@@ -17,6 +19,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
 
 permissions:
   contents: write
