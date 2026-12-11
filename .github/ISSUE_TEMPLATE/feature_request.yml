@@ -1,0 +1,62 @@
+name: Feature request
+description: Something Galaxy Connect could do, or do better
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Galaxy Connect speaks Samsung's own protocols, so a feature is easiest to add when a Samsung app
+        already does it somewhere (a Galaxy Book, Windows, another Galaxy device). Say so below if you know.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you open it
+      options:
+        - label: I searched the [open and closed issues](https://github.com/MineraleYT/galaxy-connect/issues?q=is%3Aissue) and this isn't already requested.
+          required: true
+        - label: It isn't in the [feature list](https://github.com/MineraleYT/galaxy-connect#what-it-does) already. If it is but works differently than you'd like, say how below.
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: The situation and what's missing today, rather than the solution.
+      placeholder: When I ..., I have to ... because Galaxy Connect doesn't ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How it could work
+      description: What you'd see in the app and on the phone or tablet.
+    validations:
+      required: true
+
+  - type: textarea
+    id: elsewhere
+    attributes:
+      label: Where it exists today
+      description: |
+        A Samsung app or device that does this already (for example Multi Control on a Galaxy Book,
+        Link to Windows, Quick Share), with the device model and One UI version if you have them.
+    validations:
+      required: false
+
+  - type: textarea
+    id: devices
+    attributes:
+      label: Your devices
+      description: Mac model and macOS version, and the Galaxy phone, tablet or Buds you'd use it with.
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Screenshots, mockups, links.
+    validations:
+      required: false

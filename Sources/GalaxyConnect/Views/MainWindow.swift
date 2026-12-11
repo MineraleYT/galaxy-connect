@@ -11,6 +11,10 @@ struct MainWindow: View {
     /// Where the app name in the title bar ends: the sidebar never gets narrower, so the name stays on one colour.
     @State private var titleEnd: CGFloat = 260
     @State private var dragStart: CGFloat?
+    @AppStorage(Prefs.onboardingDone) private var onboardingDone = false
+    @AppStorage(Prefs.onboardingStarted) private var onboardingStarted = false
+    /// GALAXY_CONNECT_ONBOARDING=1 shows the welcome screens for this run, whatever was saved.
+    @State private var forcedOnboarding = ProcessInfo.processInfo.environment["GALAXY_CONNECT_ONBOARDING"] == "1"
 
     static let defaultSidebarWidth: CGFloat = 280
     static let maxSidebarWidth: CGFloat = 420
@@ -25,12 +29,64 @@ struct MainWindow: View {
     private var minSidebarWidth: CGFloat { max(220, titleEnd + 20) }
     private var sidebarWidth: CGFloat { min(max(CGFloat(storedWidth), minSidebarWidth), Self.maxSidebarWidth) }
 
+    private static let isDemo = ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO"] == "1"
+
+    private enum Screen { case main, onboarding, waiting }
+
+    /// The welcome screens, until Fine is pressed. People who were already signed in
+    /// before they existed skip them; demo runs too, unless asked for. Until the saved
+    /// account is read it is not known which of the two to show, so neither shows.
+    private var screen: Screen {
+        if forcedOnboarding { return .onboarding }
+        if onboardingDone || Self.isDemo { return .main }
+        switch model.account {
+        case .loading: return .waiting
+        case .signedIn: return onboardingStarted ? .onboarding : .main
+        case .signedOut, .signingIn: return .onboarding
+        }
+    }
+
+    var body: some View {
+        Group {
+            switch screen {
+            case .onboarding:
+                OnboardingView(begin: {
+                    // Only once past the welcome: a launch that merely showed it (the Keychain
+                    // read failing once for a signed-in user) does not count as a start.
+                    if !forcedOnboarding { onboardingStarted = true }
+                }, finish: {
+                    model.page = .devices
+                    // A forced run (screenshots, UI work) leaves what was saved alone.
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        if forcedOnboarding { forcedOnboarding = false } else { onboardingDone = true }
+                    }
+                })
+                .transition(.opacity)
+                .ignoresSafeArea()
+            case .waiting:
+                OnboardingWaitingView()
+                    .transition(.opacity)
+                    .ignoresSafeArea()
+            case .main:
+                main
+            }
+        }
+        .animation(.easeInOut(duration: 0.3), value: screen)
+        .background(WindowChrome(metrics: $titleBar))
+        .onChange(of: model.account, initial: true) { _, account in
+            // Signed in from an earlier version: nothing to welcome them to. Demo and
+            // forced runs have a made-up account and must not decide that.
+            guard !forcedOnboarding, !Self.isDemo else { return }
+            if case .signedIn = account, !onboardingStarted { onboardingDone = true }
+        }
+    }
+
     // A hand-made split instead of NavigationSplitView: its sidebar stuttered while
     // sliding back in. Here the sidebar keeps its width and is only uncovered, so
     // nothing inside it re-lays out during the animation.
-    var body: some View {
+    private var main: some View {
         @Bindable var model = model
-        HStack(spacing: 0) {
+        return HStack(spacing: 0) {
             Sidebar(selection: $model.page)
                 .frame(width: sidebarWidth)
                 .frame(width: sidebarVisible ? sidebarWidth : 0, alignment: .trailing)
@@ -88,7 +144,6 @@ struct MainWindow: View {
                     .ignoresSafeArea(edges: .top)
             }
         }
-        .background(WindowChrome(metrics: $titleBar))
         .onAppear {
             // Demo screenshots: start with the sidebar shown or hidden.
             if let shown = ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO_SIDEBAR"] { sidebarVisible = shown != "0" }
