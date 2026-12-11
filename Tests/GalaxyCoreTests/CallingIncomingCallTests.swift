@@ -154,17 +154,37 @@ import Testing
         let held = try #require(responses(server, "INVITE").last { $0.status == 200 && $0.cseq?.number == 11 })
         let heldSDP = try SDP.parse(try #require(held.bodyText))
         #expect(heldSDP.direction == "recvonly" && heldSDP.cryptos.first?.key == plan.outboundKey && heldSDP.sessionVersion == 2)
-        #expect(recorder.media.last == .sending(false))
+        #expect(recorder.media.last == .direction("recvonly"))
 
         server.inject(try request("INVITE", cseq: 12, toTag: tag, branch: "resume", body: offer()))
         await waitFor { !call.onHold }
-        #expect(recorder.media.last == .sending(true))
+        #expect(recorder.media.last == .direction("sendrecv"))
 
         // A changed key cannot be honored: 488, the call goes on.
         server.inject(try request("INVITE", cseq: 13, toTag: tag, branch: "rekey", body: offer(key: Data(repeating: 9, count: 30))))
         await waitFor { self.responses(server, "INVITE").contains { $0.cseq?.number == 13 } }
         #expect(responses(server, "INVITE").last { $0.cseq?.number == 13 }?.status == 488)
         #expect(call.state == .active)
+        await registrar.stop()
+    }
+
+    @Test func callAnsweredOnHoldResumesToSendAndReceive() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar, body: offer(direction: "inactive"))
+        let plan = try call.accept(localIP: "192.0.2.10", port: 50000)
+        #expect(plan.direction == "inactive" && !plan.sendsAudio && !plan.receivesAudio && call.onHold)
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { call.state == .active }
+
+        server.inject(try request("INVITE", cseq: 11, toTag: tag, branch: "resume", body: offer()))
+        await waitFor { recorder.media.count == 2 }
+        #expect(recorder.media.last == .direction("sendrecv"))
+        #expect(!call.onHold)
+
+        // A later UPDATE answers from the resumed direction, not the one of the initial answer.
+        server.inject(try request("UPDATE", cseq: 12, toTag: tag, branch: "upd", body: offer()))
+        await waitFor { !self.responses(server, "UPDATE").isEmpty }
+        #expect(recorder.media.count == 2) // same plan: nothing to replace
         await registrar.stop()
     }
 

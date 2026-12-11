@@ -88,8 +88,9 @@ public struct CallerID: Equatable, Sendable {
         /// The network renegotiated the media (UPDATE). Apply the new plan to the running audio, same socket:
         /// the SRTP context must survive unless the keys changed (`CallMediaSession.update`).
         case replace(CallMediaPlan)
-        /// Hold or resume: whether this Mac may send audio.
-        case sending(Bool)
+        /// Hold or resume (re-INVITE): our side's new direction (`sendrecv`, `sendonly`, `recvonly` or `inactive`).
+        /// Both sending and receiving follow it, whatever the direction was when the call was answered.
+        case direction(String)
         case stop
     }
 
@@ -184,6 +185,7 @@ public struct CallerID: Equatable, Sendable {
             self.localIP = localIP
             localPort = port
             plan = result.plan
+            onHold = !result.plan.sendsAudio // offered sendonly or inactive: answered on hold until a re-INVITE resumes
             respond(200, "OK", body: result.sdp)
             state = .connecting
             onMedia?(.start(result.plan))
@@ -321,13 +323,14 @@ public struct CallerID: Equatable, Sendable {
             let answer = try SDP.reinviteAnswer(offer: offer, plan: plan, localIP: localIP, port: localPort,
                                                 version: sdpVersion, id: sdpSessionID)
             reply(request, 200, "OK", extra: [("Contact", "<\(contact)>"), ("Content-Type", "application/sdp")], body: answer.sdp)
-            let sending = answer.direction == "sendrecv" || answer.direction == "sendonly"
-            let held = !sending
+            // The plan keeps the negotiated direction, so a later UPDATE compares against the current one.
+            self.plan?.direction = answer.direction
+            let held = !(self.plan?.sendsAudio ?? false)
             if held != onHold {
                 onHold = held
                 onChange?(self)
             }
-            onMedia?(.sending(sending))
+            onMedia?(.direction(answer.direction))
         } catch {
             reply(request, 488, "Not Acceptable Here")
         }

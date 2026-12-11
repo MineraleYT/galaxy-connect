@@ -88,8 +88,19 @@ public final class CallMediaSession: @unchecked Sendable {
     /// Tests start the sequence where they need it, for example just before it wraps.
     func setSequence(_ value: UInt16) { queue.sync { sequence = value } }
 
-    /// Until the call is answered the microphone is not sent.
+    /// Until the call is answered the microphone is not sent. Whether audio flows once answered is the plan's
+    /// direction, which `setDirection` and `update` change.
     public func setSendEnabled(_ value: Bool) { queue.async { self.sendEnabled = value } }
+
+    /// Hold or resume from a re-INVITE. Only the direction changes: same keys, SSRC, sequence and destination.
+    /// A call answered `sendonly` or `inactive` starts sending and playing once it is resumed to `sendrecv`.
+    public func setDirection(_ direction: String) {
+        queue.async {
+            guard direction != self.plan.direction else { return }
+            self.plan.direction = direction
+            self.onLog?("media direction dir=\(direction)")
+        }
+    }
 
     /// During early media the network needs a return path through NAT: send encrypted silence only,
     /// never microphone samples, until the INVITE is answered.
