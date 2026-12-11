@@ -12,9 +12,7 @@
 > the features marked **Beta** below as lightly tested. Bug reports are welcome in
 > [Issues](https://github.com/MineraleYT/galaxy-connect/issues).
 
-<p align="center">
-  <a href="docs/media/galaxy-connect-tour.mp4"><img src="docs/images/tour-poster.jpg" width="820" alt="Watch the Galaxy Connect tour (0:48)"></a>
-</p>
+https://github.com/user-attachments/assets/2e5a6a4f-e881-43eb-91a4-932c1b5988c1
 
 ## What it does
 
