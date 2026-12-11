@@ -36,7 +36,7 @@ struct GeneralPage: View {
                             .buttonStyle(PrimaryButtonStyle())
                     }
                 case .signingIn(let step):
-                    SettingsRow("Accesso in corso", detail: LocalizedStringKey(step)) {
+                    SettingsRow(title: Text("Accesso in corso"), detail: Text(verbatim: step)) {
                         HStack(spacing: 10) {
                             ProgressView().controlSize(.small)
                             Button("Annulla") { model.cancelSignIn() }
@@ -416,7 +416,7 @@ struct BudsPage: View {
                     SettingsToggleRow("Cambio automatico",
                                       detail: "Quando il Mac inizia a riprodurre audio, le Buds passano al Mac. Il telefono le riprende quando riparte lì.",
                                       isOn: $model.budsAutoSwitch)
-                    SettingsRow(LocalizedStringKey(model.selectedBuds?.name ?? ""), detail: budsDetail) {
+                    SettingsRow(title: Text(verbatim: model.selectedBuds?.name ?? ""), detail: budsDetail) {
                         switch model.budsState {
                         case .switching:
                             ProgressView().controlSize(.small)
@@ -430,12 +430,12 @@ struct BudsPage: View {
         }
     }
 
-    private var budsDetail: LocalizedStringKey? {
+    private var budsDetail: Text? {
         switch model.budsState {
         case .idle: nil
-        case .switching: "Sposto l'audio sul Mac…"
-        case .onMac: "Audio sul Mac"
-        case .failed(let reason): LocalizedStringKey(reason)
+        case .switching: Text("Sposto l'audio sul Mac…")
+        case .onMac: Text("Audio sul Mac")
+        case .failed(let reason): Text(verbatim: reason)
         }
     }
 }
@@ -629,6 +629,7 @@ private struct RecentCallRow: View {
 }
 
 /// The call on this Mac: answer or decline while it rings, then mute and hang up.
+/// The caller is shown as given, never as Markdown.
 private struct CallCard: View {
     @Environment(AppModel.self) private var model
     let call: IncomingCall
@@ -644,7 +645,7 @@ private struct CallCard: View {
         SettingsSection(title: call.isRinging ? "Chiamata in arrivo" : "Chiamata") {
             SettingsGroup {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    SettingsRow(title: LocalizedStringKey(title), detail: LocalizedStringKey(status(at: context.date))) {
+                    SettingsRow(title: Text(verbatim: title), detail: Text(verbatim: status(at: context.date))) {
                         IconTile(systemName: call.isRinging ? "phone.arrow.down.left" : "phone.fill")
                     } accessory: {
                         controls(calls)
@@ -795,7 +796,7 @@ struct AboutPage: View {
     var body: some View {
         SettingsSection(title: "Galaxy Connect") {
             SettingsGroup {
-                SettingsRow("Versione", detail: LocalizedStringKey(versionDetail)) { EmptyView() }
+                SettingsRow(title: Text("Versione"), detail: Text(verbatim: versionDetail)) { EmptyView() }
                 SettingsRow("Architettura", detail: architectureDetail) { EmptyView() }
                 UpdateRow(updater: updater)
                 if updater.isReleaseBuild {
@@ -825,7 +826,7 @@ private struct UpdateRow: View {
     let updater: Updater
 
     var body: some View {
-        SettingsRow("Aggiornamenti", detail: LocalizedStringKey(detail)) {
+        SettingsRow(title: Text("Aggiornamenti"), detail: Text(verbatim: detail)) {
             HStack(spacing: 8) {
                 switch updater.status {
                 case .idle, .upToDate, .failed:

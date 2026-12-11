@@ -52,19 +52,35 @@ struct SettingsGroup<Content: View>: View {
     }
 }
 
+/// Title and detail are looked up in the String Catalog and read as Markdown. Text that comes
+/// from outside the app (a caller's name, a device name, an error) or is already translated goes
+/// through the `Text` initializer as `Text(verbatim:)` instead: a name like `[x](https://…)` would
+/// otherwise become a link, and one that matched a key would get "translated".
 struct SettingsRow<Leading: View, Accessory: View>: View {
-    let title: LocalizedStringKey
-    var detail: LocalizedStringKey?
-    @ViewBuilder var leading: Leading
-    @ViewBuilder var accessory: Accessory
+    let title: Text
+    var detail: Text?
+    var leading: Leading
+    var accessory: Accessory
+
+    init(title: Text, detail: Text? = nil, @ViewBuilder leading: () -> Leading, @ViewBuilder accessory: () -> Accessory) {
+        self.title = title
+        self.detail = detail
+        self.leading = leading()
+        self.accessory = accessory()
+    }
+
+    init(title: LocalizedStringKey, detail: LocalizedStringKey? = nil,
+         @ViewBuilder leading: () -> Leading, @ViewBuilder accessory: () -> Accessory) {
+        self.init(title: Text(title), detail: detail.map { Text($0) }, leading: leading, accessory: accessory)
+    }
 
     var body: some View {
         HStack(spacing: 14) {
             leading
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.rowTitle).foregroundStyle(Theme.foreground)
+                title.font(.rowTitle).foregroundStyle(Theme.foreground)
                 if let detail {
-                    Text(detail).font(.rowDetail).foregroundStyle(Theme.mutedForeground)
+                    detail.font(.rowDetail).foregroundStyle(Theme.mutedForeground)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -79,6 +95,10 @@ struct SettingsRow<Leading: View, Accessory: View>: View {
 
 extension SettingsRow where Leading == EmptyView {
     init(_ title: LocalizedStringKey, detail: LocalizedStringKey? = nil, @ViewBuilder accessory: () -> Accessory) {
+        self.init(title: title, detail: detail, leading: { EmptyView() }, accessory: accessory)
+    }
+
+    init(title: Text, detail: Text? = nil, @ViewBuilder accessory: () -> Accessory) {
         self.init(title: title, detail: detail, leading: { EmptyView() }, accessory: accessory)
     }
 }
