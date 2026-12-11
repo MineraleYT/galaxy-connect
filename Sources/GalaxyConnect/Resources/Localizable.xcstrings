@@ -2221,6 +2221,16 @@
         }
       }
     },
+    "Il collegamento con il dispositivo si è interrotto. Riprova quando è di nuovo collegato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The connection to the device was lost. Try again once it's connected."
+          }
+        }
+      }
+    },
     "Il dispositivo non ha risposto. Sbloccalo e riprova." : {
       "localizations" : {
         "en" : {

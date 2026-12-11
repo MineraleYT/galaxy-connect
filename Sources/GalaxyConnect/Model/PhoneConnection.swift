@@ -588,6 +588,9 @@ final class PhoneConnection {
     private func teardown() {
         linkWatchdog?.cancel()
         linkWatchdog = nil
+        // The photo or scan would come back on the channel closed below: end the
+        // request now, or the Mac keeps waiting once the camera has opened.
+        failRemoteMedia(String(localized: "Il collegamento con il dispositivo si è interrotto. Riprova quando è di nuovo collegato."))
         imageChannel?.stop()
         imageChannel = nil
         wifiLinks.forEach { $0.close() }
