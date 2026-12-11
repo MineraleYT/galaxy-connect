@@ -14,6 +14,8 @@ final class FeatureConnection {
     /// Type-10 streaming commands (Camera Share); dropped when nil.
     var onStreamCommand: ((Data) -> Void)?
     var onClose: ((String) -> Void)?
+    /// Whether the feature handshake has completed.
+    var isAuthenticated: Bool { channel != nil }
 
     private let socket: FramedSocket
     private let keys: [Data]

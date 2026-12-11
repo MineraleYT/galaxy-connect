@@ -2351,6 +2351,16 @@
         }
       }
     },
+    "Il dispositivo non si è autenticato in tempo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device didn't authenticate in time."
+          }
+        }
+      }
+    },
     "Il dispositivo non è collegato." : {
       "localizations" : {
         "en" : {
