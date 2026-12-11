@@ -59,11 +59,11 @@ final class VirtualCamera: NSObject {
     private var repeater: Timer?
 
     /// Whether this build carries our extension (only team-signed builds do).
-    static var isBundled: Bool {
-        FileManager.default.fileExists(atPath: Bundle.main.bundleURL
-            .appendingPathComponent("Contents/Library/SystemExtensions/\(extensionID).systemextension").path)
-    }
+    /// Checked once: the running app's bundle does not change.
+    static let isBundled: Bool = FileManager.default.fileExists(atPath: Bundle.main.bundleURL
+        .appendingPathComponent("Contents/Library/SystemExtensions/\(extensionID).systemextension").path)
 
+    /// A Launch Services lookup: views keep the answer in state rather than ask on every redraw.
     static var obsInstalled: Bool {
         NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.obsproject.obs-studio") != nil
     }

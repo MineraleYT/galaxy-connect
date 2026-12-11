@@ -908,6 +908,9 @@ private struct DeviceSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let deviceID: String
+    /// Read when the panel appears and when the app comes back to the front
+    /// (the user may have just installed OBS), not on every redraw.
+    @State private var obsInstalled = false
 
     var body: some View {
         if let device = model.devices.first(where: { $0.id == deviceID }) {
@@ -941,12 +944,14 @@ private struct DeviceSheet: View {
             .frame(width: 460)
             .background(Theme.ground)
             .onAppear {
+                obsInstalled = VirtualCamera.obsInstalled
                 model.refreshWebcam()
                 retryBattery(device)
             }
             // OBS's camera appears after its virtual camera was started once;
             // the battery once Auto Hotspot is back on.
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                obsInstalled = VirtualCamera.obsInstalled
                 model.refreshWebcam()
                 retryBattery(device)
             }
@@ -1052,7 +1057,7 @@ private struct DeviceSheet: View {
         if VirtualCamera.isBundled {
             return AnyView(Button("Installa webcam") { model.installVirtualCamera() }.buttonStyle(OutlineButtonStyle()))
         }
-        if VirtualCamera.obsInstalled {
+        if obsInstalled {
             return AnyView(Button("Apri OBS") {
                 if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.obsproject.obs-studio") {
                     NSWorkspace.shared.openApplication(at: url, configuration: .init())
@@ -1094,7 +1099,7 @@ private struct DeviceSheet: View {
         case .failed(let reason): if device.kind == .phone { return (reason, true) }
         case .unknown:
             if device.kind == .phone, model.webcamAvailable == nil, !VirtualCamera.isBundled, model.cameraShare == .off {
-                return (VirtualCamera.obsInstalled
+                return (obsInstalled
                     ? String(localized: "Per usarla come webcam: in OBS premi una volta \"Avvia fotocamera virtuale\", poi chiudi OBS.")
                     : String(localized: "Per usarla come webcam installa OBS (gratuito) e avvia una volta la sua fotocamera virtuale."), false)
             }
