@@ -655,6 +655,8 @@ private struct DemoTrayItem: View {
                 .frame(width: 92)
         }
         .contentShape(Rectangle())
+        // The keyboard focus ring follows a rounded shape, like the hub's own corners.
+        .contentShape(.focusEffect, RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onHover { hovering = $0 }
         .help("Trascinalo sul cerchio per collegarlo")
         .accessibilityElement(children: .combine)

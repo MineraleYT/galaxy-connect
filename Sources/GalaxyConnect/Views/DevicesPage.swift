@@ -853,6 +853,8 @@ private struct TrayItem: View {
         }
         .opacity(device.connected ? 1 : 0.45)
         .contentShape(Rectangle())
+        // The keyboard focus ring follows a rounded shape, like the hub's own corners.
+        .contentShape(.focusEffect, RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onHover { hovering = $0 }
         .help(device.connected ? "Trascinalo sul cerchio per collegarlo" : "Non raggiungibile: accendi il Bluetooth sul dispositivo")
         // One element: the name, then the battery or why it can't be connected.
