@@ -1,25 +1,69 @@
 import Foundation
 
+/// A lock that a real-time thread can try without ever blocking: `os_unfair_lock` on Darwin (no allocation,
+/// priority-donating), NSLock elsewhere.
+final class RealtimeTryLock: @unchecked Sendable {
+    #if canImport(Darwin)
+    private let raw: UnsafeMutablePointer<os_unfair_lock>
+
+    init() {
+        raw = .allocate(capacity: 1)
+        raw.initialize(to: os_unfair_lock())
+    }
+
+    deinit {
+        raw.deinitialize(count: 1)
+        raw.deallocate()
+    }
+
+    func lock() { os_unfair_lock_lock(raw) }
+    func unlock() { os_unfair_lock_unlock(raw) }
+    func tryLock() -> Bool { os_unfair_lock_trylock(raw) }
+    #else
+    private let raw = NSLock()
+    func lock() { raw.lock() }
+    func unlock() { raw.unlock() }
+    func tryLock() -> Bool { raw.try() }
+    #endif
+}
+
 /// Bounded PCM ring (16 kHz mono Int16). Storage is preallocated so audio callbacks never allocate.
 /// Overflow drops the oldest samples; underflow returns fewer samples than requested.
+///
+/// The real-time audio thread reads with `tryRead`, which never waits: when another thread holds the ring
+/// (a 20 ms write, `clear`, a diagnostics read) it gets nil and plays silence for that buffer instead of
+/// blocking behind a lower-priority thread. Overflow moves the read position, so a lock-free
+/// single-producer ring would not fit; the critical sections are a few hundred sample copies.
 public final class PCMRing: @unchecked Sendable {
-    private var storage: [Int16]
+    private let storage: UnsafeMutablePointer<Int16>
     private var head = 0
     private var count = 0
     private var overflowedTotal = 0
     private var underflowedTotal = 0
-    private let lock = NSLock()
+    private var contendedTotal = 0
+    /// `tryRead` calls that found the ring busy and are not yet in `contendedTotal`. Only the reading thread
+    /// touches it; it is folded into the total under the lock by that thread's next read.
+    private var contendedSinceLastRead = 0
+    private let lock = RealtimeTryLock()
     public let capacity: Int
 
     public init(capacity: Int) {
         precondition(capacity > 0)
         self.capacity = capacity
-        storage = [Int16](repeating: 0, count: capacity)
+        storage = .allocate(capacity: capacity)
+        storage.initialize(repeating: 0, count: capacity)
+    }
+
+    deinit {
+        storage.deinitialize(count: capacity)
+        storage.deallocate()
     }
 
     public var available: Int { lock.lock(); defer { lock.unlock() }; return count }
     public var overflowed: Int { lock.lock(); defer { lock.unlock() }; return overflowedTotal }
     public var underflowed: Int { lock.lock(); defer { lock.unlock() }; return underflowedTotal }
+    /// `tryRead` calls that found the ring busy and returned nothing (counted from the reader's next read).
+    public var contended: Int { lock.lock(); defer { lock.unlock() }; return contendedTotal }
 
     public func write(_ samples: UnsafeBufferPointer<Int16>) {
         lock.lock(); defer { lock.unlock() }
@@ -46,10 +90,29 @@ public final class PCMRing: @unchecked Sendable {
 
     public func write(_ samples: [Int16]) { samples.withUnsafeBufferPointer { write($0) } }
 
-    /// Reads up to `output.count` samples and returns how many were delivered.
+    /// Reads up to `output.count` samples and returns how many were delivered. Blocks while another thread
+    /// holds the ring: not for the real-time audio thread, which uses `tryRead`.
     @discardableResult
     public func read(into output: UnsafeMutableBufferPointer<Int16>) -> Int {
         lock.lock(); defer { lock.unlock() }
+        return take(into: output)
+    }
+
+    /// For the real-time audio thread: like `read`, but returns nil at once, without waiting and without
+    /// touching the ring, when another thread holds it. Call it from one reading thread only.
+    public func tryRead(into output: UnsafeMutableBufferPointer<Int16>) -> Int? {
+        guard lock.tryLock() else {
+            contendedSinceLastRead &+= 1
+            return nil
+        }
+        defer { lock.unlock() }
+        contendedTotal += contendedSinceLastRead
+        contendedSinceLastRead = 0
+        return take(into: output)
+    }
+
+    /// Caller holds the lock.
+    private func take(into output: UnsafeMutableBufferPointer<Int16>) -> Int {
         let n = min(output.count, count)
         var index = head
         for i in 0..<n {
@@ -70,6 +133,12 @@ public final class PCMRing: @unchecked Sendable {
     }
 
     public func clear() { lock.lock(); head = 0; count = 0; lock.unlock() }
+
+    /// Tests hold the ring to see what the audio thread gets meanwhile.
+    func holdingLock<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock(); defer { lock.unlock() }
+        return try body()
+    }
 }
 
 /// Receive-side reordering buffer: one frame per packet, bounded, 16-bit sequence wrap aware.
