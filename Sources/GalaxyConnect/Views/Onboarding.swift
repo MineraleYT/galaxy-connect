@@ -120,22 +120,49 @@ struct OnboardingView: View {
 
 /// While the saved account is read at the first launch: whether the welcome is for
 /// this user is not known yet, so only its backdrop (macOS may be asking for the
-/// Keychain password meanwhile).
+/// Keychain password meanwhile). If it can't be read, why, with a retry; signing out is
+/// there too, so an item that never reads does not leave the window stuck here.
 struct OnboardingWaitingView: View {
+    @Environment(AppModel.self) private var model
+    @State private var confirmSignOut = false
+
     var body: some View {
         VStack(spacing: 10) {
-            ProgressView().controlSize(.small)
-            Text("Carico l'account…").font(.system(size: 13, weight: .medium))
-            Text("Se macOS chiede la password del Portachiavi, consenti l'accesso a Galaxy Connect.")
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.6))
-                .multilineTextAlignment(.center)
+            if case .unreadable(let error) = model.account {
+                Text("Non riesco a leggere l'account").font(.system(size: 13, weight: .medium))
+                Text(verbatim: error)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button("Esci dall'account…") { confirmSignOut = true }
+                        .buttonStyle(OnboardingButtonStyle(prominent: false))
+                    Button("Riprova") { model.retryRestore() }
+                        .buttonStyle(OnboardingButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                }
+                .padding(.top, 6)
+            } else {
+                ProgressView().controlSize(.small)
+                Text("Carico l'account…").font(.system(size: 13, weight: .medium))
+                Text("Se macOS chiede la password del Portachiavi, consenti l'accesso a Galaxy Connect.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .multilineTextAlignment(.center)
+            }
         }
+        .frame(maxWidth: 440)
         .foregroundStyle(.white)
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { OnboardingBackground() }
         .environment(\.colorScheme, .dark)
+        .confirmationDialog("Uscire dall'account Samsung?", isPresented: $confirmSignOut) {
+            Button("Esci", role: .destructive) { model.signOut() }
+        } message: {
+            Text("Galaxy Connect rimuove chiavi e token da questo Mac. Gli altri dispositivi non cambiano.")
+        }
     }
 }
 
@@ -284,6 +311,16 @@ private struct AccountStep: View {
                     .foregroundStyle(.white.opacity(0.75))
                     .padding(.top, 4)
                     .help("Potrai accedere più tardi in Generale.")
+            }
+        case .unreadable(let error):
+            VStack(spacing: 12) {
+                Button("Riprova") { model.retryRestore() }
+                    .buttonStyle(OnboardingButtonStyle())
+                Text(verbatim: error)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(red: 1, green: 0.5, blue: 0.48))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         case .signingIn(let text):
             HStack(spacing: 12) {

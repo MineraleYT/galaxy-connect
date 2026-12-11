@@ -37,6 +37,24 @@ struct GeneralPage: View {
                         Button("Accedi…") { model.signIn() }
                             .buttonStyle(PrimaryButtonStyle())
                     }
+                case .unreadable(let error):
+                    HStack(spacing: 14) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Non riesco a leggere l'account").font(.rowTitle).foregroundStyle(Theme.foreground)
+                            Text(verbatim: error).font(.rowDetail).foregroundStyle(Theme.mutedForeground)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: 10) {
+                            Button("Esci…") { confirmSignOut = true }
+                                .buttonStyle(OutlineButtonStyle())
+                            Button("Riprova") { model.retryRestore() }
+                                .buttonStyle(PrimaryButtonStyle())
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 52)
                 case .signingIn(let step):
                     SettingsRow(title: Text("Accesso in corso"), detail: Text(verbatim: step)) {
                         HStack(spacing: 10) {
@@ -772,6 +790,16 @@ struct NoDeviceView: View {
                 Label { Text("Carico l'account…") } icon: { ProgressView() }
             } description: {
                 Text("Se macOS chiede la password del Portachiavi, consenti l'accesso a Galaxy Connect.")
+            }
+            .frame(maxWidth: .infinity, minHeight: 320)
+        } else if case .unreadable(let error) = model.account {
+            ContentUnavailableView {
+                Label("Non riesco a leggere l'account", systemImage: "lock")
+            } description: {
+                Text(verbatim: error)
+            } actions: {
+                Button("Riprova") { model.retryRestore() }
+                    .buttonStyle(OutlineButtonStyle())
             }
             .frame(maxWidth: .infinity, minHeight: 320)
         } else {

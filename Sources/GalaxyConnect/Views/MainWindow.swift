@@ -35,12 +35,13 @@ struct MainWindow: View {
 
     /// The welcome screens, until Fine is pressed. People who were already signed in
     /// before they existed skip them; demo runs too, unless asked for. Until the saved
-    /// account is read it is not known which of the two to show, so neither shows.
+    /// account is read it is not known which of the two to show, so neither shows; the
+    /// same while it can't be read (the waiting screen then offers a retry).
     private var screen: Screen {
         if forcedOnboarding { return .onboarding }
         if onboardingDone || Self.isDemo { return .main }
         switch model.account {
-        case .loading: return .waiting
+        case .loading, .unreadable: return .waiting
         case .signedIn: return onboardingStarted ? .onboarding : .main
         case .signedOut, .signingIn: return .onboarding
         }

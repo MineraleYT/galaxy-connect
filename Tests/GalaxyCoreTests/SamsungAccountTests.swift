@@ -7,6 +7,13 @@ import Crypto
 import _CryptoExtras
 @testable import GalaxyCore
 
+/// A Keychain that is locked: every read fails.
+struct UnreadableStore: CredentialStore {
+    func load() throws -> SamsungCredentials? { throw GalaxyError.rejected("Portachiavi bloccato") }
+    func save(_ credentials: SamsungCredentials) throws {}
+    func delete() throws {}
+}
+
 final class MemoryStore: CredentialStore, @unchecked Sendable {
     private let lock = NSLock()
     private var value: SamsungCredentials?
@@ -138,7 +145,7 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
         #expect(saved.loginID == "me@example.com")
         #expect(saved.registrationID == "reg-42")
         #expect(saved.bluetoothAddress == mac.description)
-        #expect(await account.signedInLogin() == "me@example.com")
+        #expect(try await account.signedInLogin() == "me@example.com")
 
         // Refresh uses stored tokens and the existing certificate: no login, no new CSR.
         fake.lock.withLock { fake.log.removeAll() }
@@ -182,6 +189,16 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
         }
         await #expect(throws: GalaxyError.self) { try await account.refresh(bluetoothAddress: mac) }
         #expect(try store.load() == (signsInAgain ? newer : nil))
+    }
+
+    /// A store that can't be read (a locked Keychain, a cancelled password prompt) is not the
+    /// same as no saved account: the app must not show the user as signed out.
+    @Test func unreadableStoreIsNotSignedOut() async throws {
+        let account = SamsungAccount(http: FakeSamsung(mac: mac, phone: phone), store: UnreadableStore(), region: "IT")
+        await #expect(throws: GalaxyError.self) { try await account.signedInLogin() }
+
+        let empty = SamsungAccount(http: FakeSamsung(mac: mac, phone: phone), store: MemoryStore(), region: "IT")
+        #expect(try await empty.signedInLogin() == nil)
     }
 
     /// An OAuth error redirect carries escapes in its fragment: signing in
