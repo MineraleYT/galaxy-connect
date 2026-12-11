@@ -19,6 +19,35 @@ public struct RegistrarTiming: Sendable {
     public init() {}
 }
 
+/// Waits between attempts to register again after the connection was lost: 1, 2, 4… seconds up to `maximum`.
+/// A registration that had stayed up for `stableUptime` starts the sequence over, so a connection that keeps
+/// dropping right after registering does not reconnect in a tight loop.
+public struct ReconnectBackoff: Sendable {
+    public var initial: TimeInterval
+    public var maximum: TimeInterval
+    public var stableUptime: TimeInterval
+    /// Attempts made since the sequence last started over.
+    public private(set) var attempts = 0
+
+    public init(initial: TimeInterval = 1, maximum: TimeInterval = 30, stableUptime: TimeInterval = 60) {
+        self.initial = initial
+        self.maximum = max(initial, maximum)
+        self.stableUptime = stableUptime
+    }
+
+    /// The registration was lost after being up for `uptime` seconds.
+    public mutating func connectionLost(after uptime: TimeInterval) {
+        if uptime >= stableUptime { attempts = 0 }
+    }
+
+    /// How long to wait before the next attempt. Each call doubles the following wait, up to `maximum`.
+    public mutating func nextDelay() -> TimeInterval {
+        let delay = min(maximum, initial * pow(2, Double(min(attempts, 30))))
+        attempts += 1
+        return delay
+    }
+}
+
 /// Foreground SIP registration of this Mac's own CMC device identity over one persistent connection.
 /// Owns connect, unregister-then-register (as the stock client does), expiry refresh, CRLF keepalive and
 /// clean unregister. All traffic goes through `SIPDispatcher`, so server requests are never swallowed.
@@ -62,6 +91,8 @@ public struct RegistrarTiming: Sendable {
     public private(set) var serviceRoute: [String] = []
     public private(set) var publicGruu: String?
     public private(set) var registerCount = 0
+    /// The server of the last successful registration, where `reconnect` starts.
+    public private(set) var serverIndex = 0
     public private(set) var subscribeStatus: [String: Int] = [:]
     public private(set) var notifyCounts: [String: Int] = [:]
     /// State words only (trying, early, confirmed, terminated), for a ringing-phone indicator.
@@ -144,6 +175,7 @@ public struct RegistrarTiming: Sendable {
                 // A hang-up right after the 200 may have been handled before `registered` was set, and so
                 // ignored by `transportClosed`: treat it as a failed attempt, whatever order things ran in.
                 guard !dispatcher.closed else { throw GalaxyError.rejected("La connessione alle chiamate si è chiusa.") }
+                self.serverIndex = index
                 startKeepAlive()
                 startRefresh()
                 startSubscriptions()
@@ -155,6 +187,16 @@ public struct RegistrarTiming: Sendable {
             }
         }
         throw lastError
+    }
+
+    /// Registers again after `onClosed` reported a lost registration: a freshly validated token first (the one
+    /// from the first registration may have expired meanwhile), then the server that worked last, then the next.
+    /// A failed token refresh keeps the previous context: if it has expired the server refuses it with 403.
+    public func reconnect(status: (String) -> Void = { _ in }) async throws {
+        guard !registered else { return }
+        await teardownConnection() // normally done already by `transportClosed`; makes sure nothing is left
+        if let fresh = try? await contextProvider() { context = fresh }
+        try await connectAndRegister(serverIndex: context.servers.isEmpty ? 0 : serverIndex % context.servers.count, status: status)
     }
 
     private func open(_ server: String) async throws -> SIPTransport {
