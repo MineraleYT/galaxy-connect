@@ -170,17 +170,15 @@ final class MultiControlController {
                         self.session = session
                         self.perform(out)
                     } catch {
-                        self.state = .failed(String(describing: error))
+                        // The stream can't be trusted past a bad message: give the
+                        // mouse and keyboard back and close, as a dropped link does.
+                        Log.link.error("Multi Control: closing after a protocol error: \(String(describing: error), privacy: .public)")
+                        self.fail(String(describing: error))
                     }
                 }
                 connection.onClose = { [weak self, weak connection] reason in
                     guard let self, self.owns(connection) else { return }
-                    self.stopCapture()
-                    self.removeEdgeMonitor()
-                    self.endMedia()
-                    self.connection = nil
-                    self.session = nil
-                    self.state = .failed(reason)
+                    self.fail(reason)
                 }
                 self.connection = connection
                 connection.start()
@@ -195,6 +193,19 @@ final class MultiControlController {
     /// Whether `connection` is still the session's, not one replaced or closed since.
     private func owns(_ connection: FeatureConnection?) -> Bool {
         connection != nil && connection === self.connection
+    }
+
+    /// Ends the session on an error: input capture and the edge go away and the
+    /// connection is closed, so the Mac never keeps a hidden, frozen pointer.
+    private func fail(_ reason: String) {
+        stopCapture()
+        removeEdgeMonitor()
+        endMedia()
+        connection?.onClose = nil
+        connection?.close()
+        connection = nil
+        session = nil
+        state = .failed(reason)
     }
 
     private func endMedia() {
@@ -410,7 +421,15 @@ final class MultiControlController {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return false
         }
-        guard state == .controlling, let connection else { return false }
+        guard state == .controlling, let connection else {
+            // Capture outlived control (a path that changed the state without
+            // stopping it): let the input go rather than leave the pointer frozen.
+            if tap != nil {
+                Log.link.error("Multi Control: input still captured while not controlling, releasing it")
+                stopCapture()
+            }
+            return false
+        }
         if type != .mouseMoved && type != .leftMouseDragged && type != .rightMouseDragged && type != .otherMouseDragged {
             flushMoves()   // keep order: pending movement before clicks and keys
         }
