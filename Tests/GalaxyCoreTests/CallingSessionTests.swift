@@ -216,10 +216,16 @@ import Testing
         var moved = plan(remotePort: socketA.port &+ 1, out: keyB, in: keyA)
         moved.encoderMode = 2
         try b.update(moved)
-        try await Task.sleep(for: .milliseconds(600))
+        // Wait for the packets rather than a fixed time: a slow CI runner sends fewer per second.
+        var after = b.snapshot()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while after.received - before.received <= 15, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+            after = b.snapshot()
+        }
         a.stop()
         b.stop()
-        let after = b.snapshot()
+        after = b.snapshot()
         #expect(after.received - before.received > 15)
         #expect(after.rejected == 0)
     }
