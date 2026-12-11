@@ -109,6 +109,13 @@ public struct ReconnectBackoff: Sendable {
     static let maximumRingingLegs = 4
     /// Called when an incoming call arrives, changes state or ends.
     public var onIncomingCall: ((IncomingCall) -> Void)?
+    /// The call that has been ringing here the longest, to show once the one on screen is over. A call that ends
+    /// is no longer in `incomingCalls` when `onIncomingCall` reports it, so this never returns it. Nil once the
+    /// connection is closed: the dispatcher ends the calls one by one, and none of them can be answered any more.
+    public var nextRingingCall: IncomingCall? {
+        guard let dispatcher, !dispatcher.closed else { return nil }
+        return incomingCalls.first(where: \.isRinging)
+    }
     /// Incoming calls currently ringing on this Mac, as line entries.
     public var ringingCalls: [LineCall] {
         incomingCalls.filter(\.isRinging).map {
@@ -492,8 +499,10 @@ public struct ReconnectBackoff: Sendable {
     }
 
     private func teardownConnection() async {
-        for call in incomingCalls { call.transportLost() }
+        // Emptied first: a call that ends here must not hand over to another one that is about to end too.
+        let calls = incomingCalls
         incomingCalls = []
+        for call in calls { call.transportLost() }
         subscriptionTasks.values.forEach { $0.cancel() }
         subscriptionTasks = [:]
         subscriptions = [:]
@@ -519,9 +528,11 @@ public struct ReconnectBackoff: Sendable {
         refreshTask?.cancel()
         keepAliveTask?.cancel()
         subscriptionTasks.values.forEach { $0.cancel() }
-        // Ringing legs are declined (this leg only) and answered calls hung up before the unregister.
-        for call in incomingCalls { call.shutDown() }
+        // Ringing legs are declined (this leg only) and answered calls hung up before the unregister. The list is
+        // emptied first, so no call is reported as the next one to ring while all of them are ending.
+        let calls = incomingCalls
         incomingCalls = []
+        for call in calls { call.shutDown() }
         var code: Int?
         if registered, dispatcher != nil { code = (try? await send(expires: 0, timeout: 8))?.status }
         onClosed = nil
