@@ -5,6 +5,8 @@ import Foundation
 public protocol CallMediaControl: AnyObject {
     func start() throws
     func stop(closeSocket: Bool)
+    /// Applies a renegotiated plan to the running audio, keeping the SRTP context while the keys are the same.
+    func update(_ plan: CallMediaPlan) throws
     func setMuted(_ value: Bool)
     func setSendEnabled(_ value: Bool)
     func sendDTMF(_ digit: Character)

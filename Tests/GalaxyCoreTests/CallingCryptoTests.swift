@@ -35,6 +35,21 @@ import Testing
         #expect(throws: GalaxyError.self) { try peer.unprotect(tampered) }
     }
 
+    /// Why an UPDATE must not rebuild the inbound context: a new one assumes rollover counter 0, so a remote that
+    /// kept its own context past a sequence wrap is rejected for good, while the old context follows it.
+    @Test func freshReceiverRejectsAStreamPastItsFirstRollover() throws {
+        let sender = try SRTPSession(outboundKey: keyA, inboundKey: keyB, ssrc: 7, tagBytes: 10)
+        let receiver = try SRTPSession(outboundKey: keyB, inboundKey: keyA, ssrc: 8, tagBytes: 10)
+        func packet(_ sequence: UInt16) throws -> Data {
+            try sender.protect(RTPPacket(sequence: sequence, timestamp: UInt32(sequence) * 320, ssrc: 7, payload: Data(count: 20)).encoded())
+        }
+        for sequence: UInt16 in [65_534, 65_535, 0, 1] { _ = try receiver.unprotect(try packet(sequence)) }
+        let afterWrap = try packet(2) // rollover counter 1
+        let fresh = try SRTPSession(outboundKey: keyB, inboundKey: keyA, ssrc: 9, tagBytes: 10)
+        #expect(throws: GalaxyError.self) { try fresh.unprotect(afterWrap) }
+        #expect(try receiver.unprotect(afterWrap).count == 12 + 20)
+    }
+
     @Test func srtpRejectsWrongKeyAndBadParameters() throws {
         let ours = try SRTPSession(outboundKey: keyA, inboundKey: keyB, ssrc: 1, tagBytes: 10)
         let stranger = try SRTPSession(outboundKey: keyA, inboundKey: SDP.randomKey(), ssrc: 2, tagBytes: 10)

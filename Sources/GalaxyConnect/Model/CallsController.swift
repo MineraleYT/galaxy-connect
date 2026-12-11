@@ -416,9 +416,17 @@ final class CallsController {
         case .start(let plan):
             startMedia(plan)
         case .replace(let plan):
-            media?.stop(closeSocket: false)
-            media = nil
-            startMedia(plan)
+            guard let media else { startMedia(plan); return }
+            // Never a new session here: it would restart the inbound SRTP context at rollover counter 0.
+            do {
+                try media.update(plan)
+                media.setSendEnabled(plan.sendsAudio)
+                Log.calls.info("Call audio updated (mode \(plan.encoderMode, privacy: .public), \(plan.suite, privacy: .public))")
+            } catch {
+                callError = String(localized: "L'audio della chiamata non è partito: \(String(describing: error))")
+                Log.calls.error("Call audio update failed: \(LoggableError.describe(error), privacy: .public)")
+                call?.hangUp()
+            }
         case .sending(let value):
             media?.setSendEnabled(value)
             callRevision &+= 1
