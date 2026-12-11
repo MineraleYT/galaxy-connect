@@ -83,18 +83,18 @@ final class VirtualCamera: NSObject {
         OSSystemExtensionManager.shared.submitRequest(request)
     }
 
-    /// Picks the camera and watches whether apps use it. False when there is none.
+    /// Picks the camera, starts feeding it and watches whether apps use it.
+    /// False when there is none or its sink did not start; the next call tries again.
     func connect() -> Bool {
         if target != nil { return true }
         let candidates: [(Target, String)] = [(.galaxy, Self.deviceUID), (.obs, Self.obsDeviceUID)]
-        guard let (target, device) = candidates.lazy.compactMap({ t, uid in self.findDevice(uid: uid).map { (t, $0) } }).first,
-              let sink = sinkStream(of: device) else { return false }
-        self.target = target
-        self.device = device
-        self.sink = sink
-        Log.camera.info("Virtual camera: \(target.name, privacy: .public)")
         // Ours excludes the sink from 'srun'; OBS streams as long as Camera share is on.
-        startSink()
+        guard let target = candidates.first(where: { candidate, uid in
+            guard let device = findDevice(uid: uid), let sink = sinkStream(of: device) else { return false }
+            Log.camera.info("Virtual camera: \(candidate.name, privacy: .public)")
+            return startSink(sink, of: device)
+        })?.0 else { return false }
+        self.target = target
         poll = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkInUse() }
         }
@@ -136,22 +136,28 @@ final class VirtualCamera: NSObject {
         if let sample = fitter.restamp(lastImage) { enqueue(sample) }
     }
 
-    private func startSink() {
-        guard queue == nil else { return }
+    /// Opens the sink's buffer queue and starts the stream. On success the
+    /// camera keeps `device` and `sink`; on failure nothing is kept.
+    private func startSink(_ sink: CMIOStreamID, of device: CMIOObjectID) -> Bool {
+        guard queue == nil else { return true }
         var unmanaged: Unmanaged<CMSimpleQueue>?
         let status = CMIOStreamCopyBufferQueue(sink, { _, _, _ in }, nil, &unmanaged)
         guard status == noErr, let queue = unmanaged?.takeRetainedValue() else {
             Log.camera.error("Virtual camera: no sink queue (\(status, privacy: .public))")
-            return
+            return false
         }
-        guard CMIODeviceStartStream(device, sink) == noErr else {
-            Log.camera.error("Virtual camera: sink did not start")
-            return
+        let started = CMIODeviceStartStream(device, sink)
+        guard started == noErr else {
+            Log.camera.error("Virtual camera: sink did not start (\(started, privacy: .public))")
+            return false
         }
+        self.device = device
+        self.sink = sink
         self.queue = queue
         repeater = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.repeatLastFrame() }
         }
+        return true
     }
 
     private func stopSink() {
@@ -161,6 +167,8 @@ final class VirtualCamera: NSObject {
         lastImage = nil
         CMIODeviceStopStream(device, sink)
         queue = nil
+        device = 0
+        sink = 0
     }
 
     private func checkInUse() {
