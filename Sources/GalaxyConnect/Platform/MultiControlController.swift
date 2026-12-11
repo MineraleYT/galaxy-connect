@@ -448,10 +448,18 @@ final class MultiControlController {
             connection.send(MultiControlWire.key(scanCode: scan, down: down))
         case .flagsChanged:
             let code = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
-            guard let scan = ScanCodes.scanCode(forKeyCode: code) else { return true }
-            let down = !heldKeys.contains(scan)
-            if down { heldKeys.insert(scan) } else { heldKeys.remove(scan) }
-            connection.send(MultiControlWire.key(scanCode: scan, down: down))
+            guard let scan = ScanCodes.scanCode(forKeyCode: code),
+                  let change = ScanCodes.modifierChange(keyCode: code, flags: event.flags.rawValue) else { return true }
+            switch change {
+            case .tapped:
+                connection.send(MultiControlWire.key(scanCode: scan, down: true))
+                connection.send(MultiControlWire.key(scanCode: scan, down: false))
+            case .pressed:
+                if heldKeys.insert(scan).inserted { connection.send(MultiControlWire.key(scanCode: scan, down: true)) }
+            case .released:
+                // A key already held when control moved to the phone was never pressed there.
+                if heldKeys.remove(scan) != nil { connection.send(MultiControlWire.key(scanCode: scan, down: false)) }
+            }
         default:
             return false
         }
