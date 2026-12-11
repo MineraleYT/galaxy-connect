@@ -209,6 +209,33 @@ adb only as a fallback) and starts Second screen like the
 Mac's own switch. Features 7/8 are not declared: the switch changes the device's
 activation on Samsung's server, and this Mac enrolls only while calls are on.
 
+### Samsung TVs
+
+**Multi Control (untested).** According to Samsung's support pages, Multi Control
+works on 2024 TVs (DU7000 and up), on 2025 TVs (U8000F and up) and on Smart
+Monitors. It is turned on on the TV in Settings > All Settings > Connection >
+Multi Control. Every device needs the same Samsung account, the same Wi-Fi
+network and Bluetooth on. The TV is only ever the device being controlled: a
+Galaxy Book or a Smart Monitor drives it, a phone or a tablet never does. The
+Mac signs in as a PC (`deviceType` `pc`), the same role as a Galaxy Book, so
+it should be able to drive one. These TVs should then show in Devices, but
+nobody has tried one with this app yet. Open questions:
+- Is the TV in the certificate's device list (`CertificateBundle.devices`)?
+  If it is, it shows in Devices, because `DeviceInfo(peer:)` maps any unknown
+  `deviceType` to `.other`. The `Profile:` log line prints every peer's type.
+- How does the link to it work? Samsung requires the same Wi-Fi network for
+  TVs; phones and tablets need only Bluetooth.
+
+**Older TVs.** A 2020 Q80T (Tizen) has no Multi Control and is not in the
+account's device list: Devices shows only the phone and the tablet.
+
+**Smart View works only near the TV.** The phone offers Smart View (screen
+mirroring) to the 2020 TV only when it is close to it: the TV shows up in
+the pop-up for nearby devices and in the Smart View list. From another floor
+it disappears from both, even though the TV is still reachable on the
+network (the Mac finds it over AirPlay). This matches mirroring over Wi-Fi
+Direct, which no network setting extends.
+
 
 ### USB channel without adb (`conn_gadget`, Samsung "CSSVC")
 
