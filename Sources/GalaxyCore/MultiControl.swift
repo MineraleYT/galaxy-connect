@@ -212,6 +212,56 @@ public struct MultiControlSession: Sendable {
     }
 }
 
+/// The keys and mouse buttons pressed on the phone while it has the input, and
+/// where each press or release goes. A key or button already held on the Mac
+/// when control moved to the phone went down on the Mac, so its release goes
+/// back to the Mac rather than to a phone that never saw it go down.
+public struct MultiControlHeldInput: Sendable {
+    public enum Route: Equatable, Sendable {
+        /// Send it to the phone (and hold it back from the Mac).
+        case phone
+        /// Let the Mac have it.
+        case mac
+        /// Neither: hold it back from the Mac and send nothing.
+        case drop
+    }
+
+    /// macOS virtual key codes pressed while the phone had the input.
+    public private(set) var keys: Set<UInt16> = []
+    /// Mouse buttons (1 left, 2 right, 3 other) pressed while the phone had the input.
+    public private(set) var buttons: Set<UInt8> = []
+
+    public init() {}
+
+    /// A key going down or up. `autorepeat` is a repeat macOS generates while
+    /// the key stays down.
+    public mutating func key(_ code: UInt16, down: Bool, autorepeat: Bool = false) -> Route {
+        if down {
+            // Repeats of a key pressed on the Mac before crossing: the Mac must
+            // not type them, and the phone never had the key down.
+            if autorepeat && !keys.contains(code) { return .drop }
+            keys.insert(code)
+            return .phone
+        }
+        return keys.remove(code) != nil ? .phone : .mac
+    }
+
+    /// A mouse button going down or up.
+    public mutating func button(_ button: UInt8, down: Bool) -> Route {
+        if down {
+            buttons.insert(button)
+            return .phone
+        }
+        return buttons.remove(button) != nil ? .phone : .mac
+    }
+
+    /// Everything still held on the phone, forgotten: the caller sends the releases.
+    public mutating func releaseAll() -> (keys: Set<UInt16>, buttons: Set<UInt8>) {
+        defer { keys = []; buttons = [] }
+        return (keys, buttons)
+    }
+}
+
 /// macOS virtual key code -> Windows "Set 1" scan code (what the phone expects).
 public enum ScanCodes {
     public static let table: [UInt16: UInt16] = [
