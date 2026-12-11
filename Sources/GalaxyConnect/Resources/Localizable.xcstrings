@@ -261,6 +261,16 @@
         }
       }
     },
+    "Accesso al Bluetooth consentito." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth access allowed."
+          }
+        }
+      }
+    },
     "Accesso come" : {
       "localizations" : {
         "en" : {

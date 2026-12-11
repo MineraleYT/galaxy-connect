@@ -239,6 +239,10 @@ final class PhoneConnection {
             guard clipboardEnabled else { return }
             // Ask on Bluetooth, where the event came from: a Wi-Fi link may be dead without us knowing yet.
             perform((try? engine.observed(advertisement: context)) ?? [], via: .bluetooth)
+        case .unavailable(let reason):
+            // No retries: the transport waits for Bluetooth to become usable and goes on by itself.
+            teardown()
+            onState?(.waiting(reason))
         case .closed(let reason):
             teardown()
             transport = nil
