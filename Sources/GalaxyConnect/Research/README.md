@@ -87,7 +87,10 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 - `0306` Camera share entry: present on tablets too, but tablets are guests only
   (`CSServiceGuest`): they refuse app 6 with code 4, no host listener.
 - No battery attribute: the battery comes only from the Auto Hotspot status
-  reply, which Wi-Fi-only tablets never send.
+  reply, which Wi-Fi-only tablets never send. Phones send it only while
+  "Auto Hotspot" is on (`settings get secure wifi_ap_smart_tethering_settings`
+  is 1); they ignore the request otherwise, without an error. One UI turns the
+  setting off when airplane mode goes on and does not turn it back on after.
 
 ### Handoff (handler 3)
 

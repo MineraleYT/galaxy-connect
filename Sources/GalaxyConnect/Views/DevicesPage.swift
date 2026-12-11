@@ -774,6 +774,12 @@ private struct TrayItem: View {
             .foregroundStyle(.white.opacity(0.65))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text("Batteria \(battery)%"))
+        } else if device.showsAutoHotspotHint {
+            Image(systemName: "info.circle")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.65))
+                .help(Device.autoHotspotHint)
+                .accessibilityLabel(Text(Device.autoHotspotHint))
         }
     }
 
@@ -828,10 +834,21 @@ private struct DeviceSheet: View {
             .padding(24)
             .frame(width: 460)
             .background(Theme.ground)
-            .onAppear { model.refreshWebcam() }
-            // OBS's camera appears after its virtual camera was started once.
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.refreshWebcam() }
+            .onAppear {
+                model.refreshWebcam()
+                retryBattery(device)
+            }
+            // OBS's camera appears after its virtual camera was started once;
+            // the battery once Auto Hotspot is back on.
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                model.refreshWebcam()
+                retryBattery(device)
+            }
         }
+    }
+
+    private func retryBattery(_ device: Device) {
+        if device.batteryNeedsAutoHotspot { model.refreshBattery(device) }
     }
 
     private func header(_ device: Device) -> some View {
@@ -845,7 +862,11 @@ private struct DeviceSheet: View {
             HStack(spacing: 8) {
                 Text([device.model, status(device)].compactMap { $0 }.joined(separator: " · "))
                     .font(.rowDetail).foregroundStyle(Theme.mutedForeground)
-                if let battery = device.battery { BatteryLabel(percent: battery) }
+                if let battery = device.battery {
+                    BatteryLabel(percent: battery)
+                } else if device.showsAutoHotspotHint {
+                    AutoHotspotHintButton()
+                }
             }
         }
     }
@@ -995,6 +1016,37 @@ private struct DeviceSheet: View {
             }
         }
         return nil
+    }
+}
+
+/// The ⓘ shown instead of the battery when the phone needs Auto Hotspot: click (or hover) for how.
+private struct AutoHotspotHintButton: View {
+    @State private var shown = false
+
+    var body: some View {
+        Button { shown.toggle() } label: {
+            Image(systemName: "info.circle").font(.system(size: 12))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.mutedForeground)
+        .help(Device.autoHotspotHint)
+        .accessibilityLabel(Text(Device.autoHotspotHint))
+        .popover(isPresented: $shown, arrowEdge: .bottom) {
+            Text(Device.autoHotspotHint)
+                .font(.rowDetail)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 260)
+                .padding(12)
+        }
+    }
+}
+
+extension Device {
+    /// Wi-Fi-only tablets never answer the status request, whatever their settings.
+    var showsAutoHotspotHint: Bool { kind == .phone && connected && battery == nil && batteryNeedsAutoHotspot }
+
+    static var autoHotspotHint: String {
+        String(localized: "Per vedere la batteria attiva \"Hotspot automatico\" sul telefono: Impostazioni > Connessioni > Hotspot mobile e tethering > Hotspot mobile. La modalità aereo lo disattiva.")
     }
 }
 

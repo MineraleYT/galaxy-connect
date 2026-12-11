@@ -55,6 +55,9 @@ struct Device: Identifiable, Hashable {
     var model: String?
     var kind: Kind
     var battery: Int?
+    /// The device ignores the status request that carries the battery: phones answer
+    /// it only while "Auto Hotspot" is on (One UI turns it off with airplane mode).
+    var batteryNeedsAutoHotspot = false
     var connected: Bool
     var softwareVersion: String?
 
@@ -306,6 +309,11 @@ final class AppModel {
         batteryWarned.insert(id)
         Notifier.post(title: String(localized: "\(name): batteria al \(now)%"),
                       body: String(localized: "Mettilo in carica."))
+    }
+
+    /// Asks a connected device for its battery again, e.g. after Auto Hotspot was turned back on.
+    func refreshBattery(_ device: Device) {
+        liveConnection(device)?.1.requestStatus()
     }
 
     /// The device the menu bar and summaries lead with.
@@ -820,6 +828,7 @@ final class AppModel {
         connection.onBattery = { [weak self] battery in
             guard let self, let index = self.devices.firstIndex(where: { $0.id == id }) else { return }
             self.devices[index].battery = battery
+            self.devices[index].batteryNeedsAutoHotspot = battery == nil
             self.checkLowBattery(device.name, id: id, now: battery)
         }
         connection.onForeignLink = { [weak self] link, peer in
