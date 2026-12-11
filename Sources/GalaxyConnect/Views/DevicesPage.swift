@@ -721,19 +721,25 @@ struct WallpaperBackground: View {
         }.value
     }
 
-    /// Drawn into a 1×1 bitmap, the picture is averaged into a single pixel.
+    /// Every pixel of the (small) thumbnail counts: shrinking it to one pixel lets
+    /// Core Graphics sample just a few, and a dark patch could pass for the whole picture.
     nonisolated private static func averageLuminance(_ image: CGImage) -> Double {
-        var pixel = [UInt8](repeating: 0, count: 4)
-        let drawn = pixel.withUnsafeMutableBytes { bytes -> Bool in
-            guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                                          space: CGColorSpaceCreateDeviceRGB(),
+        let width = image.width, height = image.height
+        guard width > 0, height > 0 else { return 0.3 }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
                                           bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
-            context.interpolationQuality = .medium
-            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
         guard drawn else { return 0.3 }
-        return (0.2126 * Double(pixel[0]) + 0.7152 * Double(pixel[1]) + 0.0722 * Double(pixel[2])) / 255
+        var total = 0.0
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            total += 0.2126 * Double(pixels[index]) + 0.7152 * Double(pixels[index + 1]) + 0.0722 * Double(pixels[index + 2])
+        }
+        return total / Double(width * height) / 255
     }
 
     /// Most of macOS's own wallpapers (the default ones, the aerials) are `.madesktop`

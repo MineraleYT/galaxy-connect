@@ -29,37 +29,54 @@ struct MainWindow: View {
     private var minSidebarWidth: CGFloat { max(220, titleEnd + 20) }
     private var sidebarWidth: CGFloat { min(max(CGFloat(storedWidth), minSidebarWidth), Self.maxSidebarWidth) }
 
+    private static let isDemo = ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO"] == "1"
+
+    private enum Screen { case main, onboarding, waiting }
+
     /// The welcome screens, until Fine is pressed. People who were already signed in
-    /// before they existed skip them; demo runs too, unless asked for.
-    private var showsOnboarding: Bool {
-        if forcedOnboarding { return true }
-        if onboardingDone || ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO"] == "1" { return false }
+    /// before they existed skip them; demo runs too, unless asked for. Until the saved
+    /// account is read it is not known which of the two to show, so neither shows.
+    private var screen: Screen {
+        if forcedOnboarding { return .onboarding }
+        if onboardingDone || Self.isDemo { return .main }
         switch model.account {
-        case .loading, .signedIn: return onboardingStarted
-        case .signedOut, .signingIn: return true
+        case .loading: return .waiting
+        case .signedIn: return onboardingStarted ? .onboarding : .main
+        case .signedOut, .signingIn: return .onboarding
         }
     }
 
     var body: some View {
         Group {
-            if showsOnboarding {
-                OnboardingView {
+            switch screen {
+            case .onboarding:
+                OnboardingView(begin: {
+                    // Only once past the welcome: a launch that merely showed it (the Keychain
+                    // read failing once for a signed-in user) does not count as a start.
+                    if !forcedOnboarding { onboardingStarted = true }
+                }, finish: {
                     model.page = .devices
                     // A forced run (screenshots, UI work) leaves what was saved alone.
                     withAnimation(.easeInOut(duration: 0.35)) {
                         if forcedOnboarding { forcedOnboarding = false } else { onboardingDone = true }
                     }
-                }
+                })
                 .transition(.opacity)
-                .onAppear { if !forcedOnboarding { onboardingStarted = true } }
                 .ignoresSafeArea()
-            } else {
+            case .waiting:
+                OnboardingWaitingView()
+                    .transition(.opacity)
+                    .ignoresSafeArea()
+            case .main:
                 main
             }
         }
+        .animation(.easeInOut(duration: 0.3), value: screen)
         .background(WindowChrome(metrics: $titleBar))
         .onChange(of: model.account, initial: true) { _, account in
-            // Signed in from an earlier version: nothing to welcome them to.
+            // Signed in from an earlier version: nothing to welcome them to. Demo and
+            // forced runs have a made-up account and must not decide that.
+            guard !forcedOnboarding, !Self.isDemo else { return }
             if case .signedIn = account, !onboardingStarted { onboardingDone = true }
         }
     }

@@ -167,7 +167,7 @@ for screenshots and UI work. The screenshots above come from it.
 | `GALAXY_CONNECT_DEMO_SIDEBAR` | `0` hides the sidebar, `1` shows it |
 | `GALAXY_CONNECT_DEMO_DOCKED` | `1`: the tablet is connected with Multi Control on |
 | `GALAXY_CONNECT_DEMO_SHEET` | with `DOCKED=1`: `phone` or `1` (the tablet) opens that device's panel |
-| `GALAXY_CONNECT_WALLPAPER` | a picture's path to use instead of the desktop's behind the hub and the welcome screens, or `none` for the plain gradient |
+| `GALAXY_CONNECT_WALLPAPER` | a picture's path to use instead of the desktop's behind the Devices hub, or `none` for the plain gradient (the welcome screens have their own backdrop) |
 
 `GALAXY_CONNECT_ONBOARDING=1` shows the welcome screens for one run (with or without demo
 mode), without changing whether they were already finished.

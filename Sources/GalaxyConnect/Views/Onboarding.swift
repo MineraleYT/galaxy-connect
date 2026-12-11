@@ -9,6 +9,8 @@ struct OnboardingView: View {
     enum Step: Int, CaseIterable { case welcome, account, demo }
 
     @Environment(AppModel.self) private var model
+    /// The user moved past the welcome.
+    let begin: () -> Void
     let finish: () -> Void
     @State private var step: Step = .welcome
     @State private var connectedOnce = false
@@ -111,7 +113,29 @@ struct OnboardingView: View {
     }
 
     private func go(to next: Step) {
+        if next != .welcome { begin() }
         withAnimation(.easeInOut(duration: 0.3)) { step = next }
+    }
+}
+
+/// While the saved account is read at the first launch: whether the welcome is for
+/// this user is not known yet, so only its backdrop (macOS may be asking for the
+/// Keychain password meanwhile).
+struct OnboardingWaitingView: View {
+    var body: some View {
+        VStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text("Carico l'account…").font(.system(size: 13, weight: .medium))
+            Text("Se macOS chiede la password del Portachiavi, consenti l'accesso a Galaxy Connect.")
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.6))
+                .multilineTextAlignment(.center)
+        }
+        .foregroundStyle(.white)
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { OnboardingBackground() }
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -333,6 +357,9 @@ private struct DemoHub: View {
     @State private var bubbleChange = Date.distantPast
     @State private var message: String?
     @State private var messageVersion = 0
+    /// Bumped with every drop of a device on the orb, so a pretend connection from an
+    /// earlier drop does not finish a later one.
+    @State private var drops: [String: Int] = [:]
 
     static let orbSize: CGFloat = 88
     static let bubbleSize: CGFloat = orbSize * 2.8
@@ -496,9 +523,11 @@ private struct DemoHub: View {
             }
         }
         // A pretend connection: a moment of "connecting", then the flare as in the real hub.
+        let drop = (drops[device.id] ?? 0) + 1
+        drops[device.id] = drop
         Task {
             try? await Task.sleep(for: .seconds(1.3))
-            guard spots[device.id] != nil, connecting.contains(device.id) else { return }
+            guard drops[device.id] == drop, spots[device.id] != nil, connecting.contains(device.id) else { return }
             _ = withAnimation(.easeInOut(duration: 0.35)) { connecting.remove(device.id) }
             flare = .now
             show(String(localized: "Multi Control attivato"), for: 3)
@@ -510,6 +539,8 @@ private struct DemoHub: View {
         guard let drag, drag.id == device.id else { return }
         let inside = overBubble
         let at = offset(of: drag.location)
+        // Pulled out while still "connecting", it was never connected: no goal ticked.
+        let wasConnected = !connecting.contains(device.id)
         withAnimation(.spring(duration: 0.45, bounce: 0.25)) {
             if inside {
                 spots[device.id] = dock(freeAngle(near: angle(of: at), excluding: device.id))
@@ -521,7 +552,7 @@ private struct DemoHub: View {
         }
         guard !inside else { return }
         show(String(localized: "\(device.name) scollegato"), for: 3)
-        withAnimation { disconnectedOnce = true }
+        if wasConnected { withAnimation { disconnectedOnce = true } }
     }
 
     private func show(_ text: String?, for seconds: Double? = nil) {
