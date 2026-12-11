@@ -429,16 +429,15 @@ final class CallsController {
             guard let media else { startMedia(plan); return }
             // Never a new session here: it would restart the inbound SRTP context at rollover counter 0.
             do {
-                try media.update(plan)
-                media.setSendEnabled(plan.sendsAudio)
+                try media.update(plan) // the direction is part of the plan
                 Log.calls.info("Call audio updated (mode \(plan.encoderMode, privacy: .public), \(plan.suite, privacy: .public))")
             } catch {
                 callError = String(localized: "L'audio della chiamata non è partito: \(String(describing: error))")
                 Log.calls.error("Call audio update failed: \(LoggableError.describe(error), privacy: .public)")
                 call?.hangUp()
             }
-        case .sending(let value):
-            media?.setSendEnabled(value)
+        case .direction(let direction):
+            media?.setDirection(direction)
             callRevision &+= 1
         case .stop:
             endMedia()
@@ -451,7 +450,7 @@ final class CallsController {
             let session = try CallMedia.session(plan: plan, socket: socket, audio: CallAudioEngine(), queue: mediaQueue)
             session.setMuted(muted)
             try session.start()
-            session.setSendEnabled(plan.sendsAudio)
+            session.setSendEnabled(true) // answered: the plan's direction decides what flows, and re-INVITEs change it
             media = session
             Log.calls.info("Call audio started (mode \(plan.encoderMode, privacy: .public), \(plan.suite, privacy: .public))")
         } catch {

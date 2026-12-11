@@ -225,6 +225,35 @@ import Testing
         #expect(c.snapshot().received > 10 && c.snapshot().rejected == 0) // B's new outbound stream reaches C
     }
 
+    @Test func resumingAnInactiveCallStartsSendingAndPlaying() async throws {
+        let keyA = SDP.randomKey(), keyB = SDP.randomKey()
+        let socketA = try UDPSocket(queue: DispatchQueue(label: "a.socket"), bindAddress: "127.0.0.1")
+        let socketB = try UDPSocket(queue: DispatchQueue(label: "b.socket"), bindAddress: "127.0.0.1")
+        let audioA = MemoryAudio(), audioB = MemoryAudio()
+        let a = try CallMediaSession(plan: plan(remotePort: socketB.port, out: keyA, in: keyB), socket: socketA,
+                                     audio: audioA, queue: DispatchQueue(label: "a"))
+        // B answered a call offered inactive (on hold from the start).
+        let b = try CallMediaSession(plan: plan(remotePort: socketA.port, out: keyB, in: keyA, direction: "inactive"),
+                                     socket: socketB, audio: audioB, queue: DispatchQueue(label: "b"))
+        try a.start()
+        try b.start()
+        a.setSendEnabled(true)
+        b.setSendEnabled(true)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(b.snapshot().sent == 0 && b.snapshot().received == 0)
+        #expect(audioB.playback.available == 0)
+
+        b.setDirection("sendrecv") // re-INVITE resume
+        for frame in 0..<20 { audioA.capture.write(tone(frame: frame)) }
+        try await Task.sleep(for: .milliseconds(500))
+        a.stop()
+        b.stop()
+        #expect(b.snapshot().sent > 10)
+        #expect(b.snapshot().received > 10)
+        #expect(a.snapshot().received > 10 && a.snapshot().rejected == 0)
+        #expect(audioB.playback.available > 0)
+    }
+
     @Test func earlyKeepaliveSendsSilenceNotMicrophone() async throws {
         let keyA = SDP.randomKey(), keyB = SDP.randomKey()
         let socketA = try UDPSocket(queue: DispatchQueue(label: "a.socket"), bindAddress: "127.0.0.1")
