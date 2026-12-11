@@ -102,6 +102,9 @@ quit the app. To get betas as well, turn on **About > Receive beta versions**.
 - Your Samsung sign-in is kept in the macOS Keychain.
 - The app talks only to Samsung (sign-in and calls), to your own devices, and to GitHub to
   look for updates.
+- The link to your devices uses Samsung's own encryption, which has known weaknesses: on a
+  network you don't trust, someone watching it could work out what you type with Multi Control.
+  Details in the [protocol notes](Sources/GalaxyConnect/Research/README.md#security-limits-of-samsungs-protocol).
 
 ## For developers
 
