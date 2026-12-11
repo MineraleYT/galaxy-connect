@@ -47,32 +47,61 @@ final class ImageChannel {
         connections.values.filter(\.isMedia).forEach { $0.cancel() }
     }
 
+    /// The port of the image listener, started on first use. Callers that arrive while it is
+    /// starting wait for the same listener; a listener that failed is replaced on the next call.
     func port() async throws -> UInt16 {
-        if let port = listener?.port?.rawValue { return port }
+        try await startup.value { [weak self] in
+            guard let self else { throw CancellationError() }
+            return try await self.startListener()
+        }
+    }
+
+    private let startup = SharedStartup<UInt16>()
+
+    private func startListener() async throws -> UInt16 {
         let listener = try NWListener(using: .tcp, on: .any)
         self.listener = listener
         listener.newConnectionHandler = { [weak self] connection in
             MainActor.assumeIsolated { self?.accept(connection) }
         }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            // The handler runs on the main queue (see start(queue:)), so the flag is not shared across threads.
             let once = ResumeOnce(continuation)
-            listener.stateUpdateHandler = { state in
+            // Runs on the main queue (see start(queue:)).
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
                 switch state {
-                case .ready: once.resume(nil)
-                case .failed(let error): once.resume(error)
-                case .cancelled: once.resume(CancellationError())
-                default: break
+                case .ready:
+                    once.resume(nil)
+                case .failed(let error):
+                    once.resume(error)
+                    MainActor.assumeIsolated { if let listener { self?.ended(listener) } }
+                case .cancelled:
+                    once.resume(CancellationError())
+                    MainActor.assumeIsolated { if let listener { self?.ended(listener) } }
+                default:
+                    break
                 }
             }
             listener.start(queue: .main)
         }
-        guard let port = listener.port?.rawValue else { throw GalaxyError.rejected(String(localized: "Nessuna porta disponibile per le immagini.")) }
+        // Until the listener is ready its port reads 0; it may also have been stopped meanwhile.
+        guard self.listener === listener, case .ready = listener.state, let port = listener.port?.rawValue, port != 0 else {
+            ended(listener)
+            throw GalaxyError.rejected(String(localized: "Nessuna porta disponibile per le immagini."))
+        }
         Log.clipboard.info("Image listener on port \(port, privacy: .public)")
         return port
     }
 
+    /// The listener failed or was stopped: the next `port()` starts a new one.
+    private func ended(_ listener: NWListener) {
+        listener.cancel()
+        guard self.listener === listener else { return }
+        self.listener = nil
+        startup.reset()
+    }
+
     func stop() {
+        startup.reset()
         listener?.cancel()
         listener = nil
         connections.values.forEach { $0.cancel() }
@@ -142,12 +171,18 @@ private final class ImageConnection {
 
     func start() {
         connection.start(queue: .main)
-        deadline = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(60))
-            guard !Task.isCancelled else { return }
-            self?.fail(GalaxyError.rejected(String(localized: "Trasferimento dell'immagine scaduto.")))
-        }
+        // Anyone on the LAN can connect: a socket that doesn't authenticate soon gives its place back.
+        setDeadline(.seconds(InboundAdmission.handshakeTimeout), String(localized: "Il dispositivo non si è autenticato in tempo."))
         receive()
+    }
+
+    private func setDeadline(_ duration: Duration, _ reason: String) {
+        deadline?.cancel()
+        deadline = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            self?.fail(GalaxyError.rejected(reason))
+        }
     }
 
     func cancel() {
@@ -195,15 +230,7 @@ private final class ImageConnection {
             }
             switch purpose {
             case .clipboardImage(let sequence): download = ImageDownload(sequence: sequence)
-            case .remoteMedia:
-                media = RemoteMediaDownload()
-                // The user may still be taking the picture.
-                deadline?.cancel()
-                deadline = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(600))
-                    guard !Task.isCancelled else { return }
-                    self?.fail(GalaxyError.rejected(String(localized: "Foto non arrivata in tempo.")))
-                }
+            case .remoteMedia: media = RemoteMediaDownload()
             }
             send(reply.framed)
             stage = 1
@@ -211,6 +238,12 @@ private final class ImageConnection {
             key = try responder.confirm(CommandPacket(decoding: frame)).sessionKey
             stage = 2
             reader.maximumFrame = ProtoWire.maximumMessage
+            if media != nil {
+                // The user may still be taking the picture.
+                setDeadline(.seconds(600), String(localized: "Foto non arrivata in tempo."))
+            } else {
+                setDeadline(.seconds(60), String(localized: "Trasferimento dell'immagine scaduto."))
+            }
             try perform(download?.start() ?? [])
         default:
             if var media {

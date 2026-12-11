@@ -176,6 +176,8 @@ final class AppModel {
     private(set) var storageDeviceID: String?
     private(set) var multiControlDeviceID: String?
     var hotspot: HotspotState = .idle
+    /// The phone whose hotspot `hotspot` is about (asked, joining or joined).
+    private(set) var hotspotDeviceID: String?
     var remoteMedia: RemoteMediaState = .idle
     var storage: StorageShareController.State = .idle
     var multiControl: MultiControlController.State = .off
@@ -229,6 +231,13 @@ final class AppModel {
         case failed(String)
 
         var isJoined: Bool { if case .joined = self { true } else { false } }
+        /// Asked the phone, or joining its network.
+        var isBusy: Bool {
+            switch self {
+            case .requesting, .joining: true
+            case .idle, .joined, .failed: false
+            }
+        }
     }
 
     @ObservationIgnored private let samsung = SamsungAccount(http: URLSessionHTTPClient(), store: KeychainCredentialStore(),
@@ -294,7 +303,8 @@ final class AppModel {
 
     /// The device chosen in General for features that don't name one (nil: automatic).
     var defaultDeviceID: String? = UserDefaults.standard.string(forKey: Prefs.defaultDevice).flatMap { $0.isEmpty ? nil : $0 } {
-        didSet { UserDefaults.standard.set(defaultDeviceID ?? "", forKey: Prefs.defaultDevice) }
+        // Not in demo mode: a demo device saved here would replace the user's real choice.
+        didSet { if !isDemo { UserDefaults.standard.set(defaultDeviceID ?? "", forKey: Prefs.defaultDevice) } }
     }
 
     // MARK: Low battery
@@ -479,6 +489,8 @@ final class AppModel {
     /// The device panel switch: show and control what plays on the phone.
     func setPhoneMedia(_ on: Bool, for device: Device) {
         if on { phoneMediaDevices.insert(device.id) } else { phoneMediaDevices.remove(device.id) }
+        // Demo devices aren't real: saving them would replace the user's real list of phones.
+        guard !isDemo else { return }
         UserDefaults.standard.set(Array(phoneMediaDevices).sorted(), forKey: Prefs.phoneMedia)
         if !on, mediaKeysDeviceID == device.id { mediaKeys.disconnect(); mediaKeysDeviceID = nil }
         applyPhoneMedia()
@@ -730,6 +742,7 @@ final class AppModel {
     }
 
     func signIn() {
+        guard !isDemo else { return loadDemo() }
         guard signInTask == nil else { return }
         accountError = nil
         guard let address = MacBluetooth.address() else {
@@ -768,6 +781,7 @@ final class AppModel {
     }
 
     func signOut() {
+        guard !isDemo else { return signOutDemo() }
         signOuts += 1
         // Calls belong to the account: hang up and remove this Mac from the line
         // (the lease it holds still carries its own tokens, so this works after the Keychain is cleared).
@@ -784,6 +798,23 @@ final class AppModel {
         recentClips = []
         account = .signedOut
         applyPhoneMedia()
+    }
+
+    /// Demo mode: back to the signed-out window, and nothing else. The Keychain, the saved profile
+    /// and the calling registration belong to the real account on this Mac: never touched here.
+    private func signOutDemo() {
+        callsController.cancel() // pretends too in demo mode
+        multiControl = .off
+        multiControlDeviceID = nil
+        presentedDeviceID = nil
+        links = [:]
+        devices = []
+        recentClips = []
+        phoneMediaDevices = []
+        nowPlaying = [:]
+        phoneMediaState = [:]
+        accountError = nil
+        account = .signedOut
     }
 
     /// Ends Multi Control, Files, Camera share and media keys with every device not in `keep`.
@@ -871,7 +902,7 @@ final class AppModel {
             guard let self, let owner = self.connections[peer.description] else { link.close(); return }
             owner.adoptHandedOver(link)
         }
-        connection.onHotspot = { [weak self] credentials in self?.joinHotspot(credentials) }
+        connection.onHotspot = { [weak self] credentials in self?.joinHotspot(credentials, from: id) }
         let source = device.name
         connection.onRemoteMedia = { [weak self] update in self?.handleRemoteMedia(update, from: id, source: source) }
         connection.onImage = { [weak self] data, name in
@@ -1092,9 +1123,13 @@ final class AppModel {
 
     // MARK: Hotspot
 
-    func connectToHotspot() {
+    /// Asks `device` to turn its hotspot on; its credentials then arrive through `onHotspot`.
+    func connectToHotspot(on device: Device) {
         guard hotspot != .requesting else { return }
-        guard connection(kind: .phone)?.0.requestHotspot() == true else {
+        hotspotDeviceID = device.id
+        if isDemo { demoHotspot(on: device); return }
+        guard let (_, connection) = liveConnection(device), connection.requestHotspot() else {
+            hotspotTask.cancel()
             hotspot = .failed(String(localized: "Il telefono non è collegato."))
             return
         }
@@ -1106,7 +1141,17 @@ final class AppModel {
         }
     }
 
-    private func joinHotspot(_ credentials: AutoHotspot.Credentials) {
+    /// Leaves the phone's network (if the Mac is still on it) and forgets the request.
+    /// The phone turns its hotspot off by itself once nothing uses it.
+    func disconnectHotspot() {
+        hotspotTask.cancel()
+        if case .joined(let ssid) = hotspot, !isDemo { joiner.leave(ssid) }
+        hotspot = .idle
+        hotspotDeviceID = nil
+    }
+
+    private func joinHotspot(_ credentials: AutoHotspot.Credentials, from id: String) {
+        hotspotDeviceID = id
         guard credentials.usable, let ssid = credentials.ssid else {
             hotspotTask.cancel()
             hotspot = .failed(HotspotJoiner.failureText(credentials.mhsfailed_reason))
@@ -1145,6 +1190,19 @@ final class AppModel {
 
     private var isDemo: Bool { ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO"] == "1" }
 
+    /// Demo: pretend the phone turns its hotspot on and the Mac joins it.
+    private func demoHotspot(on device: Device) {
+        hotspot = .requesting
+        hotspotTask.run { [weak self] isCurrent in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, isCurrent() else { return }
+            self.hotspot = .joining(ssid: device.name)
+            try? await Task.sleep(for: .seconds(1.5))
+            guard isCurrent() else { return }
+            self.hotspot = .joined(ssid: device.name)
+        }
+    }
+
     /// Example data for screenshots and UI work only; enabled with GALAXY_CONNECT_DEMO=1.
     func loadDemo() {
         account = .signedIn(login: "esempio@galaxy.test")
@@ -1161,6 +1219,10 @@ final class AppModel {
             links["tab"] = .connected
             multiControlDeviceID = "tab"
             multiControl = .ready
+            if ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO_HOTSPOT"] == "1" {
+                hotspotDeviceID = "phone"
+                hotspot = .joined(ssid: devices[0].name)
+            }
             presentedDeviceID = switch ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO_SHEET"] {
             case "1": "tab"
             case "phone": "phone"

@@ -15,6 +15,37 @@ import Testing
         #expect(ring.read(4) == [7, 6, 5, 4])
     }
 
+    @Test func tryReadNeverWaitsForABusyRing() {
+        let ring = PCMRing(capacity: 8)
+        ring.write([1, 2, 3, 4])
+        var out = [Int16](repeating: 0, count: 3)
+        // Another thread holds the ring (a write, clear, diagnostics): the audio thread gets nothing, at once.
+        let busy = ring.holdingLock { out.withUnsafeMutableBufferPointer { ring.tryRead(into: $0) } }
+        #expect(busy == nil && ring.available == 4)
+        // The samples are still there for the next buffer, and the missed one is counted.
+        #expect(out.withUnsafeMutableBufferPointer { ring.tryRead(into: $0) } == 3 && out == [1, 2, 3])
+        #expect(ring.contended == 1 && ring.available == 1)
+    }
+
+    @Test func tryReadGetsWholeRunsAgainstAConcurrentWriter() async {
+        let ring = PCMRing(capacity: 4_096)
+        let writer = Task.detached {
+            for start in stride(from: 0, to: 100_000, by: 160) {
+                ring.write((start..<(start + 160)).map { Int16(truncatingIfNeeded: $0) })
+            }
+        }
+        var scratch = [Int16](repeating: 0, count: 256)
+        var reads = 0, torn = 0
+        while reads < 2_000 {
+            guard let got = scratch.withUnsafeMutableBufferPointer({ ring.tryRead(into: $0) }) else { continue }
+            reads += 1
+            // A read takes one contiguous run under the lock: each sample follows the one before it.
+            for i in stride(from: 1, to: got, by: 1) where scratch[i] != scratch[i - 1] &+ 1 { torn += 1 }
+        }
+        await writer.value
+        #expect(torn == 0)
+    }
+
     @Test func jitterReordersAndWaitsForPrefill() {
         var jitter = JitterBuffer(capacity: 10, prefill: 3)
         func frame(_ v: Int16) -> [Int16] { [v] }
@@ -223,6 +254,35 @@ import Testing
         c.stop()
         #expect(b.snapshot().received - before.received > 10)
         #expect(c.snapshot().received > 10 && c.snapshot().rejected == 0) // B's new outbound stream reaches C
+    }
+
+    @Test func resumingAnInactiveCallStartsSendingAndPlaying() async throws {
+        let keyA = SDP.randomKey(), keyB = SDP.randomKey()
+        let socketA = try UDPSocket(queue: DispatchQueue(label: "a.socket"), bindAddress: "127.0.0.1")
+        let socketB = try UDPSocket(queue: DispatchQueue(label: "b.socket"), bindAddress: "127.0.0.1")
+        let audioA = MemoryAudio(), audioB = MemoryAudio()
+        let a = try CallMediaSession(plan: plan(remotePort: socketB.port, out: keyA, in: keyB), socket: socketA,
+                                     audio: audioA, queue: DispatchQueue(label: "a"))
+        // B answered a call offered inactive (on hold from the start).
+        let b = try CallMediaSession(plan: plan(remotePort: socketA.port, out: keyB, in: keyA, direction: "inactive"),
+                                     socket: socketB, audio: audioB, queue: DispatchQueue(label: "b"))
+        try a.start()
+        try b.start()
+        a.setSendEnabled(true)
+        b.setSendEnabled(true)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(b.snapshot().sent == 0 && b.snapshot().received == 0)
+        #expect(audioB.playback.available == 0)
+
+        b.setDirection("sendrecv") // re-INVITE resume
+        for frame in 0..<20 { audioA.capture.write(tone(frame: frame)) }
+        try await Task.sleep(for: .milliseconds(500))
+        a.stop()
+        b.stop()
+        #expect(b.snapshot().sent > 10)
+        #expect(b.snapshot().received > 10)
+        #expect(a.snapshot().received > 10 && a.snapshot().rejected == 0)
+        #expect(audioB.playback.available > 0)
     }
 
     @Test func earlyKeepaliveSendsSilenceNotMicrophone() async throws {

@@ -14,6 +14,9 @@ final class BLETransport: NSObject {
         case frame(Data)
         /// A fresh account advertisement seen while connected (clipboard copy events).
         case advertisement(Data)
+        /// Bluetooth can't be used (access denied, or no suitable hardware). The transport
+        /// stays open and carries on by itself once it can: don't start over.
+        case unavailable(String)
         case closed(String)
     }
 
@@ -36,6 +39,8 @@ final class BLETransport: NSObject {
     /// Counts by the first 3 bytes after the company id (frame type, not identity).
     private var headers: [String: Int] = [:]
     private var statsTimer: Timer?
+    /// While access is denied: watches the authorization, which may not reach the delegate.
+    private var accessTimer: Timer?
 
     init(fingerprint: Data, target: BluetoothAddress?) {
         self.fingerprint = fingerprint
@@ -46,6 +51,11 @@ final class BLETransport: NSObject {
     func start() {
         dispatchPrecondition(condition: .onQueue(.main))
         manager = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionShowPowerAlertKey: true])
+        startStats()
+    }
+
+    private func startStats() {
+        guard statsTimer == nil else { return }
         statsTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
             guard let self, self.channel == nil else { return }
             let kinds = self.headers.sorted { $0.value > $1.value }.prefix(8).map { "\($0.key):\($0.value)" }.joined(separator: " ")
@@ -67,6 +77,8 @@ final class BLETransport: NSObject {
         closed = true
         statsTimer?.invalidate()
         statsTimer = nil
+        accessTimer?.invalidate()
+        accessTimer = nil
         Log.link.info("BLE closed: \(reason, privacy: .public)")
         if manager?.state == .poweredOn { manager?.stopScan() }
         if let channel {
@@ -116,8 +128,13 @@ extension BLETransport: CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         guard !closed else { return }
         Log.link.info("Bluetooth state \(central.state.rawValue, privacy: .public)")
+        if central.state != .unauthorized {
+            accessTimer?.invalidate()
+            accessTimer = nil
+        }
         switch central.state {
         case .poweredOn:
+            startStats()
             onEvent?(.state(String(localized: "Cerco il telefono…")))
             central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
         case .poweredOff:
@@ -125,11 +142,34 @@ extension BLETransport: CBCentralManagerDelegate {
             if peripheral != nil { close(String(localized: "Il Bluetooth è spento.")); return }
             onEvent?(.state(String(localized: "Il Bluetooth è spento.")))
         case .unauthorized:
-            close(String(localized: "Consenti il Bluetooth a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Bluetooth."))
+            unavailable(String(localized: "Consenti il Bluetooth a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Bluetooth."))
+            watchAccess()
         case .unsupported:
-            close(String(localized: "Questo Mac non supporta il Bluetooth necessario."))
+            unavailable(String(localized: "Questo Mac non supporta il Bluetooth necessario."))
         default:
             break
+        }
+    }
+
+    /// Bluetooth can't be used for now. A new manager would only report the same state, so this
+    /// one is kept: it tells the delegate when the state changes.
+    private func unavailable(_ reason: String) {
+        // A link that was up is gone: start over, and the new manager reports the same state.
+        if peripheral != nil { close(reason); return }
+        statsTimer?.invalidate()
+        statsTimer = nil
+        Log.link.info("Bluetooth unavailable: \(reason, privacy: .public)")
+        onEvent?(.unavailable(reason))
+    }
+
+    /// Once access is granted in System Settings, starts over with a new manager in case this
+    /// one never reports the change.
+    private func watchAccess() {
+        guard accessTimer == nil else { return }
+        accessTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            guard let self, CBManager.authorization == .allowedAlways, self.manager?.state == .unauthorized else { return }
+            Log.link.info("Bluetooth access granted, starting over")
+            self.close(String(localized: "Accesso al Bluetooth consentito."))
         }
     }
 

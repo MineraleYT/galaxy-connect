@@ -142,6 +142,45 @@ import Testing
         await registrar.stop()
     }
 
+    @Test func hangingUpBeforeTheAckSendsTheByeOnlyAfterIt() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        _ = try call.accept(localIP: "192.0.2.10", port: 50000)
+        call.hangUp()
+        #expect(call.state == .ending)
+        #expect(recorder.media.last == .stop) // the audio stops at once, the BYE waits
+        try await Task.sleep(nanoseconds: 100_000_000)
+        #expect(!server.sent.contains { $0.method == "BYE" }) // RFC 3261 15: no BYE before the ACK
+
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { server.sent.contains { $0.method == "BYE" } }
+        #expect(server.sent.filter { $0.method == "BYE" }.count == 1)
+        await waitFor { call.isOver }
+        #expect(call.state == .ended(.localHangup) && call.connectedAt == nil)
+        #expect(recorder.media.filter { $0 == .stop }.count == 1)
+        await registrar.stop()
+    }
+
+    @Test func cancelThatCrossesTheAnswerGets200AndNoEffect() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        _ = try call.accept(localIP: "192.0.2.10", port: 50000)
+        server.inject(try request("CANCEL", cseq: 10, toTag: "", branch: "a")) // same branch as the INVITE
+        await waitFor { !self.responses(server, "CANCEL").isEmpty }
+        #expect(responses(server, "CANCEL").map(\.status) == [200])
+        #expect(!responses(server, "INVITE").contains { $0.status == 487 })
+        #expect(call.state == .connecting)
+
+        server.inject(try request("CANCEL", cseq: 10, toTag: "", branch: "other")) // no such transaction
+        await waitFor { self.responses(server, "CANCEL").count == 2 }
+        #expect(responses(server, "CANCEL").map(\.status) == [200, 481])
+
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { call.state == .active }
+        #expect(call.state == .active && recorder.media.count == 1)
+        await registrar.stop()
+    }
+
     @Test func holdAndResumeMirrorTheDirectionWithTheSameKeys() async throws {
         let (server, registrar, recorder) = try await setUp()
         let (call, tag) = try await ringing(server, registrar)
@@ -154,17 +193,37 @@ import Testing
         let held = try #require(responses(server, "INVITE").last { $0.status == 200 && $0.cseq?.number == 11 })
         let heldSDP = try SDP.parse(try #require(held.bodyText))
         #expect(heldSDP.direction == "recvonly" && heldSDP.cryptos.first?.key == plan.outboundKey && heldSDP.sessionVersion == 2)
-        #expect(recorder.media.last == .sending(false))
+        #expect(recorder.media.last == .direction("recvonly"))
 
         server.inject(try request("INVITE", cseq: 12, toTag: tag, branch: "resume", body: offer()))
         await waitFor { !call.onHold }
-        #expect(recorder.media.last == .sending(true))
+        #expect(recorder.media.last == .direction("sendrecv"))
 
         // A changed key cannot be honored: 488, the call goes on.
         server.inject(try request("INVITE", cseq: 13, toTag: tag, branch: "rekey", body: offer(key: Data(repeating: 9, count: 30))))
         await waitFor { self.responses(server, "INVITE").contains { $0.cseq?.number == 13 } }
         #expect(responses(server, "INVITE").last { $0.cseq?.number == 13 }?.status == 488)
         #expect(call.state == .active)
+        await registrar.stop()
+    }
+
+    @Test func callAnsweredOnHoldResumesToSendAndReceive() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar, body: offer(direction: "inactive"))
+        let plan = try call.accept(localIP: "192.0.2.10", port: 50000)
+        #expect(plan.direction == "inactive" && !plan.sendsAudio && !plan.receivesAudio && call.onHold)
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { call.state == .active }
+
+        server.inject(try request("INVITE", cseq: 11, toTag: tag, branch: "resume", body: offer()))
+        await waitFor { recorder.media.count == 2 }
+        #expect(recorder.media.last == .direction("sendrecv"))
+        #expect(!call.onHold)
+
+        // A later UPDATE answers from the resumed direction, not the one of the initial answer.
+        server.inject(try request("UPDATE", cseq: 12, toTag: tag, branch: "upd", body: offer()))
+        await waitFor { !self.responses(server, "UPDATE").isEmpty }
+        #expect(recorder.media.count == 2) // same plan: nothing to replace
         await registrar.stop()
     }
 

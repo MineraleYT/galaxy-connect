@@ -21,7 +21,10 @@ extension AppModel {
         observe("storageStop") { model, _ in model.disconnectStorage() }
         observe("multiControl") { model, object in model.connectMultiControl(on: model.debugDevice(object)) }
         observe("multiControlStop") { model, _ in model.disconnectMultiControl() }
-        observe("hotspot") { model, _ in model.connectToHotspot() }
+        observe("hotspot") { model, _ in
+            if let phone = model.devices.first(where: { $0.kind == .phone && $0.connected }) { model.connectToHotspot(on: phone) }
+        }
+        observe("hotspotStop") { model, _ in model.disconnectHotspot() }
         // Object "<name>|<number>" (either may be empty): the incoming call pop-up, without a call.
         observe("callPopup") { model, object in
             let parts = (object ?? "Mario Rossi|+39 333 123 4567").split(separator: "|", omittingEmptySubsequences: false).map(String.init)

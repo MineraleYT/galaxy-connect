@@ -417,12 +417,15 @@ struct Orb: View {
     /// 0…1: how strongly it glows (a drag over the hub raises it).
     var glow: Double = 0.55
     var flare: Date = .distantPast
+    @Environment(\.ambientMotion) private var motion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motion.isPaused)) { context in
+            // With Reduce Motion the light stays put and flares are left out.
+            let still = motion == .reduced
+            let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
             let sinceFlare = context.date.timeIntervalSince(flare)
-            let burst = sinceFlare >= 0 && sinceFlare < 1.2 ? 1 - sinceFlare / 1.2 : 0
+            let burst = !still && sinceFlare >= 0 && sinceFlare < 1.2 ? 1 - sinceFlare / 1.2 : 0
             ZStack {
                 // Halo.
                 Circle()
@@ -600,9 +603,13 @@ struct Tether: Shape {
     }
 }
 
+/// Turns while a device connects. Being a progress indicator, it keeps turning with
+/// Reduce Motion on, like the system's spinner; it only stops while the window is hidden.
 struct ConnectingArc: View {
+    @Environment(\.ambientMotion) private var motion
+
     var body: some View {
-        TimelineView(.animation) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motion == .paused)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             Circle()
                 .trim(from: 0, to: 0.32)
@@ -628,6 +635,8 @@ struct ParticleField: View {
     var since: Date = .distantPast
     var flare: Date = .distantPast
 
+    @Environment(\.ambientMotion) private var motion
+
     private struct Particle { var angle, start, period, phase, size, twinkle: Double }
 
     private static let particles: [Particle] = {
@@ -644,13 +653,15 @@ struct ParticleField: View {
     }()
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motion.isPaused)) { context in
+            // With Reduce Motion the specks stand still, gather or spread at once, and don't flare.
+            let still = motion == .reduced
+            let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
             let sinceFlare = context.date.timeIntervalSince(flare)
-            let burst = sinceFlare >= 0 && sinceFlare < 1.5 ? 1 - sinceFlare / 1.5 : 0
+            let burst = !still && sinceFlare >= 0 && sinceFlare < 1.5 ? 1 - sinceFlare / 1.5 : 0
             Canvas { canvas, size in
                 let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                let step = min(1, max(0, context.date.timeIntervalSince(since) / 0.5))
+                let step = still ? 1 : min(1, max(0, context.date.timeIntervalSince(since) / 0.5))
                 let eased = step * step * (3 - 2 * step)
                 let gather = gathered ? eased : 1 - eased
                 let open = min(size.width, size.height * 1.6) * 0.5
@@ -1010,10 +1021,13 @@ private struct DeviceSheet: View {
                        isOn: cameraOn, extra: cameraExtra(cameraOn)) { on in
                 on ? model.startCameraShare(on: device) : model.stopCameraShare()
             }
+            // Only the phone the Mac asked: another phone's switch stays off.
+            let hotspotHere = model.hotspotDeviceID == device.id
             FeatureRow(symbol: "personalhotspot", title: "Hotspot", detail: "Usa la connessione di \(device.name), senza password",
-                       busy: model.hotspot == .requesting || { if case .joining = model.hotspot { true } else { false } }(),
-                       isOn: model.hotspot.isJoined) { on in
-                if on { model.connectToHotspot() }
+                       busy: hotspotHere && model.hotspot.isBusy,
+                       isOn: hotspotHere && model.hotspot.isJoined,
+                       enabled: hotspotHere || !model.hotspot.isBusy) { on in
+                on ? model.connectToHotspot(on: device) : model.disconnectHotspot()
             }
             let mediaOn = model.phoneMediaOn(device)
             FeatureRow(symbol: "music.note", title: "Controllo multimediale",
@@ -1107,7 +1121,7 @@ private struct DeviceSheet: View {
             default: break
             }
         }
-        if device.kind == .phone {
+        if model.hotspotDeviceID == device.id {
             switch model.hotspot {
             case .joined(let ssid): return (String(localized: "Collegato a \(ssid)."), false)
             case .failed(let reason): return (reason, true)
@@ -1214,23 +1228,6 @@ private struct FeatureRow: View {
 }
 
 // MARK: Shared pieces
-
-struct HotspotButton: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        switch model.hotspot {
-        case .requesting, .joining:
-            ProgressView().controlSize(.small)
-        case .joined:
-            Image(systemName: "checkmark").foregroundStyle(Theme.success)
-                .accessibilityLabel(Text("Collegato"))
-        default:
-            Button("Connetti") { model.connectToHotspot() }
-                .buttonStyle(OutlineButtonStyle())
-        }
-    }
-}
 
 /// Green when connected, amber while looking for the device, grey otherwise.
 struct StatusDot: View {

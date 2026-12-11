@@ -112,7 +112,7 @@ final class CallsController {
     /// Removes an enrollment left by a run that was interrupted. Does nothing without a journal entry.
     /// Runs in the background without touching `phase`: calls are off, and the switch must show that.
     func recoverLeftover() {
-        guard !isRunning, recovery == nil, (try? journal.load()) != nil else { return }
+        guard !isDemo, !isRunning, recovery == nil, (try? journal.load()) != nil else { return }
         recovery = Task {
             defer { recovery = nil }
             note(String(localized: "Rimuovo una registrazione rimasta da un'esecuzione precedente…"))
@@ -128,9 +128,21 @@ final class CallsController {
     }
 
     /// Turns calls off, or stops a running check. Hangs up and cleans up.
-    func cancel() { task?.cancel() }
+    func cancel() {
+        guard !isDemo else {
+            isOn = false
+            readySince = nil
+            return
+        }
+        task?.cancel()
+    }
 
     func turnOn() {
+        guard !isDemo else {
+            isOn = true
+            readySince = .now
+            return
+        }
         if Alert.saved == .notification { Notifier.requestPermission() }
         start()
     }
@@ -349,8 +361,13 @@ final class CallsController {
 
     func removeRecentCall(_ call: RecentCall) { recentCalls.removeAll { $0.id == call.id } }
 
+    /// Demo mode: the switch only pretends. Turning calls on, off or cleaning up never reaches
+    /// Samsung, so it can't remove this Mac from the real line or add it.
+    @ObservationIgnored private var isDemo = false
+
     /// Example state for screenshots only (GALAXY_CONNECT_DEMO=1); nothing is registered.
     func loadDemo() {
+        isDemo = true
         isOn = true
         readySince = .now.addingTimeInterval(-2 * 3600)
         recentCalls = [
@@ -429,16 +446,15 @@ final class CallsController {
             guard let media else { startMedia(plan); return }
             // Never a new session here: it would restart the inbound SRTP context at rollover counter 0.
             do {
-                try media.update(plan)
-                media.setSendEnabled(plan.sendsAudio)
+                try media.update(plan) // the direction is part of the plan
                 Log.calls.info("Call audio updated (mode \(plan.encoderMode, privacy: .public), \(plan.suite, privacy: .public))")
             } catch {
                 callError = String(localized: "L'audio della chiamata non è partito: \(String(describing: error))")
                 Log.calls.error("Call audio update failed: \(LoggableError.describe(error), privacy: .public)")
                 call?.hangUp()
             }
-        case .sending(let value):
-            media?.setSendEnabled(value)
+        case .direction(let direction):
+            media?.setDirection(direction)
             callRevision &+= 1
         case .stop:
             endMedia()
@@ -451,7 +467,7 @@ final class CallsController {
             let session = try CallMedia.session(plan: plan, socket: socket, audio: CallAudioEngine(), queue: mediaQueue)
             session.setMuted(muted)
             try session.start()
-            session.setSendEnabled(plan.sendsAudio)
+            session.setSendEnabled(true) // answered: the plan's direction decides what flows, and re-INVITEs change it
             media = session
             Log.calls.info("Call audio started (mode \(plan.encoderMode, privacy: .public), \(plan.suite, privacy: .public))")
         } catch {
