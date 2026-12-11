@@ -964,31 +964,52 @@ private struct DebugLogView: View {
         errorsOnly ? debug.entries.filter { $0.level >= .error } : debug.entries
     }
 
+    /// Which lines to show, and how many there are.
+    private var filter: some View {
+        HStack(spacing: 8) {
+            Picker("Livello", selection: $errorsOnly) {
+                Text("Tutto").tag(false)
+                Text("Solo errori").tag(true)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
+            Text("\(shown.count) righe")
+                .font(.rowDetail)
+                .foregroundStyle(Theme.mutedForeground)
+                .monospacedDigit()
+                .fixedSize()
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button("Copia") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(debug.text(minimum: errorsOnly ? .error : .info), forType: .string)
+        }
+        .buttonStyle(OutlineButtonStyle())
+        Button("Esporta…") { export() }
+            .buttonStyle(OutlineButtonStyle())
+        Button("Svuota") { debug.clear() }
+            .buttonStyle(OutlineButtonStyle())
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Picker("Livello", selection: $errorsOnly) {
-                    Text("Tutto").tag(false)
-                    Text("Solo errori").tag(true)
+            // One row when it fits; in a narrow window the buttons go on a second row
+            // instead of being cut short.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    filter
+                    Spacer()
+                    actions
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-                Text("\(shown.count) righe")
-                    .font(.rowDetail)
-                    .foregroundStyle(Theme.mutedForeground)
-                    .monospacedDigit()
-                Spacer()
-                Button("Copia") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(debug.text(minimum: errorsOnly ? .error : .info), forType: .string)
+                VStack(alignment: .leading, spacing: 8) {
+                    filter
+                    HStack(spacing: 8) { actions }
                 }
-                .buttonStyle(OutlineButtonStyle())
-                Button("Esporta…") { export() }
-                    .buttonStyle(OutlineButtonStyle())
-                Button("Svuota") { debug.clear() }
-                    .buttonStyle(OutlineButtonStyle())
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
 
