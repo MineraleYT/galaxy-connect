@@ -78,7 +78,7 @@ private struct ProgressLine: View {
             .frame(height: 3)
             Text(Self.time(duration)).frame(minWidth: 32, alignment: .trailing)
         }
-        .font(.system(size: 10)).monospacedDigit().foregroundStyle(Theme.faint)
+        .font(.system(size: 10)).monospacedDigit().foregroundStyle(Theme.mutedForeground)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(Self.time(position)) di \(Self.time(duration))"))
     }

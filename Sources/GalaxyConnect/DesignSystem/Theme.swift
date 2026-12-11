@@ -10,6 +10,8 @@ enum Theme {
     static let groupFill = dynamic(light: 0xFFFFFF, dark: 0x0E0E10, lightAlpha: 0.6, darkAlpha: 0.4)
     static let foreground = dynamic(light: 0x18181B, dark: 0xF1F3F7)
     static let mutedForeground = dynamic(light: 0x71717A, dark: 0xA1A1AA)
+    /// For decoration only (idle icons, chevrons, status dots): it is too light for
+    /// text, which uses `mutedForeground` to stay readable (WCAG 4.5:1).
     static let faint = dynamic(light: 0xA1A1AA, dark: 0x71717A)
     static let border = dynamic(light: 0xE4E4E7, dark: 0xFFFFFF, darkAlpha: 0.08)
     static let borderSoft = dynamic(light: 0xEFEFF1, dark: 0xFFFFFF, darkAlpha: 0.05)
