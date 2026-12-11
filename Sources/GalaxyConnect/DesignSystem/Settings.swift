@@ -212,6 +212,32 @@ struct IconButtonStyle: ButtonStyle {
     }
 }
 
+/// A copy button: after a click it shows a checkmark ("Copiato") for a moment, then
+/// goes back to "Copia". Another click restarts the wait, so each copy gets its feedback.
+struct CopyButton: View {
+    let help: LocalizedStringKey
+    let copy: () -> Void
+    @State private var copied = false
+    @State private var reset: Task<Void, Never>?
+
+    var body: some View {
+        Button {
+            copy()
+            copied = true
+            reset?.cancel()
+            reset = Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { return }
+                copied = false
+            }
+        } label: {
+            Label(copied ? "Copiato" : "Copia", systemImage: copied ? "checkmark" : "doc.on.doc")
+        }
+        .help(help)
+        .onDisappear { reset?.cancel() }
+    }
+}
+
 struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

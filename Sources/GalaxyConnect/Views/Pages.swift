@@ -323,7 +323,6 @@ private struct ClipHistoryRow: View {
     @Environment(AppModel.self) private var model
     let clip: ClipItem
     let now: Date
-    @State private var copied = false
 
     var body: some View {
         HStack(spacing: 14) {
@@ -341,13 +340,7 @@ private struct ClipHistoryRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
-                Button {
-                    model.copyAgain(clip)
-                    copied = true
-                } label: {
-                    Label(copied ? "Copiato" : "Copia", systemImage: copied ? "checkmark" : "doc.on.doc")
-                }
-                .help("Copia di nuovo negli appunti del Mac")
+                CopyButton(help: "Copia di nuovo negli appunti del Mac") { model.copyAgain(clip) }
                 share
                 Button {
                     withAnimation(.smooth(duration: 0.25)) { model.removeClip(clip) }
@@ -607,7 +600,6 @@ private struct RecentCallRow: View {
     let call: CallsController.RecentCall
     let now: Date
     let remove: () -> Void
-    @State private var copied = false
 
     var body: some View {
         HStack(spacing: 14) {
@@ -631,14 +623,10 @@ private struct RecentCallRow: View {
             // (also when a name is shown); a hidden number has nothing to copy.
             HStack(spacing: 6) {
                 if !call.number.isEmpty {
-                    Button {
+                    CopyButton(help: "Copia il numero") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(call.number, forType: .string)
-                        copied = true
-                    } label: {
-                        Label(copied ? "Copiato" : "Copia", systemImage: copied ? "checkmark" : "doc.on.doc")
                     }
-                    .help("Copia il numero")
                 }
                 Button(action: remove) {
                     Label("Elimina", systemImage: "trash")
