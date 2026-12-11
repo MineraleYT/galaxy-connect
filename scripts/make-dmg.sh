@@ -7,13 +7,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 APP="dist/Galaxy Connect.app"
 OUT="dist/GalaxyConnect.dmg"
-DMGBUILD_VERSION="2.0.0"
 [ -d "$APP" ] || { echo "Missing $APP: run scripts/build-app.sh first" >&2; exit 1; }
 
 VENV="$(mktemp -d)/venv"
 trap 'rm -rf "$(dirname "$VENV")"' EXIT
 python3 -m venv "$VENV"
-"$VENV/bin/pip" install --quiet --disable-pip-version-check "dmgbuild==$DMGBUILD_VERSION"
+# Exact versions and hashes: nothing else can be installed, and nothing is built from source.
+"$VENV/bin/pip" install --quiet --disable-pip-version-check --require-hashes --only-binary :all: \
+  -r scripts/dmgbuild-requirements.txt
 
 rm -f "$OUT"
 "$VENV/bin/dmgbuild" -s scripts/dmg-settings.py \
