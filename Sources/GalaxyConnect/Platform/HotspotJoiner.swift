@@ -49,6 +49,13 @@ final class HotspotJoiner: NSObject, CLLocationManagerDelegate {
         throw lastError
     }
 
+    /// Leaves `ssid` if this Mac is still on it; a network the user has since
+    /// switched to is left alone.
+    func leave(_ ssid: String) {
+        guard let interface = CWWiFiClient.shared().interface(), interface.ssid() == ssid else { return }
+        interface.disassociate()
+    }
+
     nonisolated private static func associate(interface: CWInterface, ssid: String, password: String) throws {
         if interface.ssid() == ssid { return }
         let networks = try interface.scanForNetworks(withSSID: Data(ssid.utf8))

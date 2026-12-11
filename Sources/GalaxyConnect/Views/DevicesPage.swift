@@ -1010,10 +1010,13 @@ private struct DeviceSheet: View {
                        isOn: cameraOn, extra: cameraExtra(cameraOn)) { on in
                 on ? model.startCameraShare(on: device) : model.stopCameraShare()
             }
+            // Only the phone the Mac asked: another phone's switch stays off.
+            let hotspotHere = model.hotspotDeviceID == device.id
             FeatureRow(symbol: "personalhotspot", title: "Hotspot", detail: "Usa la connessione di \(device.name), senza password",
-                       busy: model.hotspot == .requesting || { if case .joining = model.hotspot { true } else { false } }(),
-                       isOn: model.hotspot.isJoined) { on in
-                if on { model.connectToHotspot() }
+                       busy: hotspotHere && model.hotspot.isBusy,
+                       isOn: hotspotHere && model.hotspot.isJoined,
+                       enabled: hotspotHere || !model.hotspot.isBusy) { on in
+                on ? model.connectToHotspot(on: device) : model.disconnectHotspot()
             }
             let mediaOn = model.phoneMediaOn(device)
             FeatureRow(symbol: "music.note", title: "Controllo multimediale",
@@ -1107,7 +1110,7 @@ private struct DeviceSheet: View {
             default: break
             }
         }
-        if device.kind == .phone {
+        if model.hotspotDeviceID == device.id {
             switch model.hotspot {
             case .joined(let ssid): return (String(localized: "Collegato a \(ssid)."), false)
             case .failed(let reason): return (reason, true)
@@ -1214,23 +1217,6 @@ private struct FeatureRow: View {
 }
 
 // MARK: Shared pieces
-
-struct HotspotButton: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        switch model.hotspot {
-        case .requesting, .joining:
-            ProgressView().controlSize(.small)
-        case .joined:
-            Image(systemName: "checkmark").foregroundStyle(Theme.success)
-                .accessibilityLabel(Text("Collegato"))
-        default:
-            Button("Connetti") { model.connectToHotspot() }
-                .buttonStyle(OutlineButtonStyle())
-        }
-    }
-}
 
 /// Green when connected, amber while looking for the device, grey otherwise.
 struct StatusDot: View {

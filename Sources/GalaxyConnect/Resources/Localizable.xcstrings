@@ -53,24 +53,6 @@
     },
     "%lld righe" : {
       "localizations" : {
-        "it" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld riga"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld righe"
-                }
-              }
-            }
-          }
-        },
         "en" : {
           "variations" : {
             "plural" : {
@@ -84,6 +66,24 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%lld lines"
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld riga"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld righe"
                 }
               }
             }
@@ -1251,6 +1251,16 @@
         }
       }
     },
+    "Collegamento all'hotspot…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Joining Hotspot…"
+          }
+        }
+      }
+    },
     "Collegamento alla fotocamera… Se il telefono chiede il permesso, consentilo." : {
       "localizations" : {
         "en" : {
@@ -1271,16 +1281,6 @@
         }
       }
     },
-    "Collegato" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connected"
-          }
-        }
-      }
-    },
     "Collegato a %@." : {
       "localizations" : {
         "en" : {
@@ -1297,16 +1297,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Connected to this Mac."
-          }
-        }
-      }
-    },
-    "Collegato all'hotspot" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connected to the hotspot"
           }
         }
       }
@@ -4327,6 +4317,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ScreenCaptureKit didn't find the virtual display."
+          }
+        }
+      }
+    },
+    "Scollega dall'hotspot" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnect from Hotspot"
           }
         }
       }
