@@ -73,17 +73,26 @@ public final class PCMRing: @unchecked Sendable {
 }
 
 /// Receive-side reordering buffer: one frame per packet, bounded, 16-bit sequence wrap aware.
+///
+/// It follows one stream at a time. A new SSRC, a jump of more than `capacity * 4` either way, or more than
+/// `capacity` late packets in a row (the stream went on from a point behind the one being played) mean the
+/// sender restarted its numbering: the buffer starts over from that packet instead of waiting, possibly for
+/// minutes, for the new numbers to catch up with the old ones.
 public struct JitterBuffer {
     public let capacity: Int
     public let prefill: Int
     private var frames: [UInt16: [Int16]] = [:]
     private var next: UInt16?
+    private var ssrc: UInt32?
     private var started = false
     private var consecutiveUnderruns = 0
+    private var consecutiveLate = 0
     public private(set) var late = 0
     public private(set) var duplicates = 0
     public private(set) var lost = 0
     public private(set) var dropped = 0
+    /// Times the buffer started over on a new stream (new SSRC or sequence jump).
+    public private(set) var resyncs = 0
 
     public init(capacity: Int = 10, prefill: Int = 3) {
         self.capacity = capacity
@@ -92,16 +101,23 @@ public struct JitterBuffer {
 
     public var depth: Int { frames.count }
 
-    public mutating func push(sequence: UInt16, frame: [Int16]) {
+    /// `ssrc` is the RTP source of the packet; nil when unknown (it is then never treated as a new stream).
+    public mutating func push(sequence: UInt16, frame: [Int16], ssrc: UInt32? = nil) {
+        if let ssrc {
+            if let current = self.ssrc, current != ssrc, next != nil { resync(at: sequence) } // new source, new numbering
+            self.ssrc = ssrc
+        }
         guard let expected = next else { next = sequence; frames[sequence] = frame; return }
         let delta = Int(Int16(bitPattern: sequence &- expected))
-        if delta < 0 { late += 1; return }
-        if delta > capacity * 4 { // sender restarted or a long gap: resynchronize
-            frames = [:]
-            next = sequence
-            started = false
-            dropped += 1
+        if delta < 0 {
+            consecutiveLate += 1
+            // A packet a little behind is late and dropped; a stream that keeps coming from behind restarted.
+            guard delta < -capacity * 4 || consecutiveLate > capacity else { late += 1; return }
+            resync(at: sequence)
+        } else if delta > capacity * 4 { // sender restarted ahead, or a long gap
+            resync(at: sequence)
         }
+        consecutiveLate = 0
         if frames[sequence] != nil { duplicates += 1; return }
         frames[sequence] = frame
         while frames.count > capacity, var cursor = next { // bound the buffer: discard the oldest slot
@@ -109,6 +125,17 @@ public struct JitterBuffer {
             cursor &+= 1
             next = cursor
         }
+    }
+
+    /// Starts over at `sequence`: frames of the old numbering are discarded and the prefill is awaited again.
+    private mutating func resync(at sequence: UInt16) {
+        dropped += frames.count
+        frames = [:]
+        next = sequence
+        started = false
+        consecutiveUnderruns = 0
+        consecutiveLate = 0
+        resyncs += 1
     }
 
     /// Called every 20 ms. `(nil, true)` means a frame was lost and the caller should conceal it.

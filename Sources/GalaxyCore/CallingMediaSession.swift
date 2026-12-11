@@ -4,6 +4,8 @@ import Foundation
 public struct CallMediaStats: Equatable, Sendable {
     public var sent = 0, received = 0, rejected = 0, decodeErrors = 0
     public var lost = 0, late = 0, duplicates = 0
+    /// Times the remote restarted its stream (new SSRC or sequence) and playback followed it.
+    public var resyncs = 0
     public var encoded = 0, encodeFailures = 0, protectFailures = 0, sendFailures = 0
     public var latchedToSource = false
 }
@@ -80,7 +82,7 @@ public final class CallMediaSession: @unchecked Sendable {
             playTimer?.cancel()
             sendTimer = nil
             playTimer = nil
-            onLog?("media stop sent=\(stats.sent) received=\(stats.received) rejected=\(stats.rejected)")
+            onLog?("media stop sent=\(stats.sent) received=\(stats.received) rejected=\(stats.rejected) resyncs=\(stats.resyncs)")
         }
         audio.stop()
         if closeSocket { socket.close() } else { socket.stopReceiving() }
@@ -148,10 +150,11 @@ public final class CallMediaSession: @unchecked Sendable {
                 return
             }
             stats.received += 1
-            jitter.push(sequence: packet.sequence, frame: samples)
+            jitter.push(sequence: packet.sequence, frame: samples, ssrc: packet.ssrc)
             stats.lost = jitter.lost
             stats.late = jitter.late
             stats.duplicates = jitter.duplicates
+            stats.resyncs = jitter.resyncs
         }
     }
 
