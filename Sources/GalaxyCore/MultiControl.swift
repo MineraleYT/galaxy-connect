@@ -134,8 +134,8 @@ public struct MultiControlSession: Sendable {
                 let first = phoneID == nil
                 phoneID = id
                 phoneDisplay = (try? JSONSerialization.data(withJSONObject: phone)) ?? Data()
-                phoneSize = (max(1, (phone["RIGHT"] as? Int ?? 1080) - (phone["LEFT"] as? Int ?? 0)),
-                             max(1, (phone["BOTTOM"] as? Int ?? 2400) - (phone["TOP"] as? Int ?? 0)))
+                phoneSize = (Self.span(from: phone["LEFT"], to: phone["RIGHT"], default: 1080),
+                             Self.span(from: phone["TOP"], to: phone["BOTTOM"], default: 2400))
                 out += try layout()
                 if first { out.append(.phoneReady(width: phoneSize.width, height: phoneSize.height)) }
             }
@@ -147,7 +147,8 @@ public struct MultiControlSession: Sendable {
         case "FOCUS_DEVICE_CHANGED":
             // Focus changes share one sequence; the phone ignores a change whose
             // SEQ is not newer than the last one it saw (including its own).
-            if let seq = parameters["SEQ"] as? Int { sequence = max(sequence, seq) }
+            // Clamped like a Java int, so counting on from it can't overflow.
+            if let seq = parameters["SEQ"] as? Int { sequence = max(sequence, Int(Int32(clamping: seq))) }
             if parameters["TARGET"] as? String == ownID, controlling {
                 controlling = false
                 out.append(.focusReturned)
@@ -158,6 +159,18 @@ public struct MultiControlSession: Sendable {
             break
         }
         return out
+    }
+
+    /// Largest screen side, in pixels, taken from the phone. Real screens are far
+    /// smaller; the limit keeps the layout arithmetic away from overflow.
+    static let maxScreenSide = 16384
+
+    /// `to - from` for two edges of the phone's screen, kept in `1...maxScreenSide`.
+    /// The edges are clamped first, so even `Int.min` and `Int.max` can't overflow.
+    static func span(from: Any?, to: Any?, default fallback: Int) -> Int {
+        let limit = 1 << 32
+        func edge(_ value: Any?, _ fallback: Int) -> Int { min(max(value as? Int ?? fallback, -limit), limit) }
+        return min(max(edge(to, fallback) - edge(from, 0), 1), maxScreenSide)
     }
 
     /// Top-left corner of the phone screen in the shared layout.
@@ -183,7 +196,8 @@ public struct MultiControlSession: Sendable {
         // starts at x = hostWidth. Enter 2 px inside its left edge: its left
         // edge itself already counts as leaving the phone.
         let origin = phoneOrigin
-        let y = origin.y + Int(Double(max(0, phoneSize.height - 1)) * min(max(entry, 0), 1))
+        let fraction = entry.isFinite ? min(max(entry, 0), 1) : 0.5
+        let y = origin.y + Int(Double(max(0, phoneSize.height - 1)) * fraction)
         let x = origin.x + min(2, max(0, phoneSize.width - 1))
         return [.send(try MultiControlWire.message("FOCUS_DEVICE_CHANGED", ["TARGET": phoneID, "X": x, "Y": y, "SEQ": sequence], from: ownID))]
     }
