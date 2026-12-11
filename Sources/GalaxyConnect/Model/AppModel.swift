@@ -1140,8 +1140,11 @@ final class AppModel {
         song.status = .playing
         nowPlaying["phone"] = song
         phoneMediaState["phone"] = .ready
-        let demoImage = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)?.tiffRepresentation
-            .flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) } ?? Data()
+        // A colourful stand-in screenshot: a black symbol would vanish on the dark theme.
+        let demoImage = NSImage(size: NSSize(width: 160, height: 100), flipped: false) { rect in
+            NSGradient(colors: [.systemIndigo, .systemPurple, .systemOrange])?.draw(in: rect, angle: 35)
+            return true
+        }.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) } ?? Data()
         recentClips = [
             ClipItem(content: .text("ZX4-118-KQ", html: nil), source: "Galaxy S25 Ultra", receivedAt: .now.addingTimeInterval(-120)),
             ClipItem(content: .image(demoImage, name: "Screenshot 2026-12-06 17.41.png"), source: "Galaxy Tab S10", receivedAt: .now.addingTimeInterval(-840)),
