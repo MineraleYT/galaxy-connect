@@ -85,7 +85,8 @@ public struct CallerID: Equatable, Sendable {
     public enum MediaEvent: Equatable, Sendable {
         /// Start audio with this plan on the socket whose port was put in the answer.
         case start(CallMediaPlan)
-        /// The network renegotiated the media (UPDATE). Restart audio with the new plan, same socket.
+        /// The network renegotiated the media (UPDATE). Apply the new plan to the running audio, same socket:
+        /// the SRTP context must survive unless the keys changed (`CallMediaSession.update`).
         case replace(CallMediaPlan)
         /// Hold or resume: whether this Mac may send audio.
         case sending(Bool)

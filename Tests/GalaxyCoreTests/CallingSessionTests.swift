@@ -116,6 +116,67 @@ import Testing
         #expect(audioB.playback.available == 0)
     }
 
+    @Test func updateWithTheSameKeysKeepsReceivingPastARollover() async throws {
+        let keyA = SDP.randomKey(), keyB = SDP.randomKey()
+        let socketA = try UDPSocket(queue: DispatchQueue(label: "a.socket"), bindAddress: "127.0.0.1")
+        let socketB = try UDPSocket(queue: DispatchQueue(label: "b.socket"), bindAddress: "127.0.0.1")
+        let audioA = MemoryAudio(), audioB = MemoryAudio()
+        let a = try CallMediaSession(plan: plan(remotePort: socketB.port, out: keyA, in: keyB), socket: socketA,
+                                     audio: audioA, queue: DispatchQueue(label: "a"))
+        let b = try CallMediaSession(plan: plan(remotePort: socketA.port, out: keyB, in: keyA), socket: socketB,
+                                     audio: audioB, queue: DispatchQueue(label: "b"))
+        a.setSequence(65_520) // wraps after 16 packets: A's rollover counter becomes 1, as deep into a real call
+        try a.start()
+        try b.start()
+        a.setSendEnabled(true)
+        try await Task.sleep(for: .milliseconds(800))
+        let before = b.snapshot()
+        #expect(before.received > 20 && before.rejected == 0)
+
+        // The network moves the media anchor and changes the framing, with the same keys.
+        var moved = plan(remotePort: socketA.port &+ 1, out: keyB, in: keyA)
+        moved.encoderMode = 2
+        try b.update(moved)
+        try await Task.sleep(for: .milliseconds(600))
+        a.stop()
+        b.stop()
+        let after = b.snapshot()
+        #expect(after.received - before.received > 15)
+        #expect(after.rejected == 0)
+    }
+
+    @Test func updateWithNewKeysStartsNewStreams() async throws {
+        let keyA = SDP.randomKey(), keyB = SDP.randomKey(), keyC = SDP.randomKey()
+        let socketA = try UDPSocket(queue: DispatchQueue(label: "a.socket"), bindAddress: "127.0.0.1")
+        let socketB = try UDPSocket(queue: DispatchQueue(label: "b.socket"), bindAddress: "127.0.0.1")
+        let socketC = try UDPSocket(queue: DispatchQueue(label: "c.socket"), bindAddress: "127.0.0.1")
+        let audioA = MemoryAudio(), audioB = MemoryAudio(), audioC = MemoryAudio()
+        let a = try CallMediaSession(plan: plan(remotePort: socketB.port, out: keyA, in: keyB), socket: socketA,
+                                     audio: audioA, queue: DispatchQueue(label: "a"))
+        let b = try CallMediaSession(plan: plan(remotePort: socketA.port, out: keyB, in: keyA), socket: socketB,
+                                     audio: audioB, queue: DispatchQueue(label: "b"))
+        try a.start()
+        try b.start()
+        a.setSendEnabled(true)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(b.snapshot().received > 5)
+
+        // The remote re-keys and moves to C. B keeps its own outbound key, as an UPDATE answer does.
+        let c = try CallMediaSession(plan: plan(remotePort: socketB.port, out: keyC, in: keyB), socket: socketC,
+                                     audio: audioC, queue: DispatchQueue(label: "c"))
+        a.stop()
+        try b.update(plan(remotePort: socketC.port, out: keyB, in: keyC))
+        let before = b.snapshot()
+        try c.start()
+        c.setSendEnabled(true)
+        b.setSendEnabled(true)
+        try await Task.sleep(for: .milliseconds(500))
+        b.stop()
+        c.stop()
+        #expect(b.snapshot().received - before.received > 10)
+        #expect(c.snapshot().received > 10 && c.snapshot().rejected == 0) // B's new outbound stream reaches C
+    }
+
     @Test func earlyKeepaliveSendsSilenceNotMicrophone() async throws {
         let keyA = SDP.randomKey(), keyB = SDP.randomKey()
         let socketA = try UDPSocket(queue: DispatchQueue(label: "a.socket"), bindAddress: "127.0.0.1")
