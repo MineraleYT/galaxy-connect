@@ -688,8 +688,23 @@ final class AppModel {
     /// credentials and a profile again. Remove them, unless the user has signed in again since.
     private func discardRefresh() {
         guard account == .signedOut else { return }
-        try? ProfileStore.delete()
-        try? KeychainCredentialStore().delete()
+        removeSavedAccount()
+    }
+
+    /// Deletes the saved tokens and profile from the Keychain. Deleting an item another build
+    /// wrote fails unless the user let this build use it with "Consenti sempre" (see
+    /// `Keychain.store`): the tokens then stay, and the next launch would sign the user back in
+    /// without a word. Each item is tried, and a failure is shown with how to remove it by hand.
+    private func removeSavedAccount() {
+        var removed = true
+        for (name, delete) in [("credentials", KeychainCredentialStore().delete), ("profile", ProfileStore.delete)] {
+            do { try delete() } catch {
+                Log.account.error("Removing the saved \(name, privacy: .public) failed: \(LoggableError.describe(error), privacy: .public)")
+                removed = false
+            }
+        }
+        guard !removed else { return }
+        accountError = String(localized: "Non riesco a rimuovere i dati dell'account dal Portachiavi: al prossimo avvio Galaxy Connect potrebbe accedere di nuovo. Apri Accesso Portachiavi, cerca \(Keychain.service) ed elimina le voci trovate.")
     }
 
     func signIn() {
@@ -741,8 +756,7 @@ final class AppModel {
         links = [:]
         secondScreenController.stop()
         secondScreen = .off
-        try? ProfileStore.delete()
-        try? KeychainCredentialStore().delete()
+        removeSavedAccount()
         profile = nil
         devices = []
         recentClips = []
