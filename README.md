@@ -138,6 +138,11 @@ install system extensions:
 TEAM_ID=XXXXXXXXXX APP_PROFILE=path/to/app.provisionprofile bash scripts/build-app.sh
 ```
 
+`APP_PROFILE` must be a provisioning profile of that team with the System Extension
+capability; the script stops before building if it isn't. These builds use the hardened runtime.
+The extension takes the app's version, and macOS replaces an installed extension only with
+a different version: set `APP_VERSION` and `BUILD_NUMBER` (as releases do) to update it.
+
 ### Interface text
 
 The interface is written in Italian, the source language. English lives in
