@@ -15,6 +15,37 @@ import Testing
         #expect(ring.read(4) == [7, 6, 5, 4])
     }
 
+    @Test func tryReadNeverWaitsForABusyRing() {
+        let ring = PCMRing(capacity: 8)
+        ring.write([1, 2, 3, 4])
+        var out = [Int16](repeating: 0, count: 3)
+        // Another thread holds the ring (a write, clear, diagnostics): the audio thread gets nothing, at once.
+        let busy = ring.holdingLock { out.withUnsafeMutableBufferPointer { ring.tryRead(into: $0) } }
+        #expect(busy == nil && ring.available == 4)
+        // The samples are still there for the next buffer, and the missed one is counted.
+        #expect(out.withUnsafeMutableBufferPointer { ring.tryRead(into: $0) } == 3 && out == [1, 2, 3])
+        #expect(ring.contended == 1 && ring.available == 1)
+    }
+
+    @Test func tryReadGetsWholeRunsAgainstAConcurrentWriter() async {
+        let ring = PCMRing(capacity: 4_096)
+        let writer = Task.detached {
+            for start in stride(from: 0, to: 100_000, by: 160) {
+                ring.write((start..<(start + 160)).map { Int16(truncatingIfNeeded: $0) })
+            }
+        }
+        var scratch = [Int16](repeating: 0, count: 256)
+        var reads = 0, torn = 0
+        while reads < 2_000 {
+            guard let got = scratch.withUnsafeMutableBufferPointer({ ring.tryRead(into: $0) }) else { continue }
+            reads += 1
+            // A read takes one contiguous run under the lock: each sample follows the one before it.
+            for i in stride(from: 1, to: got, by: 1) where scratch[i] != scratch[i - 1] &+ 1 { torn += 1 }
+        }
+        await writer.value
+        #expect(torn == 0)
+    }
+
     @Test func jitterReordersAndWaitsForPrefill() {
         var jitter = JitterBuffer(capacity: 10, prefill: 3)
         func frame(_ v: Int16) -> [Int16] { [v] }

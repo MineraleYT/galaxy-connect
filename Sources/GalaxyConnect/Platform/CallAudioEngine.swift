@@ -58,7 +58,7 @@ final class CaptureConverter {
 /// - Microphone permission is requested only by `requestMicrophone()`, which the call controller
 ///   calls when a call starts, never at launch.
 /// - Capture converts the tapped PCM in memory; playback is an AVAudioSourceNode that only copies
-///   from a preallocated ring, so the audio thread never allocates.
+///   from a preallocated ring with a try-lock, so the audio thread never allocates or waits.
 /// - Route and configuration changes rebuild the engine.
 final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
     let capture = PCMRing(capacity: 8_000)   // 0.5 s
@@ -86,7 +86,7 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
 
     var diagnostics: String {
         counterLock.lock(); defer { counterLock.unlock() }
-        return "audio[vp=\(voiceProcessing) in=\(inputDescription) tapCalls=\(tapCalls) out16k=\(framesOut) convErr=\(convertErrors) capOverflow=\(capture.overflowed)]"
+        return "audio[vp=\(voiceProcessing) in=\(inputDescription) tapCalls=\(tapCalls) out16k=\(framesOut) convErr=\(convertErrors) capOverflow=\(capture.overflowed) playBusy=\(playback.contended)]"
     }
 
     func start() throws {
@@ -131,7 +131,9 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
             let buffers = UnsafeMutableAudioBufferListPointer(list)
             guard let out = buffers.first?.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
             let count = min(Int(frames), 8_192)
-            let got = ring.read(into: UnsafeMutableBufferPointer(start: scratch, count: count))
+            // Never wait on the render thread: a busy ring (media queue writing, stop, diagnostics) plays
+            // silence for this buffer, and the samples stay for the next one.
+            let got = ring.tryRead(into: UnsafeMutableBufferPointer(start: scratch, count: count)) ?? 0
             for i in 0..<got { out[i] = Float(scratch[i]) / 32_768 }
             for i in got..<Int(frames) { out[i] = 0 }
             return noErr
