@@ -1441,6 +1441,26 @@
         }
       }
     },
+    "Connessione non riuscita: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't connect: %@"
+          }
+        }
+      }
+    },
+    "Connessione persa, mi ricollego…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connection lost, reconnecting…"
+          }
+        }
+      }
+    },
     "Connesso" : {
       "localizations" : {
         "en" : {
@@ -1711,6 +1731,16 @@
         }
       }
     },
+    "Di nuovo connesso: le chiamate in arrivo squillano anche su questo Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected again: incoming calls ring on this Mac too."
+          }
+        }
+      }
+    },
     "Disattiva Multi Control" : {
       "localizations" : {
         "en" : {
@@ -1927,6 +1957,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Files in Finder"
+          }
+        }
+      }
+    },
+    "Finché non torna la connessione le chiamate non squillano qui. Il Mac riprova da solo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calls don't ring here until the connection is back. The Mac keeps trying on its own."
           }
         }
       }
@@ -3587,6 +3627,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Unknown number"
+          }
+        }
+      }
+    },
+    "Nuovo tentativo di connessione tra %lld s…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trying to connect again in %lld s…"
           }
         }
       }

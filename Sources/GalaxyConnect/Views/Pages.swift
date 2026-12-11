@@ -491,7 +491,7 @@ struct CallsPage: View {
                         }
                     }
                     if calls.isOn {
-                        CallsStatusRow(readySince: calls.readySince)
+                        CallsStatusRow(readySince: calls.readySince, reconnecting: calls.reconnecting)
                     }
                     SettingsRow("Avviso di chiamata in arrivo",
                                 detail: "Come il Mac ti mostra chi chiama. Il pop-up ha l'aspetto di una notifica, con Accetta e Rifiuta sempre visibili; nella notifica di sistema macOS li mette sotto Opzioni.") {
@@ -558,12 +558,19 @@ struct CallsPage: View {
     }
 }
 
-/// Whether calls already ring here, or this Mac is still registering with Samsung.
+/// Whether calls already ring here, or this Mac is still registering with Samsung (for the first time,
+/// or again after the connection dropped).
 private struct CallsStatusRow: View {
     let readySince: Date?
+    let reconnecting: Bool
 
     var body: some View {
-        if let readySince {
+        if reconnecting {
+            SettingsRow(title: "Connessione persa, mi ricollego…",
+                        detail: "Finché non torna la connessione le chiamate non squillano qui. Il Mac riprova da solo.") {
+                IconTile(systemName: "phone.connection")
+            } accessory: { ProgressView().controlSize(.small) }
+        } else if let readySince {
             SettingsRow(title: "Pronto a ricevere chiamate",
                         detail: LocalizedStringKey("Le chiamate in arrivo squillano anche qui · dalle \(readySince.formatted(date: .omitted, time: .shortened))")) {
                 IconTile(systemName: "checkmark")

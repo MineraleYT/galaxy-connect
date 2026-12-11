@@ -33,6 +33,8 @@ final class CallsController {
     private(set) var activity = ""
     /// Since when calls ring here (registered with Samsung), while on.
     private(set) var readySince: Date?
+    /// The connection to the calls server dropped while on and this Mac is registering again by itself.
+    private(set) var reconnecting = false
 
     /// A call that rang on this Mac, for the list on the Calls page.
     struct RecentCall: Identifiable {
@@ -180,6 +182,7 @@ final class CallsController {
         lineCalls = []
         activity = ""
         readySince = nil
+        reconnecting = false
         callError = nil
         let pendingRecovery = recovery
         task = Task {
@@ -201,6 +204,7 @@ final class CallsController {
             await Task { @MainActor in await self.cleanUp(context) }.value
             isOn = false
             readySince = nil
+            reconnecting = false
             lineCalls = []
             setCall(nil)
             endMedia()
@@ -236,7 +240,19 @@ final class CallsController {
             note(String(localized: "Registrazione SIP riuscita (scadenza \(registrar.expires) s, GRUU: \(registrar.publicGruu != nil ? "sì" : "no"))."))
             note(String(localized: "Pronto: le chiamate in arrivo squillano anche su questo Mac."))
             readySince = .now
-            while !Task.isCancelled, !connectionLost { try? await Task.sleep(nanoseconds: 300_000_000) }
+            var backoff = ReconnectBackoff()
+            // Calls stay on until turned off: a lost connection (sleep, a new network, a failed refresh or
+            // keepalive) is followed by a new registration, retried with a growing pause until it works.
+            while !Task.isCancelled {
+                while !Task.isCancelled, !connectionLost { try? await Task.sleep(nanoseconds: 300_000_000) }
+                guard !Task.isCancelled else { break }
+                backoff.connectionLost(after: readySince.map { Date.now.timeIntervalSince($0) } ?? 0)
+                readySince = nil
+                lineCalls = []
+                reconnecting = true
+                try await reconnect(registrar, backoff: &backoff)
+                reconnecting = false
+            }
             report(registrar)
             await Task { @MainActor in
                 let code = await registrar.stop()
@@ -248,6 +264,30 @@ final class CallsController {
         }
         registrar.onNotify = nil
         registrar.onIncomingCall = nil
+    }
+
+    /// Registers again after a lost connection, waiting longer after each failed attempt. Returns once
+    /// registered or when calls are turned off. A token the server still refuses after a refresh ends calls
+    /// with that error: retrying it would never work.
+    private func reconnect(_ registrar: SIPRegistrar, backoff: inout ReconnectBackoff) async throws {
+        while !Task.isCancelled {
+            let delay = backoff.nextDelay()
+            note(String(localized: "Nuovo tentativo di connessione tra \(Int(delay)) s…"))
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            connectionLost = false
+            do {
+                try await registrar.reconnect { [weak self] text in self?.note(text) }
+                note(String(localized: "Di nuovo connesso: le chiamate in arrivo squillano anche su questo Mac."))
+                readySince = .now
+                return
+            } catch SIPRegistrar.RegistrarError.tokenRejected {
+                throw SIPRegistrar.RegistrarError.tokenRejected
+            } catch {
+                Log.calls.error("Reconnect failed: \(LoggableError.describe(error), privacy: .public)")
+                note(String(localized: "Connessione non riuscita: \(String(describing: error))"))
+            }
+        }
     }
 
     // MARK: Incoming calls
@@ -466,6 +506,8 @@ final class CallsController {
 
     private func note(_ text: String) {
         lines.append(text)
+        // Calls can stay on for days, and offline every reconnect attempt adds a few lines.
+        if lines.count > 200 { lines.removeFirst(lines.count - 200) }
         Log.calls.info("\(text, privacy: .public)")
     }
 
