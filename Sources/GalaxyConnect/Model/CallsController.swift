@@ -112,7 +112,7 @@ final class CallsController {
     /// Removes an enrollment left by a run that was interrupted. Does nothing without a journal entry.
     /// Runs in the background without touching `phase`: calls are off, and the switch must show that.
     func recoverLeftover() {
-        guard !isRunning, recovery == nil, (try? journal.load()) != nil else { return }
+        guard !isDemo, !isRunning, recovery == nil, (try? journal.load()) != nil else { return }
         recovery = Task {
             defer { recovery = nil }
             note(String(localized: "Rimuovo una registrazione rimasta da un'esecuzione precedente…"))
@@ -128,9 +128,21 @@ final class CallsController {
     }
 
     /// Turns calls off, or stops a running check. Hangs up and cleans up.
-    func cancel() { task?.cancel() }
+    func cancel() {
+        guard !isDemo else {
+            isOn = false
+            readySince = nil
+            return
+        }
+        task?.cancel()
+    }
 
     func turnOn() {
+        guard !isDemo else {
+            isOn = true
+            readySince = .now
+            return
+        }
         if Alert.saved == .notification { Notifier.requestPermission() }
         start()
     }
@@ -349,8 +361,13 @@ final class CallsController {
 
     func removeRecentCall(_ call: RecentCall) { recentCalls.removeAll { $0.id == call.id } }
 
+    /// Demo mode: the switch only pretends. Turning calls on, off or cleaning up never reaches
+    /// Samsung, so it can't remove this Mac from the real line or add it.
+    @ObservationIgnored private var isDemo = false
+
     /// Example state for screenshots only (GALAXY_CONNECT_DEMO=1); nothing is registered.
     func loadDemo() {
+        isDemo = true
         isOn = true
         readySince = .now.addingTimeInterval(-2 * 3600)
         recentCalls = [
