@@ -143,6 +143,10 @@ final class AppModel {
     enum Account: Equatable {
         /// Reading the saved account from the Keychain at launch (macOS may be asking for the password).
         case loading
+        /// The saved account could not be read from the Keychain: it is locked, or the password
+        /// prompt was cancelled. Not signed out: the account is still there, and signing in again
+        /// may fail to replace another build's item. The text says why, for a retry.
+        case unreadable(String)
         case signedOut
         case signingIn(String)
         case signedIn(login: String)
@@ -657,7 +661,15 @@ final class AppModel {
         // Keychain reads run off the main thread: while macOS asks for the login password
         // (after a manual update of an ad-hoc signed build; the ones the app installs carry
         // the items over, see KeychainHandoff) the window stays usable.
-        guard let login = await samsung.signedInLogin() else {
+        let login: String?
+        do {
+            login = try await samsung.signedInLogin()
+        } catch {
+            Log.account.error("Reading the saved account failed: \(LoggableError.describe(error), privacy: .public)")
+            if account == .loading { account = .unreadable(String(describing: error)) }
+            return
+        }
+        guard let login else {
             if account == .loading { account = .signedOut }
             return
         }
@@ -679,6 +691,14 @@ final class AppModel {
             guard signOuts == self.signOuts else { return discardRefresh() }
             if profile == nil { accountError = String(describing: error) }
         }
+    }
+
+    /// Reads the saved account again after the Keychain could not be read (unlocked since, or the
+    /// password prompt cancelled by mistake).
+    func retryRestore() {
+        guard case .unreadable = account else { return }
+        account = .loading
+        Task { await restore() }
     }
 
     /// Bumped by `signOut()`, so a refresh that was in flight does not bring the account back.
@@ -712,7 +732,7 @@ final class AppModel {
                     } }
                 )
                 try ProfileStore.save(profile)
-                account = .signedIn(login: await samsung.signedInLogin() ?? "")
+                account = .signedIn(login: (try? await samsung.signedInLogin()) ?? "")
                 apply(profile)
             } catch is CancellationError {
                 Log.account.info("Sign-in cancelled")

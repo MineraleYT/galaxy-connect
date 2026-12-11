@@ -1851,6 +1851,16 @@
         }
       }
     },
+    "Esci dall'account…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign Out…"
+          }
+        }
+      }
+    },
     "Esci…" : {
       "localizations" : {
         "en" : {
@@ -2167,6 +2177,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Hotspot"
+          }
+        }
+      }
+    },
+    "I dati salvati nel Portachiavi non sono leggibili." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The data saved in the Keychain can't be read."
           }
         }
       }
@@ -3431,6 +3451,16 @@
         }
       }
     },
+    "Non riesco a leggere l'account" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't read the account"
+          }
+        }
+      }
+    },
     "Non riesco a rimuovere i dati dal Portachiavi (errore %d)." : {
       "localizations" : {
         "en" : {
@@ -4047,6 +4077,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Play"
+          }
+        }
+      }
+    },
+    "Riprova" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try Again"
           }
         }
       }

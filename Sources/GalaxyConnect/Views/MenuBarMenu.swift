@@ -6,11 +6,19 @@ struct MenuBarMenu: View {
     @Environment(AppModel.self) private var model
     @AppStorage(Prefs.clipboardHistory) private var history = 5
 
+    private var noDevice: LocalizedStringKey {
+        switch model.account {
+        case .loading: "Carico l'account…"
+        case .unreadable: "Non riesco a leggere l'account"
+        case .signedOut: "Accedi per collegare il telefono"
+        case .signingIn, .signedIn: "Nessun telefono"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if model.devices.isEmpty {
-                Text(model.account == .loading ? "Carico l'account…" : model.account == .signedOut ? "Accedi per collegare il telefono" : "Nessun telefono")
-                    .menuLabel()
+                Text(noDevice).menuLabel()
             } else {
                 Text("Dispositivi").menuLabel()
                 ForEach(model.devices) { device in

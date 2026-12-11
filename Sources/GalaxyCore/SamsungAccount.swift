@@ -86,7 +86,9 @@ public actor SamsungAccount {
         self.now = now
     }
 
-    public func signedInLogin() -> String? { (try? store.load())?.loginID }
+    /// The signed-in account's login, or nil when none is saved. Throws when the store can't be
+    /// read (a locked Keychain, a cancelled password prompt): that is not the same as signed out.
+    public func signedInLogin() throws -> String? { try store.load()?.loginID }
 
     /// Saves credentials renewed from the ones in the store. Each renewal waits for Samsung's
     /// servers, and the actor lets other calls run meanwhile: the user may sign out, or sign in

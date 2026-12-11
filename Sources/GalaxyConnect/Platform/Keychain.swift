@@ -17,7 +17,12 @@ struct KeychainItem<Value: Codable> {
         guard status == errSecSuccess, let data = result as? Data else {
             throw GalaxyError.rejected(String(localized: "Sblocca il Portachiavi per usare Galaxy Connect (errore \(status))."))
         }
-        return try JSONDecoder().decode(Value.self, from: data)
+        do {
+            return try JSONDecoder().decode(Value.self, from: data)
+        } catch {
+            Log.account.error("Keychain item \(account, privacy: .public) is unreadable: \(LoggableError.describe(error), privacy: .public)")
+            throw GalaxyError.rejected(String(localized: "I dati salvati nel Portachiavi non sono leggibili."))
+        }
     }
 
     func save(_ value: Value) throws {
