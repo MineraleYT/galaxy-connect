@@ -38,6 +38,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -137,6 +138,31 @@ jobs:
           name: release-dmg
           path: dist
 
+      # The app installs an update only with this signature (GalaxyCore UpdateSignature): Ed25519
+      # over "galaxy-connect-update\n<version>\n<sha256 of the dmg>\n", in base64. The private
+      # key is the UPDATE_SIGNING_KEY secret (PEM); its public half is built into the app and
+      # repeated here, so a secret that does not match the app fails the release instead of
+      # publishing updates nobody can install.
+      - name: Sign the disk image
+        env:
+          SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          PUBLIC_KEY: ZcslJopefju3A79/vcJDqkvOUR6VatM/sNmjjeqxlco=
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          if [ -z "$SIGNING_KEY" ]; then echo "::error::The UPDATE_SIGNING_KEY secret is not set"; exit 1; fi
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          (umask 077 && printf '%s\n' "$SIGNING_KEY" > "$work/key.pem")
+          if [ "$(openssl pkey -in "$work/key.pem" -pubout -outform DER | tail -c 32 | base64 -w0)" != "$PUBLIC_KEY" ]; then
+            echo "::error::UPDATE_SIGNING_KEY does not match the public key built into the app"; exit 1
+          fi
+          hash="$(sha256sum dist/GalaxyConnect.dmg | cut -d' ' -f1)"
+          printf 'galaxy-connect-update\n%s\n%s\n' "$VERSION" "$hash" > "$work/message"
+          openssl pkeyutl -sign -inkey "$work/key.pem" -rawin -in "$work/message" -out "$work/signature"
+          openssl pkey -in "$work/key.pem" -pubout -out "$work/public.pem"
+          openssl pkeyutl -verify -pubin -inkey "$work/public.pem" -rawin -in "$work/message" -sigfile "$work/signature"
+          base64 -w0 "$work/signature" > dist/GalaxyConnect.dmg.sig
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -144,7 +170,7 @@ jobs:
         run: |
           flags=(--generate-notes --title "Galaxy Connect $TAG" --target "$GITHUB_SHA")
           case "$TAG" in *-*) flags+=(--prerelease) ;; esac
-          gh release create "$TAG" dist/GalaxyConnect.dmg "${flags[@]}"
+          gh release create "$TAG" dist/GalaxyConnect.dmg dist/GalaxyConnect.dmg.sig "${flags[@]}"
 
       - name: Keep the newest 3 automatic betas
         if: github.ref == 'refs/heads/main'
