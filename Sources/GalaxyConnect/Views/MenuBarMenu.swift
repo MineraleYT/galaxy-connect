@@ -133,7 +133,7 @@ private struct MenuRowBody<Label: View>: View {
                 .foregroundStyle(Theme.foreground)
             Spacer(minLength: 8)
             if let shortcut {
-                Text(shortcut).font(.system(size: 11)).tracking(0.4).foregroundStyle(Theme.faint)
+                Text(shortcut).font(.system(size: 11)).tracking(0.4).foregroundStyle(Theme.mutedForeground)
             }
         }
         .padding(.horizontal, 8)
@@ -179,7 +179,7 @@ private struct ClipRow: View {
                 preview
                 VStack(alignment: .leading, spacing: 1) {
                     Text(clip.title).lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.foreground)
-                    Text(subtitle).font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.faint).lineLimit(1)
+                    Text(subtitle).font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.mutedForeground).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }

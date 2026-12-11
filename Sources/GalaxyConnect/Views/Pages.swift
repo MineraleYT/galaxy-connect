@@ -865,7 +865,7 @@ struct AboutPage: View {
             }
             Text("Galaxy Connect non è affiliato a Samsung. Galaxy è un marchio di Samsung Electronics.")
                 .font(.rowDetail)
-                .foregroundStyle(Theme.faint)
+                .foregroundStyle(Theme.mutedForeground)
                 .padding(.horizontal, 12)
         }
 
@@ -988,7 +988,7 @@ private struct DebugLogView: View {
                 .fixedSize()
                 Text("\(shown.count) righe")
                     .font(.rowDetail)
-                    .foregroundStyle(Theme.faint)
+                    .foregroundStyle(Theme.mutedForeground)
                     .monospacedDigit()
                 Spacer()
                 Button("Copia") {
@@ -1023,7 +1023,7 @@ private struct DebugLogView: View {
                 if shown.isEmpty {
                     Text(errorsOnly ? "Nessun errore." : "Ancora nessun messaggio.")
                         .font(.rowDetail)
-                        .foregroundStyle(Theme.faint)
+                        .foregroundStyle(Theme.mutedForeground)
                 }
             }
         }

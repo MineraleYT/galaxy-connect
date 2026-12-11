@@ -375,7 +375,7 @@ struct Sidebar: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Funzioni")
                     .font(.groupLabel)
-                    .foregroundStyle(Theme.faint)
+                    .foregroundStyle(Theme.mutedForeground)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                 ForEach(Page.features) { NavRow(page: $0, selection: $selection) }
@@ -398,7 +398,7 @@ private struct SidebarBadge: View {
     var body: some View {
         Text(text)
             .font(.system(size: 9.5, weight: .semibold))
-            .foregroundStyle(Theme.faint)
+            .foregroundStyle(Theme.mutedForeground)
             .padding(.horizontal, 5)
             .frame(height: 15)
             .background(Theme.rowSelected, in: Capsule())
