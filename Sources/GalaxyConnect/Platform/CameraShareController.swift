@@ -168,7 +168,7 @@ final class CameraShareController {
     private func play(host: String, port: UInt16) {
         teardownStream()
         do {
-            let stream = try CameraStream { [weak self] sample in
+            let stream = try CameraStream(phoneIP: host) { [weak self] sample in
                 // Handed straight to the main queue and never touched again here.
                 nonisolated(unsafe) let sample = sample
                 DispatchQueue.main.async {
@@ -357,6 +357,10 @@ final class CameraStream: @unchecked Sendable {
     private let decodeQueue = DispatchQueue(label: "io.github.mineraleyt.galaxyconnect.camera.decode", qos: .userInteractive)
     private let rtp: UDPSocket
     private let rtcp: UDPSocket
+    /// The only address RTP is taken from: the client port travels in clear in
+    /// the RTSP SETUP, so anyone on the network could otherwise feed the decoder.
+    private let phoneIP: String
+    private var foreignPackets = 0
     private let decoder: H264Decoder
     private var reorder = RTPReorderBuffer()
     private var depacketizer = H264Depacketizer()
@@ -377,7 +381,8 @@ final class CameraStream: @unchecked Sendable {
     private var keyframeRequests = 0
     private var recoveries: [Duration] = []
 
-    init(onFrame: @escaping @Sendable (CMSampleBuffer) -> Void) throws {
+    init(phoneIP: String, onFrame: @escaping @Sendable (CMSampleBuffer) -> Void) throws {
+        self.phoneIP = phoneIP
         rtp = try UDPSocket(queue: queue)
         rtcp = try UDPSocket(queue: queue)
         let granted = rtp.setReceiveBuffer(6 << 20)
@@ -390,7 +395,7 @@ final class CameraStream: @unchecked Sendable {
             guard let self else { return }
             self.queue.async { self.requestKeyframe() }
         }
-        rtp.startReceiving { [weak self] data, _, _ in self?.receive(data) }
+        rtp.startReceiving { [weak self] data, ip, _ in self?.receive(data, from: ip) }
         rtcp.startReceiving { _, _, _ in }
     }
 
@@ -402,7 +407,12 @@ final class CameraStream: @unchecked Sendable {
         }
     }
 
-    private func receive(_ data: Data) {
+    private func receive(_ data: Data, from ip: String) {
+        guard ip == phoneIP else {
+            foreignPackets += 1
+            if foreignPackets == 1 { Log.camera.info("Camera share: dropped RTP from another address") }
+            return
+        }
         guard let packet = try? RTPPacket(packet: data), packet.payloadType == payloadType else { return }
         packets += 1
         if packets == 1 { Log.camera.info("Camera share: first RTP packet") }
@@ -428,7 +438,7 @@ final class CameraStream: @unchecked Sendable {
             let recovery = recoveries.isEmpty ? "-" : recoveries.map { "\(Int($0 / .milliseconds(1)))" }.joined(separator: ",")
             recoveries = []
             let stats = decoder.stats
-            Log.camera.info("Camera share RX stats: \(self.packets, privacy: .public) packets, \(self.units, privacy: .public) frames, \(self.incomplete, privacy: .public) incomplete, \(self.keyframes, privacy: .public) keyframes, \(stats.decoded, privacy: .public) decoded, \(stats.skipped, privacy: .public) held back, \(stats.freezes, privacy: .public) freezes, \(self.keyframeRequests, privacy: .public) keyframe requests, recovery ms [\(recovery, privacy: .public)], \(self.reorder.reordered, privacy: .public) reordered, \(self.reorder.tooLate, privacy: .public) too late; last drop: \(self.depacketizer.lastDamage ?? "-", privacy: .public)")
+            Log.camera.info("Camera share RX stats: \(self.packets, privacy: .public) packets, \(self.units, privacy: .public) frames, \(self.incomplete, privacy: .public) incomplete, \(self.keyframes, privacy: .public) keyframes, \(stats.decoded, privacy: .public) decoded, \(stats.skipped, privacy: .public) held back, \(stats.freezes, privacy: .public) freezes, \(self.keyframeRequests, privacy: .public) keyframe requests, recovery ms [\(recovery, privacy: .public)], \(self.reorder.reordered, privacy: .public) reordered, \(self.reorder.tooLate, privacy: .public) too late, \(self.foreignPackets, privacy: .public) from other addresses; last drop: \(self.depacketizer.lastDamage ?? "-", privacy: .public)")
         }
     }
 
