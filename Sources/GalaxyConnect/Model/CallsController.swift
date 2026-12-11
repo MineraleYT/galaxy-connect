@@ -304,8 +304,9 @@ final class CallsController {
         isOn = true
         readySince = .now.addingTimeInterval(-2 * 3600)
         recentCalls = [
-            RecentCall(caller: "Mamma (+39 333 111 2222)", number: "+39 333 111 2222", endedAt: .now.addingTimeInterval(-25 * 60), duration: 192),
-            RecentCall(caller: "+39 333 000 0000", number: "+39 333 000 0000", endedAt: .now.addingTimeInterval(-3 * 3600), duration: nil),
+            // Made-up caller and fictional 555 numbers, neutral in every language.
+            RecentCall(caller: "Alex Morgan (+1 202 555 0143)", number: "+1 202 555 0143", endedAt: .now.addingTimeInterval(-25 * 60), duration: 192),
+            RecentCall(caller: "+1 202 555 0178", number: "+1 202 555 0178", endedAt: .now.addingTimeInterval(-3 * 3600), duration: nil),
         ]
     }
 

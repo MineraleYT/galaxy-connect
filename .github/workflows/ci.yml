@@ -1,9 +1,12 @@
 name: CI
 
+# Changes that touch only documentation (README, docs/, notes) skip the build and tests.
 on:
   push:
     branches: [main, dev]
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   workflow_dispatch:
 
 permissions:
