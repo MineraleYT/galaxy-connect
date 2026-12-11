@@ -25,7 +25,7 @@ final class BLETransport: NSObject {
     private var peripheral: CBPeripheral?
     private var channel: CBL2CAPChannel?
     private var psm: CBL2CAPPSM = 0
-    private var reader = FrameReader()
+    private var reader = FrameReader(maximumFrame: FrameReader.handshakeLimit)
     private var outgoing = Data()
     private var closed = false
     // Scan counters for diagnostics (no payloads, no addresses).
@@ -52,6 +52,9 @@ final class BLETransport: NSObject {
             Log.link.info("Scan: samsung=\(self.seenSamsung, privacy: .public) mcf=\(self.seenMCF, privacy: .public) account=\(self.matchedAccount, privacy: .public) target=\(self.matchedTarget, privacy: .public) headers=\(kinds, privacy: .public)")
         }
     }
+
+    /// The phone has authenticated: from now on it may send frames of any allowed size.
+    func authenticated() { reader.maximumFrame = ProtoWire.maximumMessage }
 
     func send(_ data: Data) {
         guard !closed, channel != nil else { return }

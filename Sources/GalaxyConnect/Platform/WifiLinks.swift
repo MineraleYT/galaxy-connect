@@ -25,7 +25,7 @@ final class FramedSocket {
     var onClose: ((String) -> Void)?
 
     private let connection: NWConnection
-    private var reader = FrameReader()
+    private var reader = FrameReader(maximumFrame: FrameReader.handshakeLimit)
     private var closed = false
 
     init(connection: NWConnection) { self.connection = connection }
@@ -50,6 +50,9 @@ final class FramedSocket {
         connection.start(queue: .main)
         receive()
     }
+
+    /// The peer has authenticated: from now on it may send frames of any allowed size.
+    func authenticated() { reader.maximumFrame = ProtoWire.maximumMessage }
 
     func send(_ message: Data) {
         guard !closed else { return }
@@ -187,6 +190,7 @@ final class CommandLink {
 
     private func becomeReady(_ result: Handshake.Result) {
         session = CommandSession(result: result, revision: profile.revision)
+        socket.authenticated()
         peer = result.peer.address
         ready = true
         // The phone drops an idle link after ~25 s.

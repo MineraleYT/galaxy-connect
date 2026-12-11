@@ -259,6 +259,7 @@ final class PhoneConnection {
             let (confirmation, result) = try initiator.finish(packet)
             Log.link.info("Handshake complete")
             transport?.send(confirmation.framed)
+            transport?.authenticated()
             self.initiator = nil
             linkWatchdog?.cancel()
             linkWatchdog = nil
