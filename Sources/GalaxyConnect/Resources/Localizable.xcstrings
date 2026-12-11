@@ -3471,6 +3471,16 @@
         }
       }
     },
+    "Non riesco a rimuovere i dati dell'account dal Portachiavi: al prossimo avvio Galaxy Connect potrebbe accedere di nuovo. Apri Accesso Portachiavi, cerca %@ ed elimina le voci trovate." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't remove the account data from the Keychain: Galaxy Connect may sign you back in the next time it opens. Open Keychain Access, search for %@ and delete the items it finds."
+          }
+        }
+      }
+    },
     "Non riesco a salvare nel Portachiavi (errore %d)." : {
       "localizations" : {
         "en" : {
