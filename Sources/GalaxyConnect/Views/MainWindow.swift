@@ -73,6 +73,8 @@ struct MainWindow: View {
             }
         }
         .animation(.easeInOut(duration: 0.3), value: screen)
+        // The hub's and the welcome screens' animations stop when nobody can see them.
+        .ambientMotionGate()
         .background(WindowChrome(metrics: $titleBar))
         .onChange(of: model.account, initial: true) { _, account in
             // Signed in from an earlier version: nothing to welcome them to. Demo and
