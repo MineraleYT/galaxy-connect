@@ -63,6 +63,41 @@ import Testing
         #expect(try session.release().isEmpty)
     }
 
+    private func phoneInformation(_ edges: String) -> Data {
+        Data((#"{"MSG":"DEVICE_INFORMATION","PARAM":{"DEVICE_LIST":[{"DEVICE_ID":"phone1","DEVICE_TYPE":1,"# + edges + "}]}}\n").utf8)
+    }
+
+    /// Hostile or broken geometry is clamped instead of trapping on overflow.
+    @Test(arguments: [
+        (#""LEFT":0,"TOP":0,"RIGHT":9223372036854775807,"BOTTOM":2340"#, 16384, 2340),
+        (#""LEFT":-1,"TOP":0,"RIGHT":9223372036854775807,"BOTTOM":2340"#, 16384, 2340),
+        (#""LEFT":-9223372036854775808,"TOP":0,"RIGHT":1080,"BOTTOM":2340"#, 16384, 2340),
+        (#""LEFT":0,"TOP":9223372036854775807,"RIGHT":1080,"BOTTOM":-9223372036854775808"#, 1080, 1),
+        (#""LEFT":0,"TOP":0,"RIGHT":1e300,"BOTTOM":9223372036854775807"#, 1080, 16384),
+    ])
+    func hostileGeometryIsClamped(edges: String, width: Int, height: Int) throws {
+        var session = MultiControlSession(local: mac, hostWidth: 1440, hostHeight: 900)
+        let out = try session.receive(phoneInformation(edges))
+        #expect(out.contains(.phoneReady(width: width, height: height)))
+        for entry in [0, 0.5, 1, -.infinity, .infinity, .nan] {
+            guard case .send(let focus) = try session.takeControl(entry: entry).first else { Issue.record("no focus"); return }
+            #expect(String(decoding: focus, as: UTF8.self).contains("\"TARGET\":\"phone1\""))
+        }
+        #expect(try session.release().count == 2)
+    }
+
+    /// A huge SEQ from the phone is held to the Int32 range, so the next focus
+    /// changes still count on from it without trapping.
+    @Test func hugeSequenceDoesNotOverflow() throws {
+        var session = MultiControlSession(local: mac, hostWidth: 1440, hostHeight: 900)
+        _ = try session.receive(phoneInformation(#""LEFT":0,"TOP":0,"RIGHT":1080,"BOTTOM":2340"#))
+        let focus = #"{"MSG":"FOCUS_DEVICE_CHANGED","PARAM":{"TARGET":"phone1","SEQ":9223372036854775807}}"# + "\n"
+        _ = try session.receive(Data(focus.utf8))
+        guard case .send(let take) = try session.takeControl().first else { Issue.record("no focus"); return }
+        #expect(String(decoding: take, as: UTF8.self).contains("\"SEQ\":\(Int(Int32.max) + 1)"))
+        #expect(try session.release().count == 2)
+    }
+
     @Test func scanCodes() {
         #expect(ScanCodes.scanCode(forKeyCode: 0x00) == 0x1E)   // A
         #expect(ScanCodes.scanCode(forKeyCode: 0x24) == 0x1C)   // Return
