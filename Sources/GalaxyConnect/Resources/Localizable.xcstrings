@@ -501,6 +501,16 @@
         }
       }
     },
+    "Apre il pannello del dispositivo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens the device's panel"
+          }
+        }
+      }
+    },
     "Apri" : {
       "localizations" : {
         "en" : {
@@ -1427,6 +1437,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Connection closed."
+          }
+        }
+      }
+    },
+    "Connessione in corso" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecting"
           }
         }
       }

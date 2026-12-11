@@ -508,6 +508,7 @@ private struct DemoHub: View {
                 } ended: {
                     dockedDropped(device)
                 }
+                .accessibilityAction(named: Text("Disconnetti")) { release(device) }
         }
         .transition(.asymmetric(insertion: .identity, removal: .scale(scale: 0.3).combined(with: .opacity)))
     }
@@ -517,6 +518,7 @@ private struct DemoHub: View {
             ForEach(waiting) { device in
                 DemoTrayItem(device: device, lifted: drag?.id == device.id)
                     .dragOrTap(in: Self.space) { tapped(device) } moved: { pickUp(device, at: $0) } ended: { trayDropped(device) }
+                    .accessibilityAction(named: Text("Connetti")) { land(device, at: dock(freeAngle(near: .pi * 0.75, excluding: device.id))) }
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
             }
             if waiting.isEmpty {
@@ -549,10 +551,15 @@ private struct DemoHub: View {
             withAnimation(.spring(duration: 0.35, bounce: 0.2)) { self.drag = nil }
             return
         }
-        let landing = offset(of: drag.location)
+        self.drag = nil
+        land(device, at: offset(of: drag.location))
+    }
+
+    /// Docks a device where it was let go (or, from VoiceOver's Connetti action, down and to
+    /// the left of the orb) and pretends to connect it.
+    private func land(_ device: Device, at landing: CGSize) {
         spots[device.id] = landing
         connecting.insert(device.id)
-        self.drag = nil
         show(String(localized: "Mi collego a \(device.name)…"))
         DispatchQueue.main.async {
             withAnimation(.spring(duration: 0.6, bounce: 0.22)) {
@@ -588,6 +595,17 @@ private struct DemoHub: View {
             self.drag = nil
         }
         guard !inside else { return }
+        show(String(localized: "\(device.name) scollegato"), for: 3)
+        if wasConnected { withAnimation { disconnectedOnce = true } }
+    }
+
+    /// What dragging a docked device out of the bubble does, for VoiceOver's Disconnetti action.
+    private func release(_ device: Device) {
+        let wasConnected = !connecting.contains(device.id)
+        withAnimation(.spring(duration: 0.45, bounce: 0.25)) {
+            spots[device.id] = nil
+            connecting.remove(device.id)
+        }
         show(String(localized: "\(device.name) scollegato"), for: 3)
         if wasConnected { withAnimation { disconnectedOnce = true } }
     }
@@ -642,6 +660,9 @@ private struct DemoDockedDevice: View {
         .frame(width: Self.size + 10, height: Self.size + 10)
         .contentShape(Circle())
         .help(device.name)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: device.name))
+        .accessibilityValue(connecting ? Text("Connessione in corso") : Text("Connesso"))
     }
 }
 
@@ -671,8 +692,11 @@ private struct DemoTrayItem: View {
                 .frame(width: 92)
         }
         .contentShape(Rectangle())
+        // The keyboard focus ring follows a rounded shape, like the hub's own corners.
+        .contentShape(.focusEffect, RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onHover { hovering = $0 }
         .help("Trascinalo sul cerchio per collegarlo")
+        .accessibilityElement(children: .combine)
     }
 }
 
