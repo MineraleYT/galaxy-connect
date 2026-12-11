@@ -41,7 +41,7 @@ DistributedNotificationCenter.default().postNotificationName(
 | `dumpResources` | – | Saves every device's resource tree now |
 | `storage`, `storageStop` | `phone`, `tablet` or none | Phone files in Finder |
 | `multiControl`, `multiControlStop` | `phone`, `tablet` or none | Multi Control |
-| `hotspot` | – | Auto Hotspot: ask the phone and join it |
+| `hotspot`, `hotspotStop` | – | Auto Hotspot: ask the first connected phone and join it; leave it |
 | `callPopup`, `callNotification` | `<name>\|<number>` or none | Shows the incoming call pop-up or notification with an example caller |
 | `phoneMedia` | `<kind>:on` or `<kind>:off` | The device panel's Media control switch |
 | `showDevice` | `phone`, `tablet` | Opens that device's panel in the main window |

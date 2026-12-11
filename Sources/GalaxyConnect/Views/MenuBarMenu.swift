@@ -290,9 +290,15 @@ private struct DeviceMenuRow: View {
                 } else {
                     menu.add("Condividi fotocamera", symbol: "web.camera") { model.startCameraShare(on: device) }
                 }
-                let joined = model.hotspot.isJoined
-                menu.add(joined ? "Collegato all'hotspot" : "Usa hotspot", symbol: "personalhotspot", enabled: !joined) {
-                    model.connectToHotspot()
+                // While a request or join is under way, picking it again would only restart it.
+                if model.hotspotDeviceID == device.id, model.hotspot.isJoined {
+                    menu.add("Scollega dall'hotspot", symbol: "personalhotspot.slash") { model.disconnectHotspot() }
+                } else if model.hotspotDeviceID == device.id, model.hotspot.isBusy {
+                    menu.add("Collegamento all'hotspot…", symbol: "personalhotspot", enabled: false) {}
+                } else {
+                    menu.add("Usa hotspot", symbol: "personalhotspot", enabled: !model.hotspot.isBusy) {
+                        model.connectToHotspot(on: device)
+                    }
                 }
             }
             if device.kind == .tablet {
