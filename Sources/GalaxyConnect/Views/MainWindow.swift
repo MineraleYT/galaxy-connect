@@ -11,6 +11,7 @@ struct MainWindow: View {
     /// Where the app name in the title bar ends: the sidebar never gets narrower, so the name stays on one colour.
     @State private var titleEnd: CGFloat = 260
     @State private var dragStart: CGFloat?
+    @State private var windowWidth: CGFloat = 0
     @AppStorage(Prefs.onboardingDone) private var onboardingDone = false
     @AppStorage(Prefs.onboardingStarted) private var onboardingStarted = false
     /// GALAXY_CONNECT_ONBOARDING=1 shows the welcome screens for this run, whatever was saved.
@@ -18,6 +19,12 @@ struct MainWindow: View {
 
     static let defaultSidebarWidth: CGFloat = 280
     static let maxSidebarWidth: CGFloat = 420
+    /// The page column keeps at least this width beside the sidebar, so settings rows
+    /// and the debug log's toolbar fit: a wide sidebar gives way when the window narrows.
+    static let minPageWidth: CGFloat = 480
+    /// The narrowest window: the sidebar at its narrowest (the title bar's app name
+    /// needs about 300 pt) next to the page column at its narrowest.
+    static let minWindowWidth: CGFloat = 300 + minPageWidth
 
     /// The page is the device hub, which runs up under the title bar.
     private var overHub: Bool { model.page == .devices && !model.devices.isEmpty }
@@ -27,7 +34,13 @@ struct MainWindow: View {
     private var hubLeading: CGFloat { (sidebarVisible ? sidebarWidth : 0) + PageContainer.hubInset }
 
     private var minSidebarWidth: CGFloat { max(220, titleEnd + 20) }
-    private var sidebarWidth: CGFloat { min(max(CGFloat(storedWidth), minSidebarWidth), Self.maxSidebarWidth) }
+    /// The widest the sidebar may be in this window. The saved width is left alone,
+    /// so it comes back when the window is widened again.
+    private var sidebarLimit: CGFloat {
+        guard windowWidth > 0 else { return Self.maxSidebarWidth }
+        return max(minSidebarWidth, min(Self.maxSidebarWidth, windowWidth - Self.minPageWidth))
+    }
+    private var sidebarWidth: CGFloat { min(max(CGFloat(storedWidth), minSidebarWidth), sidebarLimit) }
 
     private static let isDemo = ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO"] == "1"
 
@@ -96,6 +109,7 @@ struct MainWindow: View {
                 .background(Theme.sidebar.ignoresSafeArea())
             PageContainer(page: model.page)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
         // Above both columns, so the edge can be grabbed from either side.
         .overlay(alignment: .leading) {
             if sidebarVisible { resizeHandle.padding(.leading, sidebarWidth - 4) }
@@ -162,7 +176,7 @@ struct MainWindow: View {
                     .onChanged { value in
                         let start = dragStart ?? sidebarWidth
                         dragStart = start
-                        storedWidth = Double(min(max(start + value.translation.width, minSidebarWidth), Self.maxSidebarWidth))
+                        storedWidth = Double(min(max(start + value.translation.width, minSidebarWidth), sidebarLimit))
                     }
                     .onEnded { _ in dragStart = nil }
             )

@@ -10,7 +10,7 @@ struct GalaxyConnectApp: App {
         Window("Galaxy Connect", id: WindowID.main) {
             MainWindow()
                 .environment(model)
-                .frame(minWidth: 720, minHeight: 520)
+                .frame(minWidth: MainWindow.minWindowWidth, minHeight: 520)
                 .onAppear { AppDelegate.windowVisible(true) }
                 .onDisappear { AppDelegate.windowVisible(false) }
         }
