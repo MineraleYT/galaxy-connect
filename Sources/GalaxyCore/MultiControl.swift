@@ -216,4 +216,39 @@ public enum ScanCodes {
     ]
 
     public static func scanCode(forKeyCode code: UInt16) -> UInt16? { table[code] }
+
+    /// What a macOS `flagsChanged` event did to its modifier key.
+    public enum ModifierChange: Equatable, Sendable {
+        case pressed
+        case released
+        /// Caps Lock: macOS reports only the press that toggles it, never the
+        /// release, so the phone gets a whole press and release.
+        case tapped
+    }
+
+    /// Per-key modifier bits of `CGEventFlags` (IOKit `NX_DEVICE*KEYMASK`): left
+    /// and right keys have their own bit, so one can be released while the other
+    /// is still held. Paired with the shared bit of the same modifier.
+    private static let modifierMasks: [UInt16: (device: UInt64, shared: UInt64)] = [
+        0x3B: (0x0000_0001, 0x0004_0000),   // left Control
+        0x3E: (0x0000_2000, 0x0004_0000),   // right Control
+        0x38: (0x0000_0002, 0x0002_0000),   // left Shift
+        0x3C: (0x0000_0004, 0x0002_0000),   // right Shift
+        0x3A: (0x0000_0020, 0x0008_0000),   // left Option
+        0x3D: (0x0000_0040, 0x0008_0000),   // right Option
+        0x37: (0x0000_0008, 0x0010_0000),   // left Command
+        0x36: (0x0000_0010, 0x0010_0000),   // right Command
+    ]
+    private static let capsLock: UInt16 = 0x39
+
+    /// Reads from the event's flags whether the modifier `keyCode` went down or
+    /// up; nil for keys that are not modifiers. Keyboards that leave the per-key
+    /// bits empty are read from the shared bit instead.
+    public static func modifierChange(keyCode: UInt16, flags: UInt64) -> ModifierChange? {
+        if keyCode == capsLock { return .tapped }
+        guard let mask = modifierMasks[keyCode] else { return nil }
+        let sameModifier = modifierMasks.values.filter { $0.shared == mask.shared }.reduce(UInt64(0)) { $0 | $1.device }
+        let down = flags & sameModifier == 0 ? flags & mask.shared != 0 : flags & mask.device != 0
+        return down ? .pressed : .released
+    }
 }

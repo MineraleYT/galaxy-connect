@@ -68,4 +68,24 @@ import Testing
         #expect(ScanCodes.scanCode(forKeyCode: 0x24) == 0x1C)   // Return
         #expect(ScanCodes.scanCode(forKeyCode: 0x7E) == 0xE048) // Up
     }
+
+    /// The state of a modifier comes from the event's flags, not from what was
+    /// sent before: a key held while crossing to the phone is released as such.
+    @Test func modifierChanges() {
+        let leftShift: UInt16 = 0x38, rightShift: UInt16 = 0x3C, rightCommand: UInt16 = 0x36
+        let shift: UInt64 = 0x2_0000, command: UInt64 = 0x10_0000
+        #expect(ScanCodes.modifierChange(keyCode: leftShift, flags: shift | 0x2) == .pressed)
+        #expect(ScanCodes.modifierChange(keyCode: leftShift, flags: 0) == .released)
+        // Left Shift released while right Shift is still held: the shared bit stays set.
+        #expect(ScanCodes.modifierChange(keyCode: leftShift, flags: shift | 0x4) == .released)
+        #expect(ScanCodes.modifierChange(keyCode: rightShift, flags: shift | 0x2 | 0x4) == .pressed)
+        #expect(ScanCodes.modifierChange(keyCode: rightCommand, flags: command | 0x10) == .pressed)
+        // A Command bit says nothing about Shift.
+        #expect(ScanCodes.modifierChange(keyCode: leftShift, flags: command | 0x8) == .released)
+        // Without per-key bits, the shared bit decides.
+        #expect(ScanCodes.modifierChange(keyCode: leftShift, flags: shift) == .pressed)
+        #expect(ScanCodes.modifierChange(keyCode: 0x39, flags: 0) == .tapped)
+        #expect(ScanCodes.modifierChange(keyCode: 0x39, flags: 0x1_0000) == .tapped)
+        #expect(ScanCodes.modifierChange(keyCode: 0x00, flags: shift) == nil)
+    }
 }
