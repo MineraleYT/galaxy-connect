@@ -80,7 +80,7 @@ private struct DeviceHub: View {
                               gathered: bubbleOpen, since: bubbleChange, flare: flare)
 
                 // Opens out of the orb as a device is picked up, like on the phone.
-                Bubble(lit: overBubble)
+                Bubble(size: Self.bubbleSize, lit: overBubble)
                     .frame(width: Self.bubbleSize, height: Self.bubbleSize)
                     .opacity(bubbleOpen ? 1 : 0)
                     .scaleEffect(bubbleOpen ? (overBubble && draggingWaiting ? 1.03 : 1) : Self.orbSize / Self.bubbleSize)
@@ -351,7 +351,9 @@ struct HubInfoButton: View {
 /// Click to open a device, drag it to move it. One drag gesture does both: a
 /// tap gesture next to a drag on the same view wins the click on macOS and the
 /// drag never starts, so a press that barely moves counts as the click instead.
-private struct DragOrTap: ViewModifier {
+struct DragOrTap: ViewModifier {
+    /// The coordinate space `moved` reports locations in.
+    let space: String
     let tap: () -> Void
     let moved: (CGPoint) -> Void
     let ended: () -> Void
@@ -360,7 +362,7 @@ private struct DragOrTap: ViewModifier {
     func body(content: Content) -> some View {
         content
             .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .named(DeviceHub.space))
+                DragGesture(minimumDistance: 0, coordinateSpace: .named(space))
                     .onChanged { value in
                         if !dragging, hypot(value.translation.width, value.translation.height) < 4 { return }
                         dragging = true
@@ -374,16 +376,16 @@ private struct DragOrTap: ViewModifier {
     }
 }
 
-private extension View {
-    func dragOrTap(tap: @escaping () -> Void, moved: @escaping (CGPoint) -> Void, ended: @escaping () -> Void) -> some View {
-        modifier(DragOrTap(tap: tap, moved: moved, ended: ended))
+extension View {
+    func dragOrTap(in space: String, tap: @escaping () -> Void, moved: @escaping (CGPoint) -> Void, ended: @escaping () -> Void) -> some View {
+        modifier(DragOrTap(space: space, tap: tap, moved: moved, ended: ended))
     }
 }
 
 // MARK: Orb
 
 /// A dark sphere whose rim is lit blue and violet by a light that slowly circles it.
-private struct Orb: View {
+struct Orb: View {
     let size: CGFloat
     let kind: Device.Kind
     /// 0…1: how strongly it glows (a drag over the hub raises it).
@@ -441,7 +443,8 @@ private struct Orb: View {
 /// The frosted sphere that opens around the orb while a device is dragged: blue
 /// light from the orb in the middle, frosted glass towards the rim. It brightens
 /// while the device is over it.
-private struct Bubble: View {
+struct Bubble: View {
+    let size: CGFloat
     var lit = false
 
     var body: some View {
@@ -451,7 +454,7 @@ private struct Bubble: View {
                     .init(color: Color(red: 0.3, green: 0.45, blue: 1).opacity(lit ? 0.55 : 0.42), location: 0.25),
                     .init(color: Color(red: 0.4, green: 0.45, blue: 0.85).opacity(lit ? 0.22 : 0.15), location: 0.6),
                     .init(color: .white.opacity(lit ? 0.13 : 0.09), location: 1),
-                ], center: .center, startRadius: 0, endRadius: DeviceHub.bubbleSize / 2))
+                ], center: .center, startRadius: 0, endRadius: size / 2))
             Circle().strokeBorder(.white.opacity(lit ? 0.22 : 0.1), lineWidth: 1)
         }
         .allowsHitTesting(false)
@@ -495,7 +498,7 @@ private struct DockedLayer: View {
                     .allowsHitTesting(false)
                 DockedDevice(device: device, session: session == .none ? .connecting : session)
                     .offset(offset)
-                    .dragOrTap {
+                    .dragOrTap(in: DeviceHub.space) {
                         open(device)
                     } moved: { location in
                         moved(device, location)
@@ -543,7 +546,7 @@ private struct DockedDevice: View {
 
 /// A thin line from the orb's rim to a docked device's rim; it follows the
 /// device as it glides into place.
-private struct Tether: Shape {
+struct Tether: Shape {
     var offset: CGSize
     let from: CGFloat
     let to: CGFloat
@@ -564,7 +567,7 @@ private struct Tether: Shape {
     }
 }
 
-private struct ConnectingArc: View {
+struct ConnectingArc: View {
     var body: some View {
         TimelineView(.animation) { context in
             let t = context.date.timeIntervalSinceReferenceDate
@@ -584,7 +587,7 @@ private struct ConnectingArc: View {
 /// the field and fading out as the orb takes them in. A flare briefly speeds
 /// them up and brightens the ones near the rim. While the bubble is open they
 /// gather inside it, as on the phone.
-private struct ParticleField: View {
+struct ParticleField: View {
     let orbRadius: CGFloat
     let gatherRadius: CGFloat
     var gathered = false
@@ -650,41 +653,103 @@ private struct ParticleField: View {
 
 /// The Mac's desktop picture, heavily blurred and darkened, like One UI uses the
 /// phone's wallpaper. Falls back to a dark gradient.
-private struct WallpaperBackground: View {
-    @State private var image: NSImage?
+///
+/// Wallpapers go from near black to bright yellow, and white text and the orb have to
+/// read on all of them: the picture keeps only a hint of its colour and is dimmed by as
+/// much as it needs to end up as dark as any other, darker still in the middle where
+/// the orb and the text are.
+struct WallpaperBackground: View {
+    @State private var wallpaper: Wallpaper?
+
+    /// How bright the dimmed wallpaper ends up, whatever it was (0…1, average luminance).
+    private static let targetLuminance = 0.13
 
     var body: some View {
         ZStack {
             LinearGradient(colors: [Color(red: 0.2, green: 0.17, blue: 0.2), Color(red: 0.07, green: 0.08, blue: 0.11)],
                            startPoint: .top, endPoint: .bottom)
-            if let image {
-                Image(nsImage: image)
+            if let wallpaper {
+                Image(nsImage: wallpaper.image)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fill)
                     .blur(radius: 40, opaque: true)
+                    .saturation(0.45)
                     .transition(.opacity)
             }
-            Color.black.opacity(0.38)
+            Color.black.opacity(dim)
+            // A darker middle, so the orb's glow and the text always stand out.
+            RadialGradient(colors: [.black.opacity(0.35), .clear], center: .center, startRadius: 0, endRadius: 520)
         }
         // Filled, the picture is wider than the hub and runs out past its left edge, over
         // the sidebar: the hub's clip hides that part but it still took the clicks there,
         // so most of a sidebar row did nothing while the hub was shown. Only a backdrop.
         .allowsHitTesting(false)
-        .task { image = await Self.loadWallpaper() }
+        .task {
+            let loaded = await Self.loadWallpaper()
+            withAnimation(.easeOut(duration: 0.3)) { wallpaper = loaded }
+        }
+    }
+
+    /// The fallback gradient was drawn for 0.38; a wallpaper gets what takes it to the target.
+    private var dim: Double {
+        guard let wallpaper else { return 0.38 }
+        return min(0.88, max(0.3, 1 - Self.targetLuminance / max(wallpaper.luminance, 0.01)))
+    }
+
+    struct Wallpaper {
+        let image: NSImage
+        /// Average luminance, 0…1.
+        let luminance: Double
     }
 
     /// A small copy of the wallpaper (blurring a tiny image is cheap and looks the same).
-    private static func loadWallpaper() async -> NSImage? {
-        guard let screen = NSScreen.main, let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return nil }
-        return await Task.detached(priority: .utility) { () -> NSImage? in
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+    /// GALAXY_CONNECT_WALLPAPER=<path> uses that picture instead, `none` the fallback gradient (screenshots, UI work).
+    private static func loadWallpaper() async -> Wallpaper? {
+        let override = ProcessInfo.processInfo.environment["GALAXY_CONNECT_WALLPAPER"]
+        if override == "none" { return nil }
+        guard let url = override.map(URL.init(fileURLWithPath:))
+                ?? NSScreen.main.flatMap({ NSWorkspace.shared.desktopImageURL(for: $0) }) else { return nil }
+        return await Task.detached(priority: .utility) { () -> Wallpaper? in
+            guard let source = CGImageSourceCreateWithURL(picture(at: url) as CFURL, nil),
                   let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                       kCGImageSourceCreateThumbnailFromImageAlways: true,
                       kCGImageSourceThumbnailMaxPixelSize: 160,
                   ] as CFDictionary) else { return nil }
-            return NSImage(cgImage: thumbnail, size: NSSize(width: thumbnail.width, height: thumbnail.height))
+            return Wallpaper(image: NSImage(cgImage: thumbnail, size: NSSize(width: thumbnail.width, height: thumbnail.height)),
+                             luminance: averageLuminance(thumbnail))
         }.value
+    }
+
+    /// Every pixel of the (small) thumbnail counts: shrinking it to one pixel lets
+    /// Core Graphics sample just a few, and a dark patch could pass for the whole picture.
+    nonisolated private static func averageLuminance(_ image: CGImage) -> Double {
+        let width = image.width, height = image.height
+        guard width > 0, height > 0 else { return 0.3 }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return 0.3 }
+        var total = 0.0
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            total += 0.2126 * Double(pixels[index]) + 0.7152 * Double(pixels[index + 1]) + 0.0722 * Double(pixels[index + 2])
+        }
+        return total / Double(width * height) / 255
+    }
+
+    /// Most of macOS's own wallpapers (the default ones, the aerials) are `.madesktop`
+    /// files: a small property list, not a picture. It names a still of the wallpaper.
+    nonisolated private static func picture(at url: URL) -> URL {
+        guard url.pathExtension == "madesktop",
+              let data = try? Data(contentsOf: url),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let still = plist["thumbnailPath"] as? String else { return url }
+        return URL(fileURLWithPath: still)
     }
 }
 
@@ -702,7 +767,7 @@ private struct Tray: View {
         HStack(alignment: .top, spacing: 22) {
             ForEach(devices) { device in
                 TrayItem(device: device, lifted: dragging == device.id)
-                    .dragOrTap { tap(device) } moved: { moved(device, $0) } ended: { dropped(device) }
+                    .dragOrTap(in: DeviceHub.space) { tap(device) } moved: { moved(device, $0) } ended: { dropped(device) }
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
             }
             if devices.isEmpty {
