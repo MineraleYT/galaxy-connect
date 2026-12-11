@@ -46,6 +46,9 @@ private final class FakeKeychain: HandoffStore {
         #expect(keychain.items.isEmpty)
         let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber
         #expect(mode?.intValue == 0o600)
+        #if canImport(Darwin)
+        #expect(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+        #endif
 
         keychain.build = "new"
         #expect(KeychainHandoff.takeBack(keychain, file: file) == 2)
