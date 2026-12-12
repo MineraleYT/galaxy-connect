@@ -209,6 +209,96 @@ adb only as a fallback) and starts Second screen like the
 Mac's own switch. Features 7/8 are not declared: the switch changes the device's
 activation on Samsung's server, and this Mac enrolls only while calls are on.
 
+### Family device sharing (One UI 8.5, not implemented)
+
+Lets the members of a Samsung account family group use each other's devices
+(Quick Share, Camera share, Storage share, Multi Control, Auto Hotspot, Second
+screen). Read in MCFDs 4.6.12.16, `inputshare` and `mydevice` unless marked
+*inferred*. **Not implemented:** how a device gets the family key and member
+list from Samsung's servers is not in these apps (see below), so nothing here
+was tried.
+
+**Where the data comes from.** MCFDs never calls a server for it. It asks
+Samsung Cloud Platform Manager (`com.samsung.android.scpm`) through content
+providers: `content://com.samsung.android.scpm.family/`, keys in
+`com.samsung.android.scpm.keystore` (or `com.samsung.android.scloud.keystore`).
+Every call carries app id `8zuoss5ris`, `KEY_CHAIN_TYPE` `KC01` (the `kcid` of
+our certificate URL), this device's `BT_MAC_ADDRESS` and `IRK`. Methods:
+`encrypt`, `decrypt`, `get_key_details`, `device_update`, `get_device_details`,
+`get_certificate`, `get_finger_print`, `sign`, `verify`, `get_family`,
+`refresh_family`, `user_enable`, `device_enable`, `consent`, `remind_consent`,
+`get_consent_remind_targets`; argument `user`, `device`, `util` or `family`.
+SCPM's own HTTP endpoints are not in any APK we have. On a Galaxy Book the
+"Supported devices" dialog asks for the Samsung account app 1.26.1090.0 and
+Samsung's Galaxy Connect app 2.0.14.0 (both Microsoft Store): the account app
+is presumably what fetches it there (*inferred*).
+
+**`get_family` result** (a Bundle): `revision`, `fingerprint` (the group's),
+`last_sync_time`, `self` and `member_info[]`. Each member: `enable`,
+`given_name`, `family_name`, `image_url`, `fingerprint` (the member's),
+`device_details[]` (`enable`, `device_id`, `device_model`, `device_name`,
+`device_type`, `model_code`, `create_time`, `bt_mac_address`, `irk`); `self`
+also has `this_device`. Devices without a Bluetooth address or IRK are
+skipped; for one address the newest `create_time` wins. Sharing is
+"available" only with `self.enable`, `this_device.enable` and at least one
+family device.
+
+**Member id.** Java `String.hashCode()` of the uppercase hex of
+SHA-256(member fingerprint), a signed 32-bit int. With no family data the own
+id is the same function over the account fingerprint (so a member's
+fingerprint is presumably its account's `userFingerprint`, *inferred*).
+
+**Key.** The family key never leaves SCPM: MCFDs hands it bytes, a 12-byte IV
+and algorithm `aes256` (`encrypt`/`decrypt`, argument `family`). The account
+key takes the very same call with argument `user`, and that is AES-256-GCM,
+ciphertext || tag (`Handshake`), so the family one is too (*inferred*).
+
+**Advertisement.** While sharing is available the device adds one more
+extended frame, `02 18 <check> 41 <type> <8-byte hash>`, then LTVs from
+byte 13 to the end: no `21 10 <len>` envelope, which bit `0x40` of byte 3
+signals (`Advertisement` rejects such frames today). Checksum, Bloom hash and
+XOR table are the account frame's, computed over the family fingerprint;
+the XOR seed is bytes 5..12 and the XOR runs from byte 13. LTVs: base
+context (type 1: CoC PSM and flags), client apps (6), event (7), member id
+(`48` + 4 bytes big-endian: type 8), additional info (4, address hint). A
+scanning phone also resolves the sender's random address with the member
+device's IRK; a frame that decodes but does not resolve triggers a family
+resync ("Family IRK resolve fail").
+
+**Handshake** (handler 0, the same three messages). Differences from the
+account one:
+- Packet `authType` 32 (account 1, attestation key 2; 4, 8, 16 "not supported yet").
+- Packet field 7 `iv`: a random 12-byte nonce, required ("no iv"). Each
+  sender picks a new one for every message; the receiver opens with the
+  packet's. (The account handshake uses the all-zero nonce.)
+- Body tag 9 `memberId` (int32) in messages 1 and 2. Tag 8 carries the
+  family revision; a higher one from the peer makes the phone refetch its
+  family data (at most every 30 minutes).
+- The receiver accepts the address (tag 3) only if it is a family device, and
+  the member id only if that member lists that address.
+
+**Gates.**
+- `Settings.System` `mcf_family_device_share_enabled`: 1 on, 0 off, 2 not set.
+  MCFDs writes it from the SCPM result; only on One UI 8.5 (SEP 17.0) and only
+  for the device owner. Going off closes every `authType` 32 connection.
+- Session errors 31 `SESSION_NOT_FAMILY_SUPPORTED`, 32 `PEER_NOT_FAMILY_SUPPORTED`.
+- "My devices" does not add a family device whose resource `0106 0107` is not
+  1 (*inferred* mapping: jadx turned the attribute ids into `android.R.color`
+  names). The Mac already declares 1.
+- Multi Control: a connection from a family device shows "Allow / Don't
+  allow" on the phone; no answer in 15 s means don't allow.
+- Members must consent before their devices are shared; the onboarding says
+  "your devices and their Bluetooth information will be shared with your
+  family group".
+
+**What the Mac is missing** (*inferred*). From Samsung's servers: the family
+key, fingerprint, revision, member list with Bluetooth addresses, and its own
+`user_enable`/`device_enable`/`consent` so members see it. Then: decode the
+`0x40` frame with the family fingerprint, and the handshake above with the
+family key. The Mac registers an all-zero IRK, so phones cannot resolve its
+address; it would have to open every connection itself, as it does today.
+Next step: SCPM's APK or the Windows Samsung account app, for the endpoints.
+
 ### Samsung TVs
 
 **Multi Control (untested).** According to Samsung's support pages, Multi Control
