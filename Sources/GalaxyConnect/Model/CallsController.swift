@@ -6,7 +6,8 @@ import GalaxyCore
 /// a call is answered only with the Answer button, and this Mac never dials.
 /// - On: registers this Mac as a calling device and stays registered. Incoming calls ring here too.
 /// - Check: registers for a few seconds, reports what Samsung grants, then cleans up.
-/// Turning calls off (or stopping the check) hangs up, unregisters and removes this Mac from the line.
+/// Turning calls off (or stopping the check) hangs up, unregisters and takes calls off this Mac's device on the
+/// line (`CMCEnrollment`), which removes the device unless texts still use it.
 @MainActor @Observable
 final class CallsController {
     enum Phase: Equatable {
@@ -73,7 +74,7 @@ final class CallsController {
     @ObservationIgnored var onShowCall: (() -> Void)?
 
     @ObservationIgnored private let account: SamsungAccount
-    @ObservationIgnored private let journal: FileCallingJournal
+    @ObservationIgnored private let enrollment: CMCEnrollment
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Cleanup of a leftover enrollment, started when the Calls page opens.
     @ObservationIgnored private var recovery: Task<Void, Never>?
@@ -86,10 +87,9 @@ final class CallsController {
     /// The call whose notification is on screen, to take it away once it stops ringing.
     @ObservationIgnored private var notifiedCallID: String?
 
-    init(account: SamsungAccount) {
+    init(account: SamsungAccount, enrollment: CMCEnrollment) {
         self.account = account
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        journal = FileCallingJournal(url: support.appendingPathComponent("Galaxy Connect/cmc-pending-cleanup.json"))
+        self.enrollment = enrollment
         Notifier.onCallAction = { [weak self] id, action in
             guard let self else { return }
             let ringing = self.call.map { $0.callID == id && $0.isRinging } ?? false
@@ -112,13 +112,12 @@ final class CallsController {
     /// Removes an enrollment left by a run that was interrupted. Does nothing without a journal entry.
     /// Runs in the background without touching `phase`: calls are off, and the switch must show that.
     func recoverLeftover() {
-        guard !isDemo, !isRunning, recovery == nil, (try? journal.load()) != nil else { return }
+        guard !isDemo, !isRunning, recovery == nil, enrollment.hasLeftover else { return }
         recovery = Task {
             defer { recovery = nil }
             note(String(localized: "Rimuovo una registrazione rimasta da un'esecuzione precedente…"))
             do {
-                try await account.recoverCallingLease(journal: journal)
-                note(String(localized: "Registrazione rimossa."))
+                if try await enrollment.recoverLeftover() { note(String(localized: "Registrazione rimossa.")) }
             } catch {
                 Log.calls.error("Leftover cleanup failed: \(LoggableError.describe(error), privacy: .public)")
                 // Turned on meanwhile: that run removes the leftover itself and reports its own outcome.
@@ -196,24 +195,21 @@ final class CallsController {
         readySince = nil
         reconnecting = false
         callError = nil
-        let pendingRecovery = recovery
         task = Task {
-            var context: CallingAccountContext?
             var failure: Error?
-            // Let a leftover cleanup finish first, so it cannot remove the enrollment made below.
-            await pendingRecovery?.value
+            // CMCEnrollment runs changes in order: a leftover cleanup queued before finishes first,
+            // so it cannot remove the enrollment made here.
             do {
-                let ctx = try await account.acquireCallingLease(journal: journal) { [weak self] text in
+                let ctx = try await enrollment.enable(.calls) { [weak self] text in
                     Task { @MainActor in self?.note(text) }
                 }
-                context = ctx
                 note(String(localized: "Autorizzazione Samsung ottenuta. Linea trovata, \(ctx.servers.count) server."))
                 try await register(ctx)
             } catch {
                 failure = error
             }
             // The task may have been cancelled to stop it: cleanup must run in a context that is not.
-            await Task { @MainActor in await self.cleanUp(context) }.value
+            await Task { @MainActor in await self.cleanUp() }.value
             isOn = false
             readySince = nil
             reconnecting = false
@@ -526,12 +522,15 @@ final class CallsController {
         note(String(localized: "Ricevuto dal server: \(received.isEmpty ? "niente" : received)."))
     }
 
-    private func cleanUp(_ context: CallingAccountContext?) async {
-        guard let context else { return }
-        note(String(localized: "Rimuovo solo questo Mac dai dispositivi per le chiamate…"))
+    private func cleanUp() async {
+        guard enrollment.services.contains(.calls) else { return }
+        let keepsDevice = enrollment.services.count > 1
+        note(keepsDevice ? String(localized: "Tolgo le chiamate dalla registrazione di questo Mac (resta per i messaggi)…")
+                         : String(localized: "Rimuovo solo questo Mac dai dispositivi per le chiamate…"))
         do {
-            try await account.releaseCallingLease(context, journal: journal)
-            note(String(localized: "Fatto: nessun dispositivo è stato lasciato sul tuo account."))
+            try await enrollment.disable(.calls)
+            note(keepsDevice ? String(localized: "Fatto: le chiamate non arrivano più su questo Mac.")
+                             : String(localized: "Fatto: nessun dispositivo è stato lasciato sul tuo account."))
         } catch {
             note(String(localized: "Non sono riuscito a confermare la rimozione. Il Mac ritenterà alla prossima apertura."))
             Log.calls.error("Lease release failed: \(LoggableError.describe(error), privacy: .public)")

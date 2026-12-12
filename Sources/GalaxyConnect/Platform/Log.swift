@@ -10,5 +10,7 @@ enum Log {
     static let clipboard = Logger(subsystem: "io.github.mineraleyt.galaxyconnect", category: "clipboard")
     static let storage = Logger(subsystem: "io.github.mineraleyt.galaxyconnect", category: "storage")
     static let calls = Logger(subsystem: "io.github.mineraleyt.galaxyconnect", category: "calls")
+    /// Never numbers or texts.
+    static let texts = Logger(subsystem: "io.github.mineraleyt.galaxyconnect", category: "texts")
     static let hotspot = Logger(subsystem: "io.github.mineraleyt.galaxyconnect", category: "hotspot")
 }

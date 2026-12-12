@@ -6,7 +6,7 @@ import GalaxyCore
 /// Pages of the main window, in sidebar order.
 enum Page: String, CaseIterable, Identifiable, Hashable {
     case general, devices
-    case clipboard, calls, buds
+    case clipboard, calls, texts, buds
     case about
 
     var id: String { rawValue }
@@ -17,6 +17,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .devices: "Dispositivi"
         case .clipboard: "Appunti"
         case .calls: "Chiamate"
+        case .texts: "Messaggi"
         case .buds: "Buds"
         case .about: "Informazioni"
         }
@@ -28,6 +29,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .devices: "ipad.and.iphone"
         case .clipboard: "doc.on.clipboard"
         case .calls: "phone"
+        case .texts: "message"
         case .buds: "earbuds"
         case .about: "info.circle"
         }
@@ -35,14 +37,14 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
 
     /// Settings that apply to every device. Actions on one device (files, Multi Control,
     /// hotspot, second screen) live on that device's card in Dispositivi.
-    static let features: [Page] = [.clipboard, .calls, .buds]
+    static let features: [Page] = [.clipboard, .calls, .texts, .buds]
 
     /// Features whose protocol work is not finished yet. Shown with a badge,
     /// and their pages explain that instead of offering controls that do nothing.
     var inDevelopment: Bool { false }
 
     var badge: LocalizedStringKey? {
-        if self == .calls || self == .buds { return "Beta" }
+        if self == .calls || self == .texts || self == .buds { return "Beta" }
         return inDevelopment ? "Presto" : nil
     }
 }
@@ -242,14 +244,17 @@ final class AppModel {
 
     @ObservationIgnored private let samsung = SamsungAccount(http: URLSessionHTTPClient(), store: KeychainCredentialStore(),
                                                                        deviceName: { MacName.current })
+    /// This Mac's one device on the phone line, for calls and texts.
+    @ObservationIgnored private lazy var cmcEnrollment = CMCEnrollment(account: samsung)
     @ObservationIgnored private(set) lazy var callsController: CallsController = {
-        let controller = CallsController(account: samsung)
+        let controller = CallsController(account: samsung, enrollment: cmcEnrollment)
         controller.onShowCall = { [weak self] in
             self?.page = .calls
             NotificationCenter.default.post(name: .showMainWindow, object: nil)
         }
         return controller
     }()
+    @ObservationIgnored private(set) lazy var textsController = TextsController(account: samsung, enrollment: cmcEnrollment)
     @ObservationIgnored private let browser = SignInBrowser()
     @ObservationIgnored private var profile: AccountProfile?
     /// One connection per phone and tablet of the account, all live at once.
@@ -785,7 +790,9 @@ final class AppModel {
         signOuts += 1
         // Calls belong to the account: hang up and remove this Mac from the line
         // (the lease it holds still carries its own tokens, so this works after the Keychain is cleared).
+        // Texts too: they share that device, and their texts belong to the account.
         callsController.cancel()
+        textsController.cancel()
         endSessions(keeping: [])
         connections.values.forEach { $0.stop() }
         connections = [:]
@@ -804,6 +811,7 @@ final class AppModel {
     /// and the calling registration belong to the real account on this Mac: never touched here.
     private func signOutDemo() {
         callsController.cancel() // pretends too in demo mode
+        textsController.cancel()
         multiControl = .off
         multiControlDeviceID = nil
         presentedDeviceID = nil
@@ -1230,6 +1238,7 @@ final class AppModel {
             }
         }
         callsController.loadDemo()
+        textsController.loadDemo()
         phoneMediaDevices = ["phone"]
         var song = NowPlaying()
         song.title = "Clair de lune"
@@ -1283,6 +1292,8 @@ enum Prefs {
     static let hideDockIcon = "general.hideDockIcon"
     static let notifyBattery = "general.notify.battery"
     static let notifyMissedCalls = "general.notify.missedCalls"
+    /// A notification for every text that arrives while texts are on (Messages page). On unless turned off.
+    static let notifyTexts = "feature.texts.notify"
     /// The phone or tablet features use when none is chosen; empty means automatic.
     static let defaultDevice = "general.defaultDevice"
     /// A release build looks for updates by itself (Informazioni).
@@ -1299,7 +1310,7 @@ enum Prefs {
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, files, multiControl,
                                      budsSwitch, budsDevice, secondScreen, phoneMedia, openWindowAtLaunch, appearance,
-                                     notifyConnections, notifyImages, notifyBattery, notifyMissedCalls,
+                                     notifyConnections, notifyImages, notifyBattery, notifyMissedCalls, notifyTexts,
                                      hideDockIcon, defaultDevice]
 
     static func reset() {

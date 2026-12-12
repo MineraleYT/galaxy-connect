@@ -1,0 +1,322 @@
+import SwiftUI
+import AppKit
+
+/// Texts (SMS) through the phone: the switch, the conversations, and one conversation open with a field
+/// to answer. Numbers and texts come from outside the app: always `Text(verbatim:)`, never Markdown.
+struct TextsPage: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(Prefs.notifyTexts) private var notify = true
+
+    var body: some View {
+        let texts = model.textsController
+        VStack(alignment: .leading, spacing: 20) {
+            SettingsSection(title: "Messaggi") {
+                SettingsGroup {
+                    SettingsRow("Messaggi su questo Mac",
+                                detail: "Leggi e invia gli SMS del telefono da qui: il telefono li manda e li riceve per il Mac. Mentre l'app è aperta il Mac controlla i nuovi messaggi ogni pochi secondi. I messaggi restano solo in memoria.") {
+                        HStack(spacing: 10) {
+                            if texts.isRunning && !texts.isOn {
+                                ProgressView().controlSize(.small)
+                            }
+                            Toggle("Messaggi su questo Mac", isOn: Binding(
+                                get: { texts.isOn || texts.isRunning },
+                                set: { $0 ? texts.turnOn() : texts.cancel() }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .tint(Theme.primary)
+                            .disabled(!model.isSignedIn && !texts.isOn && !texts.isRunning)
+                        }
+                    }
+                    if texts.isRunning {
+                        TextsStatusRow(isOn: texts.isOn, lastSync: texts.lastSync, error: texts.syncError)
+                    }
+                    SettingsToggleRow("Notifica i nuovi messaggi", detail: "Una notifica per ogni SMS che arriva mentre i messaggi sono attivi.",
+                                      isOn: $notify)
+                        .onChange(of: notify) { _, enabled in if enabled { Notifier.requestPermission() } }
+                }
+                if model.account == .signedOut {
+                    Text("Accedi con Samsung in Generale per usare i messaggi.")
+                        .font(.rowDetail).foregroundStyle(Theme.mutedForeground).padding(.horizontal, 12)
+                } else if !texts.isOn {
+                    Text("Sul telefono devono essere attivi i messaggi in Impostazioni > Dispositivi connessi > Chiamate e messaggi su altri dispositivi.")
+                        .font(.rowDetail).foregroundStyle(Theme.mutedForeground).padding(.horizontal, 12)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if texts.isOn {
+                if let party = texts.openParty {
+                    ConversationView(party: party)
+                } else {
+                    ConversationList()
+                }
+            }
+
+            if case .failed(let message) = texts.phase {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.rowDetail)
+                    .foregroundStyle(Theme.destructive)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 12)
+            }
+        }
+    }
+}
+
+/// Whether the Mac is still connecting, reading the store, or can't reach it for now.
+private struct TextsStatusRow: View {
+    let isOn: Bool
+    let lastSync: Date?
+    let error: String?
+
+    var body: some View {
+        if !isOn {
+            SettingsRow(title: "Collegamento a Samsung…", detail: "Può volerci qualche secondo.") {
+                IconTile(systemName: "message")
+            } accessory: { ProgressView().controlSize(.small) }
+        } else if error != nil {
+            SettingsRow(title: "Non riesco a leggere i messaggi, riprovo…",
+                        detail: "Finché non torna la connessione i nuovi messaggi non arrivano qui. Il Mac riprova da solo.") {
+                IconTile(systemName: "exclamationmark.bubble")
+            } accessory: { ProgressView().controlSize(.small) }
+        } else {
+            TimelineView(.periodic(from: .now, by: 30)) { _ in
+                SettingsRow(title: "Messaggi attivi",
+                            detail: LocalizedStringKey("Ultimo controllo: \((lastSync ?? .now).formatted(date: .omitted, time: .standard))")) {
+                    IconTile(systemName: "checkmark")
+                } accessory: { EmptyView() }
+            }
+        }
+    }
+}
+
+/// Every conversation, newest first, and a field to write to a new number.
+private struct ConversationList: View {
+    @Environment(AppModel.self) private var model
+    @State private var number = ""
+
+    var body: some View {
+        let texts = model.textsController
+        SettingsSection(title: "Conversazioni") {
+            SettingsGroup {
+                HStack(spacing: 10) {
+                    TextField("Numero di telefono", text: $number)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(open)
+                    Button("Scrivi", action: open)
+                        .buttonStyle(OutlineButtonStyle())
+                        .disabled(TextsController.normalized(number).isEmpty)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                if texts.conversations.isEmpty {
+                    Text("Nessun messaggio nelle ultime due settimane.")
+                        .font(.rowDetail).foregroundStyle(Theme.mutedForeground)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14).padding(.vertical, 14)
+                } else {
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        VStack(spacing: 0) {
+                            ForEach(Array(texts.conversations.enumerated()), id: \.element.id) { index, conversation in
+                                if index > 0 { Rectangle().fill(Theme.borderSoft).frame(height: 1) }
+                                ConversationRow(conversation: conversation, unread: texts.unread[conversation.party] ?? 0,
+                                                now: context.date) { texts.openParty = conversation.party }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func open() {
+        let normalized = TextsController.normalized(number)
+        guard !normalized.isEmpty else { return }
+        model.textsController.openParty = normalized
+        number = ""
+    }
+}
+
+/// One conversation in the list: the number, the last text and when.
+private struct ConversationRow: View {
+    let conversation: TextsController.Conversation
+    let unread: Int
+    let now: Date
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 14) {
+                IconTile(systemName: "person")
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: conversation.party)
+                        .font(unread > 0 ? .rowTitle.weight(.semibold) : .rowTitle)
+                        .foregroundStyle(Theme.foreground)
+                        .lineLimit(1)
+                    Text(verbatim: preview)
+                        .font(.rowDetail)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let date = conversation.last?.date {
+                    Text(verbatim: TextsFormat.when(date, now: now))
+                        .font(.rowDetail)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .monospacedDigit()
+                }
+                if unread > 0 {
+                    Circle().fill(Theme.primary).frame(width: 8, height: 8)
+                        .accessibilityLabel(Text("Non letto"))
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.faint)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(minHeight: 52)
+            .background(hovering ? Theme.hover : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+
+    private var preview: String {
+        guard let last = conversation.last else { return "" }
+        let body = last.body.replacingOccurrences(of: "\n", with: " ")
+        return last.incoming ? body : String(localized: "Tu: \(body)")
+    }
+}
+
+/// One conversation: its texts, oldest first, and a field to answer.
+private struct ConversationView: View {
+    @Environment(AppModel.self) private var model
+    let party: String
+    @State private var draft = ""
+    @State private var showsAll = false
+    @FocusState private var focused: Bool
+
+    /// Only the latest texts at first: a long conversation would make the page very tall.
+    private static let shown = 40
+
+    var body: some View {
+        let texts = model.textsController
+        let all = texts.conversations.first { $0.party == party }?.texts ?? []
+        let visible = showsAll ? all : Array(all.suffix(Self.shown))
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Button {
+                    texts.openParty = nil
+                } label: {
+                    Label("Conversazioni", systemImage: "chevron.left")
+                }
+                .buttonStyle(OutlineButtonStyle())
+                Text(verbatim: party)
+                    .font(.sectionTitle)
+                    .foregroundStyle(Theme.foreground)
+                    .textSelection(.enabled)
+                Spacer(minLength: 12)
+                CopyButton(help: "Copia il numero") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(party, forType: .string)
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(IconButtonStyle())
+            }
+            .padding(.horizontal, 12)
+
+            if all.count > visible.count {
+                Button("Mostra i messaggi precedenti") { showsAll = true }
+                    .buttonStyle(OutlineButtonStyle())
+                    .frame(maxWidth: .infinity)
+            }
+            if all.isEmpty {
+                Text("Ancora nessun messaggio con questo numero.")
+                    .font(.rowDetail).foregroundStyle(Theme.mutedForeground)
+                    .padding(.horizontal, 12)
+            }
+            VStack(spacing: 6) {
+                ForEach(visible) { text in
+                    TextBubble(text: text)
+                }
+            }
+            .padding(.horizontal, 12)
+
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField("Messaggio", text: $draft, axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .onSubmit(send)
+                Button(action: send) {
+                    if texts.sending { ProgressView().controlSize(.small) } else { Text("Invia") }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(texts.sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(.horizontal, 12)
+            if let error = texts.sendError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.rowDetail)
+                    .foregroundStyle(Theme.destructive)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 12)
+            }
+        }
+        .onAppear { focused = true }
+        .onChange(of: party) { showsAll = false; draft = "" }
+    }
+
+    private func send() {
+        let body = draft
+        guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !model.textsController.sending else { return }
+        model.textsController.send(body, to: party)
+        draft = ""
+    }
+}
+
+/// A text: incoming on the left, sent on the right with whether the phone delivered it yet.
+private struct TextBubble: View {
+    let text: TextsController.Text
+
+    var body: some View {
+        VStack(alignment: text.incoming ? .leading : .trailing, spacing: 3) {
+            Text(verbatim: text.body)
+                .font(.system(size: 13))
+                .foregroundStyle(text.incoming ? Theme.foreground : .white)
+                .textSelection(.enabled)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(text.incoming ? Theme.hover : Theme.primary,
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .frame(maxWidth: 420, alignment: text.incoming ? .leading : .trailing)
+            Text(verbatim: status)
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.faint)
+                .monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: text.incoming ? .leading : .trailing)
+    }
+
+    private var status: String {
+        let time = TextsFormat.when(text.date, now: .now)
+        guard !text.incoming else { return time }
+        if text.isPending { return String(localized: "\(time) · Invio dal telefono…") }
+        if text.isDelivered { return String(localized: "\(time) · Consegnato") }
+        return time
+    }
+}
+
+enum TextsFormat {
+    /// The time today, otherwise the day and the time.
+    static func when(_ date: Date, now: Date) -> String {
+        Calendar.current.isDate(date, inSameDayAs: now)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+    }
+}

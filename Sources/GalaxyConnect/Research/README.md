@@ -104,6 +104,117 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
   (untested).
 - `DATA_RECEIVED`: command 2 event `[app code]` acknowledges.
 
+### Texts on other devices (CMC message sync, NMS)
+
+Not implemented. Observed on a Tab S9 (One UI 9, `MdecService` 9.1.00.15) as the
+secondary device of an S26 Ultra: logcat (`[NMS2]` lines log every request and
+response body, tokens masked) and the decompiled `MdecService`.
+
+**Not SIP.** Texts never touch the P-CSCF used for calls (`dumpsys secims` shows
+only REGISTER/SUBSCRIBE/NOTIFY). They go through Samsung's Network Message Store, a
+REST store in the style of OMA NMS. Samsung Messages hands a text to `MdecService`
+through the `cmcopenapi.INmsService` AIDL (`CMC_OPEN_CMD_SEND_RELAY_SMS`), and
+`MdecService` posts it to the store; the phone picks it up and sends the real SMS.
+
+**Gates.** A secondary device gets the `message` service only when the phone's own
+`cmc_activation_info.message_activation` is 1 (Settings > Connected devices > Call &
+text on other devices > Texts, on the phone) and its own switch is on
+(`ActiveServices`: local switch && active on PD && allowed by PD). Until then texts
+sent on the tablet wait in its outbox, and they go out by themselves once the
+service comes up. The enrollment must declare it too: the tablet has
+`active_services ["message","msglogv2","callforking","calllogv2"]` and
+`cmc_service_type.message_sync.supported = true`; this Mac enrolls with
+`["callforking","calllogv2"]` and `message_sync` false (`CallingAccount.enrollment`).
+
+**Server.** `nms_address` in `configurations` of the `deviceconfiguration` answer
+(next to `pcscf_address_list`, which the Mac already reads), e.g.
+`nms-m0-ec1.samsungmdec.com`. Paths, with `<box>` = `box:<line id>`:
+- `/nms/v1/msgstore/<box>/objects`: POST one message; answers 201 with
+  `reference.resourceURL` (`…/objects/<uuid>`). GET `…/objects/<uuid>` reads one.
+- `/nms/v2/msgstore/<box>/subscriptions`: POST `nmsSubscription` (below).
+- `/nms/v1/msgstore/<box>/objects/operations/search`, `…/bulkUpdate`,
+  `…/bulkDelete`, `…/bulkCreation`; `/relayrequest`; `/notifications/operations/…`
+  (`msgAppSetting` answers gzip+base64).
+- `/nms/v1/msgstore/<box>/push/<pushId>?objectType=message&subId=<id>`: the events
+  of a push too large for FCM (`nmsEventList`).
+- `/nms/v2/logstore/<box>/…`: the same for call and message logs (`x-call-log`,
+  `x-msg-log`).
+
+**Headers.** The same as the Mac's calling requests (`Access-Token`,
+`Auth-Server-Url`, `x-osp-appid`, `x-osp-clientmodel`, `x-osp-clientosversion`,
+`x-osp-packagename` `com.samsung.android.mdecservice`, `x-osp-packageversion`) plus
+`X-Device-ID` (the device's CMC id). The Phone client's token (`8f9l37bswj`), the
+one the Mac uses for calls, works here too.
+
+**Tried from the Mac** (`tools/textprobe`, `GalaxyCore/TextMessages.swift`): a second
+`pc_` device enrolled with `device_type` `PC`, `active_services ["message","msglogv2"]`
+and `message_sync` true is accepted, and the phone relays its texts at once, with no
+switch to turn on for it. It sent an SMS through the phone and read it back as
+incoming, by polling `objects/operations/search` (`ObjectType` `message`, `minDate`,
+pages of 100 with `cursor`/`fromCursor`). Removing the device is a `DELETE` of
+`…/devices/<id>` like the calling one.
+
+**One device for calls and texts.** The app enrolls this Mac's one `pc_` device with the
+services that are on (`CMCEnrollment`, `SamsungAccount.enrollDevice`), like a tablet:
+`["callforking","calllogv2"]` for calls, `["message","msglogv2"]` for texts, with
+`call_activation`/`message_activation` to match. Turning one on or off updates the
+enrolled device in place with `PUT …/devices/<id>` (same body as the POST,
+`Auth-Device-Id` = the device; `UpdateDeviceInformation` in `MdecService`); tried live
+both ways, and Samsung then lists exactly the new `active_services`. The last one off
+removes the device.
+
+**Sending a text** (`POST …/objects`):
+```
+{"object":{"correlationTag":"<16 hex>","flags":{"flag":["\\Pending"]},
+ "attributes":{"attribute":[
+  {"name":"Direction","value":["OUT"]},
+  {"name":"Message-Context","value":["pager-message"]},
+  {"name":"DeviceId","value":["<own CMC device id>"]},
+  {"name":"From","value":["<line number>"]},
+  {"name":"To","value":["<recipient>"]},
+  {"name":"TextContent","value":["<text>"]},
+  {"name":"Date","value":["2026-12-12T10:24:11.760Z"]},
+  {"name":"SdSimIndex","value":["0"]},{"name":"SimIndex","value":["-1"]},
+  {"name":"NotificationStatus","value":["3"]},
+  {"name":"ThreadId","value":["<local thread>"]}, … ]}}}
+```
+The tablet sends every attribute of `MessageAttribute`, most empty, plus lowercase
+copies (`date`, `recipientslist`, `rowid`, `thread_id`, `txtcontent`). The log
+masks `From`, `To` and `TextContent` (it prints them as `"[+*****414]"` and `"XXX"`),
+so their exact shape is not in it. `Message-Context` is `pager-message` for SMS, `multimedia-message` for MMS.
+
+**Receiving a text.** The phone posts it; the store pushes
+`{"nmsEventList":{"callbackData":"eventTypeMessage","index":N,"nmsEvent":[{"changedObject":{…}}]}}`
+and the device GETs the object: same attributes with `Direction` `IN`, `From` the
+sender, a `Conversation-ID`/`Contribution-ID`, flags `\Recent`, and `lastModSeq`.
+A matching log entry lands in the logstore (`Message-Context` `x-msg-log`,
+`Call-Type` `sms`, `sec_msg_id` = the message's `correlationTag`). Other event kinds:
+`deletedObject`, `stateMsg`, `relayData`, `relayResponse` (answers to `relayRequest`,
+e.g. RCS capabilities).
+
+**Subscription** (secondary device):
+```
+{"nmsSubscription":{"clientCorrelator":"message-sim0-<device id>","duration":86400,
+ "pushReference":{"push_token":"<FCM token>","push_type":"GCM","callbackData":"eventTypeMessage"},
+ "filter":{"criterion":[{"type":"PresetSearch","name":"Push_capability",
+  "value":"relayResponse,NonDeleted,contactRCSCapa,groupChat,msgAppSetting,ddmMsg,stateMsg,ftUploadStatus,mmsnotiMsg,sseMsg,rcsnotiMsg,chatbot,icon"}]}}}
+```
+The answer adds `resourceURL` (`…/subscriptions/<subId>`) and `index`.
+
+**Push is FCM only.** Firebase project `cmcnms-9c5ad` (sender `504363609517`, app id
+and API key in `FcmProfile`). Small events come inside the FCM message; large ones
+as a `pushId` to fetch. `NMS_SSE_MSG_POSTFIX` (`/nms/v1/ssemsg/`) and `OkSseController`
+exist but nothing uses them. A Mac client needs either an FCM registration of its
+own or polling `objects/operations/search`.
+
+**Sent and delivered.** The phone keeps the posted object and changes its flag from
+`\Pending` to `\Delivered` once the SMS is delivered; incoming texts read on the
+phone carry `\Seen`. The tablet got no push for those flag changes, a search shows
+them.
+
+**Open.** Read state set from the secondary device; failed sends; MMS upload through
+`/nms/v1/contentstore/`; how long the store keeps objects.
+
 ### Phone media control
 
 What plays on the phone and its controls. Implemented in `GalaxyCore/PhoneMedia.swift`
