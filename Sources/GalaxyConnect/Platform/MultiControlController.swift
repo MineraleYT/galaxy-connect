@@ -301,10 +301,14 @@ final class MultiControlController {
     /// or the brief focus `pressMedia` takes).
     private func flashEdgeBar() {
         guard !keysOnly, !mediaFocus else { return }
-        let screens = NSScreen.screens
-        guard let screen = screens.first(where: { edgeDisplay != nil && Self.displayID(of: $0) == edgeDisplay })
-                ?? screens.max(by: { $0.frame.maxX < $1.frame.maxX }) else { return }
+        guard let screen = edgeScreen ?? NSScreen.screens.max(by: { $0.frame.maxX < $1.frame.maxX }) else { return }
         edgeBar.flash(on: screen)
+    }
+
+    /// The screen control was last taken from, while it is still attached.
+    private var edgeScreen: NSScreen? {
+        guard let edgeDisplay else { return nil }
+        return NSScreen.screens.first { Self.displayID(of: $0) == edgeDisplay }
     }
 
     private static func displayID(of screen: NSScreen) -> CGDirectDisplayID? {
@@ -542,14 +546,15 @@ final class MultiControlController {
         cursorHides += 1
     }
 
-    /// A small banner so it is obvious where the keyboard and mouse are going.
+    /// A small banner so it is obvious where the keyboard and mouse are going,
+    /// on the screen the pointer crossed from, where the user is looking.
     private func showHint() {
         let label = NSTextField(labelWithString: String(localized: "Mouse e tastiera sul telefono · Esc 3 volte per tornare"))
         label.font = .systemFont(ofSize: 13, weight: .medium)
         label.textColor = .white
         label.sizeToFit()
         let size = NSSize(width: label.frame.width + 32, height: 34)
-        guard let screen = NSScreen.main else { return }
+        guard let screen = edgeScreen ?? NSScreen.main else { return }
         let panel = NSPanel(contentRect: NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - 80, width: size.width, height: size.height),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .statusBar
