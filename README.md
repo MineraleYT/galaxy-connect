@@ -76,6 +76,8 @@ language, or pick one under **General > Language**.
 Galaxy Connect checks GitHub for a new version at launch and every six hours. Click
 **Install** in **About**, and the new version takes over when you click **Restart Now** or
 quit the app. To get betas as well, turn on **About > Receive beta versions**.
+Every release is signed with the project's update key, and the app installs only what that
+key signed.
 
 ### Setting up some features
 
@@ -102,6 +104,9 @@ quit the app. To get betas as well, turn on **About > Receive beta versions**.
 - Your Samsung sign-in is kept in the macOS Keychain.
 - The app talks only to Samsung (sign-in and calls), to your own devices, and to GitHub to
   look for updates.
+- The link to your devices uses Samsung's own encryption, which has known weaknesses: on a
+  network you don't trust, someone watching it could work out what you type with Multi Control.
+  Details in the [protocol notes](Sources/GalaxyConnect/Research/README.md#security-limits-of-samsungs-protocol).
 
 ## For developers
 
@@ -132,6 +137,11 @@ install system extensions:
 ```sh
 TEAM_ID=XXXXXXXXXX APP_PROFILE=path/to/app.provisionprofile bash scripts/build-app.sh
 ```
+
+`APP_PROFILE` must be a provisioning profile of that team with the System Extension
+capability; the script stops before building if it isn't. These builds use the hardened runtime.
+The extension takes the app's version, and macOS replaces an installed extension only with
+a different version: set `APP_VERSION` and `BUILD_NUMBER` (as releases do) to update it.
 
 ### Interface text
 

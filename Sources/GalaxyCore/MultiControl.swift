@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Multi Control (SDK app 1): newline-terminated JSON control messages and
 /// big-endian binary input packets over the feature channel.
@@ -134,8 +137,8 @@ public struct MultiControlSession: Sendable {
                 let first = phoneID == nil
                 phoneID = id
                 phoneDisplay = (try? JSONSerialization.data(withJSONObject: phone)) ?? Data()
-                phoneSize = (max(1, (phone["RIGHT"] as? Int ?? 1080) - (phone["LEFT"] as? Int ?? 0)),
-                             max(1, (phone["BOTTOM"] as? Int ?? 2400) - (phone["TOP"] as? Int ?? 0)))
+                phoneSize = (Self.span(from: phone["LEFT"], to: phone["RIGHT"], default: 1080),
+                             Self.span(from: phone["TOP"], to: phone["BOTTOM"], default: 2400))
                 out += try layout()
                 if first { out.append(.phoneReady(width: phoneSize.width, height: phoneSize.height)) }
             }
@@ -147,7 +150,8 @@ public struct MultiControlSession: Sendable {
         case "FOCUS_DEVICE_CHANGED":
             // Focus changes share one sequence; the phone ignores a change whose
             // SEQ is not newer than the last one it saw (including its own).
-            if let seq = parameters["SEQ"] as? Int { sequence = max(sequence, seq) }
+            // Clamped like a Java int, so counting on from it can't overflow.
+            if let seq = parameters["SEQ"] as? Int { sequence = max(sequence, Int(Int32(clamping: seq))) }
             if parameters["TARGET"] as? String == ownID, controlling {
                 controlling = false
                 out.append(.focusReturned)
@@ -158,6 +162,18 @@ public struct MultiControlSession: Sendable {
             break
         }
         return out
+    }
+
+    /// Largest screen side, in pixels, taken from the phone. Real screens are far
+    /// smaller; the limit keeps the layout arithmetic away from overflow.
+    static let maxScreenSide = 16384
+
+    /// `to - from` for two edges of the phone's screen, kept in `1...maxScreenSide`.
+    /// The edges are clamped first, so even `Int.min` and `Int.max` can't overflow.
+    static func span(from: Any?, to: Any?, default fallback: Int) -> Int {
+        let limit = 1 << 32
+        func edge(_ value: Any?, _ fallback: Int) -> Int { min(max(value as? Int ?? fallback, -limit), limit) }
+        return min(max(edge(to, fallback) - edge(from, 0), 1), maxScreenSide)
     }
 
     /// Top-left corner of the phone screen in the shared layout.
@@ -183,7 +199,8 @@ public struct MultiControlSession: Sendable {
         // starts at x = hostWidth. Enter 2 px inside its left edge: its left
         // edge itself already counts as leaving the phone.
         let origin = phoneOrigin
-        let y = origin.y + Int(Double(max(0, phoneSize.height - 1)) * min(max(entry, 0), 1))
+        let fraction = entry.isFinite ? min(max(entry, 0), 1) : 0.5
+        let y = origin.y + Int(Double(max(0, phoneSize.height - 1)) * fraction)
         let x = origin.x + min(2, max(0, phoneSize.width - 1))
         return [.send(try MultiControlWire.message("FOCUS_DEVICE_CHANGED", ["TARGET": phoneID, "X": x, "Y": y, "SEQ": sequence], from: ownID))]
     }
@@ -195,6 +212,56 @@ public struct MultiControlSession: Sendable {
         sequence += 1
         return [.send(MultiControlWire.focusReleaseMarker),
                 .send(try MultiControlWire.message("FOCUS_DEVICE_CHANGED", ["TARGET": ownID, "X": 0, "Y": 0, "SEQ": sequence], from: ownID))]
+    }
+}
+
+/// The keys and mouse buttons pressed on the phone while it has the input, and
+/// where each press or release goes. A key or button already held on the Mac
+/// when control moved to the phone went down on the Mac, so its release goes
+/// back to the Mac rather than to a phone that never saw it go down.
+public struct MultiControlHeldInput: Sendable {
+    public enum Route: Equatable, Sendable {
+        /// Send it to the phone (and hold it back from the Mac).
+        case phone
+        /// Let the Mac have it.
+        case mac
+        /// Neither: hold it back from the Mac and send nothing.
+        case drop
+    }
+
+    /// macOS virtual key codes pressed while the phone had the input.
+    public private(set) var keys: Set<UInt16> = []
+    /// Mouse buttons (1 left, 2 right, 3 other) pressed while the phone had the input.
+    public private(set) var buttons: Set<UInt8> = []
+
+    public init() {}
+
+    /// A key going down or up. `autorepeat` is a repeat macOS generates while
+    /// the key stays down.
+    public mutating func key(_ code: UInt16, down: Bool, autorepeat: Bool = false) -> Route {
+        if down {
+            // Repeats of a key pressed on the Mac before crossing: the Mac must
+            // not type them, and the phone never had the key down.
+            if autorepeat && !keys.contains(code) { return .drop }
+            keys.insert(code)
+            return .phone
+        }
+        return keys.remove(code) != nil ? .phone : .mac
+    }
+
+    /// A mouse button going down or up.
+    public mutating func button(_ button: UInt8, down: Bool) -> Route {
+        if down {
+            buttons.insert(button)
+            return .phone
+        }
+        return buttons.remove(button) != nil ? .phone : .mac
+    }
+
+    /// Everything still held on the phone, forgotten: the caller sends the releases.
+    public mutating func releaseAll() -> (keys: Set<UInt16>, buttons: Set<UInt8>) {
+        defer { keys = []; buttons = [] }
+        return (keys, buttons)
     }
 }
 
@@ -216,4 +283,67 @@ public enum ScanCodes {
     ]
 
     public static func scanCode(forKeyCode code: UInt16) -> UInt16? { table[code] }
+
+    /// What a macOS `flagsChanged` event did to its modifier key.
+    public enum ModifierChange: Equatable, Sendable {
+        case pressed
+        case released
+        /// Caps Lock: macOS reports only the press that toggles it, never the
+        /// release, so the phone gets a whole press and release.
+        case tapped
+    }
+
+    /// Per-key modifier bits of `CGEventFlags` (IOKit `NX_DEVICE*KEYMASK`): left
+    /// and right keys have their own bit, so one can be released while the other
+    /// is still held. Paired with the shared bit of the same modifier.
+    private static let modifierMasks: [UInt16: (device: UInt64, shared: UInt64)] = [
+        0x3B: (0x0000_0001, 0x0004_0000),   // left Control
+        0x3E: (0x0000_2000, 0x0004_0000),   // right Control
+        0x38: (0x0000_0002, 0x0002_0000),   // left Shift
+        0x3C: (0x0000_0004, 0x0002_0000),   // right Shift
+        0x3A: (0x0000_0020, 0x0008_0000),   // left Option
+        0x3D: (0x0000_0040, 0x0008_0000),   // right Option
+        0x37: (0x0000_0008, 0x0010_0000),   // left Command
+        0x36: (0x0000_0010, 0x0010_0000),   // right Command
+    ]
+    private static let capsLock: UInt16 = 0x39
+
+    /// Reads from the event's flags whether the modifier `keyCode` went down or
+    /// up; nil for keys that are not modifiers. Keyboards that leave the per-key
+    /// bits empty are read from the shared bit instead.
+    public static func modifierChange(keyCode: UInt16, flags: UInt64) -> ModifierChange? {
+        if keyCode == capsLock { return .tapped }
+        guard let mask = modifierMasks[keyCode] else { return nil }
+        let sameModifier = modifierMasks.values.filter { $0.shared == mask.shared }.reduce(UInt64(0)) { $0 | $1.device }
+        let down = flags & sameModifier == 0 ? flags & mask.shared != 0 : flags & mask.device != 0
+        return down ? .pressed : .released
+    }
+}
+
+/// Which Mac screen edge the phone sits behind, and where the pointer comes back.
+/// Screens are display bounds in global display coordinates (origin at the top
+/// left of the main display, y growing down), as `CGDisplayBounds` gives them.
+public enum MultiControlEdge {
+    /// The index of the screen under `point` whose right edge it is at (within
+    /// `margin`) with no other screen to its right at that height; nil elsewhere.
+    public static func edgeScreen(at point: CGPoint, among screens: [CGRect], margin: CGFloat = 2) -> Int? {
+        func contains(_ rect: CGRect, _ p: CGPoint) -> Bool {
+            p.x >= rect.minX && p.x < rect.maxX && p.y >= rect.minY && p.y < rect.maxY
+        }
+        guard let index = screens.firstIndex(where: { contains($0, point) }) else { return nil }
+        let screen = screens[index]
+        guard point.x >= screen.maxX - margin else { return nil }
+        let beyond = CGPoint(x: screen.maxX + margin, y: point.y)
+        guard !screens.indices.contains(where: { $0 != index && contains(screens[$0], beyond) }) else { return nil }
+        return index
+    }
+
+    /// Where the pointer goes when control comes back: `inset` inside the right
+    /// edge of the screen it left from, at the height it left at, kept on that
+    /// screen (it may have been rearranged meanwhile).
+    public static func returnPoint(leftAt anchor: CGPoint, on screen: CGRect, inset: CGFloat = 20) -> CGPoint {
+        let x = max(screen.minX, screen.maxX - inset)
+        let y = min(max(anchor.y, screen.minY), max(screen.minY, screen.maxY - 1))
+        return CGPoint(x: x, y: y)
+    }
 }

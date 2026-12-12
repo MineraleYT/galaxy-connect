@@ -190,7 +190,7 @@ public struct ImageDownload: Sendable {
                 buffer = Data()
                 readingList = false
                 expected = entry.size
-                name = String(entry.relativePath.split(separator: "/").last ?? "image")
+                name = RemoteMediaDownload.safeName(entry.relativePath, fallback: "image")
                 return [.send(Command(id: ClipboardData.Op.fileRequest, kind: .request, payload: Data(entry.uri.utf8)))]
 
             case (ClipboardData.Op.fileRequest, Command.Kind.response.rawValue):

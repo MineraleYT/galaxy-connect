@@ -239,6 +239,10 @@ final class PhoneConnection {
             guard clipboardEnabled else { return }
             // Ask on Bluetooth, where the event came from: a Wi-Fi link may be dead without us knowing yet.
             perform((try? engine.observed(advertisement: context)) ?? [], via: .bluetooth)
+        case .unavailable(let reason):
+            // No retries: the transport waits for Bluetooth to become usable and goes on by itself.
+            teardown()
+            onState?(.waiting(reason))
         case .closed(let reason):
             teardown()
             transport = nil
@@ -259,6 +263,7 @@ final class PhoneConnection {
             let (confirmation, result) = try initiator.finish(packet)
             Log.link.info("Handshake complete")
             transport?.send(confirmation.framed)
+            transport?.authenticated()
             self.initiator = nil
             linkWatchdog?.cancel()
             linkWatchdog = nil
@@ -539,7 +544,7 @@ final class PhoneConnection {
                                                   txtRecord: NWTXTRecord(["DEVICE_ID": record.deviceID]))
             listener.newConnectionHandler = { [weak self] connection in
                 MainActor.assumeIsolated {
-                    guard let self, self.wifiLinks.count < 4 else { connection.cancel(); return }
+                    guard let self, self.admitInboundLink(limit: 4) else { connection.cancel(); return }
                     Log.link.info("A device connected through the LAN announcement")
                     self.adopt(CommandLink(socket: FramedSocket(connection: connection), profile: self.profile, role: .responder), label: "lan")
                 }
@@ -587,6 +592,9 @@ final class PhoneConnection {
     private func teardown() {
         linkWatchdog?.cancel()
         linkWatchdog = nil
+        // The photo or scan would come back on the channel closed below: end the
+        // request now, or the Mac keeps waiting once the camera has opened.
+        failRemoteMedia(String(localized: "Il collegamento con il dispositivo si è interrotto. Riprova quando è di nuovo collegato."))
         imageChannel?.stop()
         imageChannel = nil
         wifiLinks.forEach { $0.close() }
@@ -642,6 +650,22 @@ final class PhoneConnection {
         if start { link.start() }
     }
 
+    /// Whether a listener may take another inbound command link. Only authenticated links count
+    /// toward `limit`: anyone on the LAN can open sockets, and idle ones must not keep the device out.
+    private func admitInboundLink(limit: Int) -> Bool {
+        let pending = wifiLinks.filter { $0.isInbound && !$0.ready }
+        switch InboundAdmission.decide(authenticated: wifiLinks.count { $0.ready }, pending: pending.count, limit: limit) {
+        case .accept:
+            return true
+        case .acceptClosingOldestPending:
+            Log.link.info("Too many Wi-Fi links in the handshake; closing the oldest")
+            pending.first?.close()
+            return true
+        case .refuse:
+            return false
+        }
+    }
+
     /// Takes over a Wi-Fi link that authenticated our device on another connection's listener.
     func adoptHandedOver(_ link: CommandLink) {
         Log.link.info("Wi-Fi command link handed over from another connection")
@@ -670,7 +694,7 @@ final class PhoneConnection {
             commandListener = listener
             listener.newConnectionHandler = { [weak self] connection in
                 MainActor.assumeIsolated {
-                    guard let self, self.wifiLinks.count < 3 else { connection.cancel(); return }
+                    guard let self, self.admitInboundLink(limit: 3) else { connection.cancel(); return }
                     self.adopt(CommandLink(socket: FramedSocket(connection: connection), profile: self.profile, role: .responder), label: "inbound")
                 }
             }
@@ -749,7 +773,13 @@ final class PhoneConnection {
             sdkListener = listener
             listener.newConnectionHandler = { [weak self] connection in
                 MainActor.assumeIsolated {
-                    guard let self, self.inboundFeatures.count < 3 else { connection.cancel(); return }
+                    guard let self else { connection.cancel(); return }
+                    let pending = self.inboundFeatures.filter { !$0.isAuthenticated }
+                    switch InboundAdmission.decide(authenticated: self.inboundFeatures.count - pending.count, pending: pending.count, limit: 3) {
+                    case .accept: break
+                    case .acceptClosingOldestPending: pending.first?.close()
+                    case .refuse: connection.cancel(); return
+                    }
                     Log.link.info("Phone opened an inbound feature socket")
                     let feature = FeatureConnection(socket: FramedSocket(connection: connection), keys: self.sdkKeys)
                     feature.onClose = { [weak self, weak feature] _ in self?.inboundFeatures.removeAll { $0 === feature } }

@@ -17,7 +17,12 @@ struct KeychainItem<Value: Codable> {
         guard status == errSecSuccess, let data = result as? Data else {
             throw GalaxyError.rejected(String(localized: "Sblocca il Portachiavi per usare Galaxy Connect (errore \(status))."))
         }
-        return try JSONDecoder().decode(Value.self, from: data)
+        do {
+            return try JSONDecoder().decode(Value.self, from: data)
+        } catch {
+            Log.account.error("Keychain item \(account, privacy: .public) is unreadable: \(LoggableError.describe(error), privacy: .public)")
+            throw GalaxyError.rejected(String(localized: "I dati salvati nel Portachiavi non sono leggibili."))
+        }
     }
 
     func save(_ value: Value) throws {
@@ -49,10 +54,21 @@ enum Keychain {
     /// the build that created it, and SecItemUpdate on another build's item succeeds but leaves one
     /// that no build reads without asking (tried on macOS 27). Deleting another build's item fails
     /// (errSecInvalidOwnerEdit) unless the user let this build use it ("Consenti sempre"): then
-    /// the save fails and the old item stays as it was, still readable after asking.
+    /// the save fails and the old item stays as it was, still readable after asking. If the new
+    /// data can't be added, the old data is added back (KeychainReplace).
     static func store(_ data: Data, account: String) -> OSStatus {
-        let deleted = delete(account)
-        guard deleted == errSecSuccess || deleted == errSecItemNotFound else { return deleted }
+        switch KeychainReplace.replace(account, with: data, in: SecItemStore()) {
+        case .stored:
+            return errSecSuccess
+        case .notRemoved(let status):
+            return status
+        case .notAdded(let status, let restored):
+            Log.account.error("Saving Keychain item \(account, privacy: .public) failed (\(status, privacy: .public)), old data put back: \(restored, privacy: .public)")
+            return status
+        }
+    }
+
+    static func add(_ data: Data, account: String) -> OSStatus {
         var add = query(account)
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -61,6 +77,21 @@ enum Keychain {
 
     static func delete(_ account: String) -> OSStatus {
         SecItemDelete(query(account) as CFDictionary)
+    }
+}
+
+/// The Keychain as KeychainReplace sees it.
+private struct SecItemStore: ReplaceableStore {
+    func readWithoutAsking(_ key: String) -> Data? { KeychainHandoffStore().readWithoutAsking(key) }
+
+    func remove(_ key: String) -> Int32? {
+        let status = Keychain.delete(key)
+        return status == errSecSuccess || status == errSecItemNotFound ? nil : status
+    }
+
+    func add(_ key: String, _ data: Data) -> Int32? {
+        let status = Keychain.add(data, account: key)
+        return status == errSecSuccess ? nil : status
     }
 }
 
@@ -143,7 +174,8 @@ private struct LegacyKeychain: LegacyKeychainInteraction {
         SecKeychainSetUserInteractionAllowed(allowed)
     }
 
-    private static let lock = NSLock()
+    /// Recursive: KeychainHandoffStore.write stores through Keychain.store, which reads first.
+    private static let lock = NSRecursiveLock()
 
     static func withoutUserInteraction<T>(_ body: () -> T) -> T {
         let legacy: LegacyKeychainInteraction = LegacyKeychain()

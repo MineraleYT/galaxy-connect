@@ -118,8 +118,14 @@ public enum ProtoWire {
 
 /// Splits a byte stream into varint-length-prefixed frames.
 public struct FrameReader: Sendable {
+    /// The largest frame a peer may send before it has authenticated. Handshake messages are a few
+    /// hundred bytes, so anything bigger comes from something that is not a Galaxy device: refused
+    /// before it is buffered and decoded.
+    public static let handshakeLimit = 16 * 1024
+
     private var buffer: [UInt8] = []
-    public let maximumFrame: Int
+    /// Raised (to `ProtoWire.maximumMessage`) once the peer has authenticated.
+    public var maximumFrame: Int
 
     public init(maximumFrame: Int = ProtoWire.maximumMessage) { self.maximumFrame = maximumFrame }
 

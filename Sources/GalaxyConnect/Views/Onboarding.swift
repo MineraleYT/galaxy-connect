@@ -120,22 +120,49 @@ struct OnboardingView: View {
 
 /// While the saved account is read at the first launch: whether the welcome is for
 /// this user is not known yet, so only its backdrop (macOS may be asking for the
-/// Keychain password meanwhile).
+/// Keychain password meanwhile). If it can't be read, why, with a retry; signing out is
+/// there too, so an item that never reads does not leave the window stuck here.
 struct OnboardingWaitingView: View {
+    @Environment(AppModel.self) private var model
+    @State private var confirmSignOut = false
+
     var body: some View {
         VStack(spacing: 10) {
-            ProgressView().controlSize(.small)
-            Text("Carico l'account…").font(.system(size: 13, weight: .medium))
-            Text("Se macOS chiede la password del Portachiavi, consenti l'accesso a Galaxy Connect.")
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.6))
-                .multilineTextAlignment(.center)
+            if case .unreadable(let error) = model.account {
+                Text("Non riesco a leggere l'account").font(.system(size: 13, weight: .medium))
+                Text(verbatim: error)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button("Esci dall'account…") { confirmSignOut = true }
+                        .buttonStyle(OnboardingButtonStyle(prominent: false))
+                    Button("Riprova") { model.retryRestore() }
+                        .buttonStyle(OnboardingButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                }
+                .padding(.top, 6)
+            } else {
+                ProgressView().controlSize(.small)
+                Text("Carico l'account…").font(.system(size: 13, weight: .medium))
+                Text("Se macOS chiede la password del Portachiavi, consenti l'accesso a Galaxy Connect.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .multilineTextAlignment(.center)
+            }
         }
+        .frame(maxWidth: 440)
         .foregroundStyle(.white)
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { OnboardingBackground() }
         .environment(\.colorScheme, .dark)
+        .confirmationDialog("Uscire dall'account Samsung?", isPresented: $confirmSignOut) {
+            Button("Esci", role: .destructive) { model.signOut() }
+        } message: {
+            Text("Galaxy Connect rimuove chiavi e token da questo Mac. Gli altri dispositivi non cambiano.")
+        }
     }
 }
 
@@ -284,6 +311,16 @@ private struct AccountStep: View {
                     .foregroundStyle(.white.opacity(0.75))
                     .padding(.top, 4)
                     .help("Potrai accedere più tardi in Generale.")
+            }
+        case .unreadable(let error):
+            VStack(spacing: 12) {
+                Button("Riprova") { model.retryRestore() }
+                    .buttonStyle(OnboardingButtonStyle())
+                Text(verbatim: error)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(red: 1, green: 0.5, blue: 0.48))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         case .signingIn(let text):
             HStack(spacing: 12) {
@@ -471,6 +508,7 @@ private struct DemoHub: View {
                 } ended: {
                     dockedDropped(device)
                 }
+                .accessibilityAction(named: Text("Disconnetti")) { release(device) }
         }
         .transition(.asymmetric(insertion: .identity, removal: .scale(scale: 0.3).combined(with: .opacity)))
     }
@@ -480,6 +518,7 @@ private struct DemoHub: View {
             ForEach(waiting) { device in
                 DemoTrayItem(device: device, lifted: drag?.id == device.id)
                     .dragOrTap(in: Self.space) { tapped(device) } moved: { pickUp(device, at: $0) } ended: { trayDropped(device) }
+                    .accessibilityAction(named: Text("Connetti")) { land(device, at: dock(freeAngle(near: .pi * 0.75, excluding: device.id))) }
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
             }
             if waiting.isEmpty {
@@ -512,10 +551,15 @@ private struct DemoHub: View {
             withAnimation(.spring(duration: 0.35, bounce: 0.2)) { self.drag = nil }
             return
         }
-        let landing = offset(of: drag.location)
+        self.drag = nil
+        land(device, at: offset(of: drag.location))
+    }
+
+    /// Docks a device where it was let go (or, from VoiceOver's Connetti action, down and to
+    /// the left of the orb) and pretends to connect it.
+    private func land(_ device: Device, at landing: CGSize) {
         spots[device.id] = landing
         connecting.insert(device.id)
-        self.drag = nil
         show(String(localized: "Mi collego a \(device.name)…"))
         DispatchQueue.main.async {
             withAnimation(.spring(duration: 0.6, bounce: 0.22)) {
@@ -551,6 +595,17 @@ private struct DemoHub: View {
             self.drag = nil
         }
         guard !inside else { return }
+        show(String(localized: "\(device.name) scollegato"), for: 3)
+        if wasConnected { withAnimation { disconnectedOnce = true } }
+    }
+
+    /// What dragging a docked device out of the bubble does, for VoiceOver's Disconnetti action.
+    private func release(_ device: Device) {
+        let wasConnected = !connecting.contains(device.id)
+        withAnimation(.spring(duration: 0.45, bounce: 0.25)) {
+            spots[device.id] = nil
+            connecting.remove(device.id)
+        }
         show(String(localized: "\(device.name) scollegato"), for: 3)
         if wasConnected { withAnimation { disconnectedOnce = true } }
     }
@@ -605,6 +660,9 @@ private struct DemoDockedDevice: View {
         .frame(width: Self.size + 10, height: Self.size + 10)
         .contentShape(Circle())
         .help(device.name)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: device.name))
+        .accessibilityValue(connecting ? Text("Connessione in corso") : Text("Connesso"))
     }
 }
 
@@ -634,8 +692,11 @@ private struct DemoTrayItem: View {
                 .frame(width: 92)
         }
         .contentShape(Rectangle())
+        // The keyboard focus ring follows a rounded shape, like the hub's own corners.
+        .contentShape(.focusEffect, RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onHover { hovering = $0 }
         .help("Trascinalo sul cerchio per collegarlo")
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -670,6 +731,8 @@ private struct OnboardingBackground: View {
 /// The hub's specks of light, standing still: scattered over the whole window,
 /// each twinkling at its own pace.
 private struct StarField: View {
+    @Environment(\.ambientMotion) private var motion
+
     private struct Star { var x, y, size, phase, speed, brightness: Double }
 
     private static let stars: [Star] = {
@@ -686,8 +749,9 @@ private struct StarField: View {
     }()
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 20)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: motion.isPaused)) { context in
+            // With Reduce Motion the stars keep a fixed brightness.
+            let t = motion == .reduced ? 0 : context.date.timeIntervalSinceReferenceDate
             Canvas { canvas, size in
                 for star in Self.stars {
                     let twinkle = 0.55 + 0.45 * sin(t * star.speed + star.phase)

@@ -53,24 +53,6 @@
     },
     "%lld righe" : {
       "localizations" : {
-        "it" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld riga"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld righe"
-                }
-              }
-            }
-          }
-        },
         "en" : {
           "variations" : {
             "plural" : {
@@ -84,6 +66,24 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%lld lines"
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld riga"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld righe"
                 }
               }
             }
@@ -257,6 +257,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Turn on Bluetooth: it's needed to register this Mac on your account."
+          }
+        }
+      }
+    },
+    "Accesso al Bluetooth consentito." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bluetooth access allowed."
           }
         }
       }
@@ -501,12 +511,32 @@
         }
       }
     },
+    "Apre il pannello del dispositivo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens the device's panel"
+          }
+        }
+      }
+    },
     "Apri" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open"
+          }
+        }
+      }
+    },
+    "Apri Impostazioni…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Settings…"
           }
         }
       }
@@ -1231,6 +1261,16 @@
         }
       }
     },
+    "Collegamento all'hotspot…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Joining Hotspot…"
+          }
+        }
+      }
+    },
     "Collegamento alla fotocamera… Se il telefono chiede il permesso, consentilo." : {
       "localizations" : {
         "en" : {
@@ -1251,16 +1291,6 @@
         }
       }
     },
-    "Collegato" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connected"
-          }
-        }
-      }
-    },
     "Collegato a %@." : {
       "localizations" : {
         "en" : {
@@ -1277,16 +1307,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Connected to this Mac."
-          }
-        }
-      }
-    },
-    "Collegato all'hotspot" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connected to the hotspot"
           }
         }
       }
@@ -1421,12 +1441,42 @@
         }
       }
     },
+    "Connessione in corso" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecting"
+          }
+        }
+      }
+    },
     "Connessione non richiesta." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Unexpected connection."
+          }
+        }
+      }
+    },
+    "Connessione non riuscita: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't connect: %@"
+          }
+        }
+      }
+    },
+    "Connessione persa, mi ricollego…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connection lost, reconnecting…"
           }
         }
       }
@@ -1671,6 +1721,16 @@
         }
       }
     },
+    "Da consentire in Impostazioni di Sistema" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs your approval in System Settings"
+          }
+        }
+      }
+    },
     "Dati non validi." : {
       "localizations" : {
         "en" : {
@@ -1687,6 +1747,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Debug"
+          }
+        }
+      }
+    },
+    "Di nuovo connesso: le chiamate in arrivo squillano anche su questo Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected again: incoming calls ring on this Mac too."
           }
         }
       }
@@ -1851,6 +1921,16 @@
         }
       }
     },
+    "Esci dall'account…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign Out…"
+          }
+        }
+      }
+    },
     "Esci…" : {
       "localizations" : {
         "en" : {
@@ -1907,6 +1987,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Files in Finder"
+          }
+        }
+      }
+    },
+    "Finché non torna la connessione le chiamate non squillano qui. Il Mac riprova da solo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calls don't ring here until the connection is back. The Mac keeps trying on its own."
           }
         }
       }
@@ -2171,6 +2261,16 @@
         }
       }
     },
+    "I dati salvati nel Portachiavi non sono leggibili." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The data saved in the Keychain can't be read."
+          }
+        }
+      }
+    },
     "I file del telefono sono ancora nel Finder" : {
       "localizations" : {
         "en" : {
@@ -2221,12 +2321,32 @@
         }
       }
     },
+    "Il collegamento con il dispositivo si è interrotto. Riprova quando è di nuovo collegato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The connection to the device was lost. Try again once it's connected."
+          }
+        }
+      }
+    },
     "Il dispositivo non ha risposto. Sbloccalo e riprova." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "The device didn't respond. Unlock it and try again."
+          }
+        }
+      }
+    },
+    "Il dispositivo non si è autenticato in tempo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The device didn't authenticate in time."
           }
         }
       }
@@ -2561,6 +2681,16 @@
         }
       }
     },
+    "Impossibile scaricare la firma dell'aggiornamento: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't download the update's signature: %@"
+          }
+        }
+      }
+    },
     "Impostazioni dispositivo…" : {
       "localizations" : {
         "en" : {
@@ -2807,6 +2937,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The Samsung sign-in wasn't completed."
+          }
+        }
+      }
+    },
+    "L'aggiornamento non è firmato da Galaxy Connect e non è stato installato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The update isn't signed by Galaxy Connect and wasn't installed."
           }
         }
       }
@@ -3411,12 +3551,32 @@
         }
       }
     },
+    "Non riesco a leggere l'account" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't read the account"
+          }
+        }
+      }
+    },
     "Non riesco a rimuovere i dati dal Portachiavi (errore %d)." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't remove the data from the Keychain (error %d)."
+          }
+        }
+      }
+    },
+    "Non riesco a rimuovere i dati dell'account dal Portachiavi: al prossimo avvio Galaxy Connect potrebbe accedere di nuovo. Apri Accesso Portachiavi, cerca %@ ed elimina le voci trovate." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't remove the account data from the Keychain: Galaxy Connect may sign you back in the next time it opens. Open Keychain Access, search for %@ and delete the items it finds."
           }
         }
       }
@@ -3527,6 +3687,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Unknown number"
+          }
+        }
+      }
+    },
+    "Nuovo tentativo di connessione tra %lld s…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trying to connect again in %lld s…"
           }
         }
       }
@@ -4031,6 +4201,16 @@
         }
       }
     },
+    "Riprova" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try Again"
+          }
+        }
+      }
+    },
     "Rispondi" : {
       "localizations" : {
         "en" : {
@@ -4157,6 +4337,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ScreenCaptureKit didn't find the virtual display."
+          }
+        }
+      }
+    },
+    "Scollega dall'hotspot" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnect from Hotspot"
           }
         }
       }
@@ -4787,6 +4977,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "USB read failed: %@"
+          }
+        }
+      }
+    },
+    "macOS apre Galaxy Connect all'accesso solo dopo che lo attivi in Generali > Elementi login ed estensioni." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS opens Galaxy Connect at login only after you turn it on in General > Login Items & Extensions."
           }
         }
       }

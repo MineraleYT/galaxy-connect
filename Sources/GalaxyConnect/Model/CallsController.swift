@@ -33,6 +33,8 @@ final class CallsController {
     private(set) var activity = ""
     /// Since when calls ring here (registered with Samsung), while on.
     private(set) var readySince: Date?
+    /// The connection to the calls server dropped while on and this Mac is registering again by itself.
+    private(set) var reconnecting = false
 
     /// A call that rang on this Mac, for the list on the Calls page.
     struct RecentCall: Identifiable {
@@ -110,7 +112,7 @@ final class CallsController {
     /// Removes an enrollment left by a run that was interrupted. Does nothing without a journal entry.
     /// Runs in the background without touching `phase`: calls are off, and the switch must show that.
     func recoverLeftover() {
-        guard !isRunning, recovery == nil, (try? journal.load()) != nil else { return }
+        guard !isDemo, !isRunning, recovery == nil, (try? journal.load()) != nil else { return }
         recovery = Task {
             defer { recovery = nil }
             note(String(localized: "Rimuovo una registrazione rimasta da un'esecuzione precedente…"))
@@ -126,9 +128,21 @@ final class CallsController {
     }
 
     /// Turns calls off, or stops a running check. Hangs up and cleans up.
-    func cancel() { task?.cancel() }
+    func cancel() {
+        guard !isDemo else {
+            isOn = false
+            readySince = nil
+            return
+        }
+        task?.cancel()
+    }
 
     func turnOn() {
+        guard !isDemo else {
+            isOn = true
+            readySince = .now
+            return
+        }
         if Alert.saved == .notification { Notifier.requestPermission() }
         start()
     }
@@ -180,6 +194,7 @@ final class CallsController {
         lineCalls = []
         activity = ""
         readySince = nil
+        reconnecting = false
         callError = nil
         let pendingRecovery = recovery
         task = Task {
@@ -201,6 +216,7 @@ final class CallsController {
             await Task { @MainActor in await self.cleanUp(context) }.value
             isOn = false
             readySince = nil
+            reconnecting = false
             lineCalls = []
             setCall(nil)
             endMedia()
@@ -230,13 +246,25 @@ final class CallsController {
             if self.lineCalls != registrar.lineCalls { self.lineCalls = registrar.lineCalls }
             self.activity = Self.describe(registrar)
         }
-        registrar.onIncomingCall = { [weak self] call in self?.incoming(call) }
+        registrar.onIncomingCall = { [weak self, weak registrar] call in self?.incoming(call, next: { registrar?.nextRingingCall }) }
         do {
             try await registrar.connectAndRegister { [weak self] text in self?.note(text) }
             note(String(localized: "Registrazione SIP riuscita (scadenza \(registrar.expires) s, GRUU: \(registrar.publicGruu != nil ? "sì" : "no"))."))
             note(String(localized: "Pronto: le chiamate in arrivo squillano anche su questo Mac."))
             readySince = .now
-            while !Task.isCancelled, !connectionLost { try? await Task.sleep(nanoseconds: 300_000_000) }
+            var backoff = ReconnectBackoff()
+            // Calls stay on until turned off: a lost connection (sleep, a new network, a failed refresh or
+            // keepalive) is followed by a new registration, retried with a growing pause until it works.
+            while !Task.isCancelled {
+                while !Task.isCancelled, !connectionLost { try? await Task.sleep(nanoseconds: 300_000_000) }
+                guard !Task.isCancelled else { break }
+                backoff.connectionLost(after: readySince.map { Date.now.timeIntervalSince($0) } ?? 0)
+                readySince = nil
+                lineCalls = []
+                reconnecting = true
+                try await reconnect(registrar, backoff: &backoff)
+                reconnecting = false
+            }
             report(registrar)
             await Task { @MainActor in
                 let code = await registrar.stop()
@@ -250,9 +278,34 @@ final class CallsController {
         registrar.onIncomingCall = nil
     }
 
+    /// Registers again after a lost connection, waiting longer after each failed attempt. Returns once
+    /// registered or when calls are turned off. A token the server still refuses after a refresh ends calls
+    /// with that error: retrying it would never work.
+    private func reconnect(_ registrar: SIPRegistrar, backoff: inout ReconnectBackoff) async throws {
+        while !Task.isCancelled {
+            let delay = backoff.nextDelay()
+            note(String(localized: "Nuovo tentativo di connessione tra \(Int(delay)) s…"))
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            connectionLost = false
+            do {
+                try await registrar.reconnect { [weak self] text in self?.note(text) }
+                note(String(localized: "Di nuovo connesso: le chiamate in arrivo squillano anche su questo Mac."))
+                readySince = .now
+                return
+            } catch SIPRegistrar.RegistrarError.tokenRejected {
+                throw SIPRegistrar.RegistrarError.tokenRejected
+            } catch {
+                Log.calls.error("Reconnect failed: \(LoggableError.describe(error), privacy: .public)")
+                note(String(localized: "Connessione non riuscita: \(String(describing: error))"))
+            }
+        }
+    }
+
     // MARK: Incoming calls
 
-    private func incoming(_ changed: IncomingCall) {
+    /// `next` gives the call still ringing here that should take the place of the one on screen once it is over.
+    private func incoming(_ changed: IncomingCall, next: () -> IncomingCall?) {
         if changed.onMedia == nil {
             changed.onMedia = { [weak self] event in self?.mediaEvent(event) }
         }
@@ -264,16 +317,25 @@ final class CallsController {
                     remember(changed)
                 }
                 setCall(nil)
+                // Another call that started ringing meanwhile is still ringing: it is shown and rings now,
+                // or it could not be answered and would give up unseen.
+                if let waiting = next() { show(waiting) }
             }
             return
         }
-        if call == nil || call === changed {
-            let isNew = call == nil
+        if call == nil {
+            show(changed)
+        } else if call === changed {
             setCall(changed)
-            if isNew, changed.isRinging {
-                note(String(localized: "Chiamata in arrivo."))
-                alert(for: changed)
-            }
+        }
+    }
+
+    /// Makes `call` the one on screen and, while it rings, announces it.
+    private func show(_ call: IncomingCall) {
+        setCall(call)
+        if call.isRinging {
+            note(String(localized: "Chiamata in arrivo."))
+            alert(for: call)
         }
     }
 
@@ -299,8 +361,13 @@ final class CallsController {
 
     func removeRecentCall(_ call: RecentCall) { recentCalls.removeAll { $0.id == call.id } }
 
+    /// Demo mode: the switch only pretends. Turning calls on, off or cleaning up never reaches
+    /// Samsung, so it can't remove this Mac from the real line or add it.
+    @ObservationIgnored private var isDemo = false
+
     /// Example state for screenshots only (GALAXY_CONNECT_DEMO=1); nothing is registered.
     func loadDemo() {
+        isDemo = true
         isOn = true
         readySince = .now.addingTimeInterval(-2 * 3600)
         recentCalls = [
@@ -376,11 +443,18 @@ final class CallsController {
         case .start(let plan):
             startMedia(plan)
         case .replace(let plan):
-            media?.stop(closeSocket: false)
-            media = nil
-            startMedia(plan)
-        case .sending(let value):
-            media?.setSendEnabled(value)
+            guard let media else { startMedia(plan); return }
+            // Never a new session here: it would restart the inbound SRTP context at rollover counter 0.
+            do {
+                try media.update(plan) // the direction is part of the plan
+                Log.calls.info("Call audio updated (mode \(plan.encoderMode, privacy: .public), \(plan.suite, privacy: .public))")
+            } catch {
+                callError = String(localized: "L'audio della chiamata non è partito: \(String(describing: error))")
+                Log.calls.error("Call audio update failed: \(LoggableError.describe(error), privacy: .public)")
+                call?.hangUp()
+            }
+        case .direction(let direction):
+            media?.setDirection(direction)
             callRevision &+= 1
         case .stop:
             endMedia()
@@ -393,7 +467,7 @@ final class CallsController {
             let session = try CallMedia.session(plan: plan, socket: socket, audio: CallAudioEngine(), queue: mediaQueue)
             session.setMuted(muted)
             try session.start()
-            session.setSendEnabled(plan.sendsAudio)
+            session.setSendEnabled(true) // answered: the plan's direction decides what flows, and re-INVITEs change it
             media = session
             Log.calls.info("Call audio started (mode \(plan.encoderMode, privacy: .public), \(plan.suite, privacy: .public))")
         } catch {
@@ -466,6 +540,8 @@ final class CallsController {
 
     private func note(_ text: String) {
         lines.append(text)
+        // Calls can stay on for days, and offline every reconnect attempt adds a few lines.
+        if lines.count > 200 { lines.removeFirst(lines.count - 200) }
         Log.calls.info("\(text, privacy: .public)")
     }
 

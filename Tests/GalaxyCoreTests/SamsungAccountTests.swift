@@ -7,6 +7,13 @@ import Crypto
 import _CryptoExtras
 @testable import GalaxyCore
 
+/// A Keychain that is locked: every read fails.
+struct UnreadableStore: CredentialStore {
+    func load() throws -> SamsungCredentials? { throw GalaxyError.rejected("Portachiavi bloccato") }
+    func save(_ credentials: SamsungCredentials) throws {}
+    func delete() throws {}
+}
+
 final class MemoryStore: CredentialStore, @unchecked Sendable {
     private let lock = NSLock()
     private var value: SamsungCredentials?
@@ -20,6 +27,8 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
     let lock = NSLock()
     let rsa = try! _RSA.Encryption.PrivateKey(keySize: .bits2048)
     var log: [String] = []
+    /// Runs before each request is answered, e.g. to sign out while a refresh waits for the network.
+    var beforeResponse: ((String) -> Void)?
     var hasCertificate = false
     var macName = "Mac"
     let mac: BluetoothAddress
@@ -32,6 +41,7 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
         let url = request.url!
         let route = (request.httpMethod ?? "GET") + " " + url.host! + url.path
         lock.withLock { log.append(route) }
+        beforeResponse?(route)
         let (status, object): (Int, Any) = try respond(route, request)
         let data = try JSONSerialization.data(withJSONObject: object)
         return (data, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
@@ -135,7 +145,7 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
         #expect(saved.loginID == "me@example.com")
         #expect(saved.registrationID == "reg-42")
         #expect(saved.bluetoothAddress == mac.description)
-        #expect(await account.signedInLogin() == "me@example.com")
+        #expect(try await account.signedInLogin() == "me@example.com")
 
         // Refresh uses stored tokens and the existing certificate: no login, no new CSR.
         fake.lock.withLock { fake.log.removeAll() }
@@ -156,6 +166,39 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
         fake.lock.withLock { fake.log.removeAll() }
         _ = try await account.refresh(bluetoothAddress: mac)
         #expect(!fake.lock.withLock { fake.log }.contains("POST play.samsungcloud.com/certificate/v2/certificates"))
+    }
+
+    /// A refresh still waiting for Samsung when the user signs out must not save its tokens and
+    /// bring the account back; nor overwrite the credentials of a sign-in made meanwhile.
+    @Test(arguments: [false, true])
+    func staleRefreshDoesNotSaveOverANewSession(signsInAgain: Bool) async throws {
+        let fake = FakeSamsung(mac: mac, phone: phone)
+        let store = MemoryStore()
+        let account = SamsungAccount(http: fake, store: store, region: "IT")
+        _ = try await account.signIn(bluetoothAddress: mac, browser: { try fake.browser($0) })
+        var expired = try #require(try store.load())
+        expired.accessExpires = .distantPast
+        try store.save(expired)
+
+        var newer = expired
+        newer.masterToken = "MASTER-2"
+        newer.accessToken = "ACCESS-2"
+        fake.beforeResponse = { route in
+            guard route.hasSuffix("/auth/oauth2/token") else { return }
+            if signsInAgain { try? store.save(newer) } else { try? store.delete() }
+        }
+        await #expect(throws: GalaxyError.self) { try await account.refresh(bluetoothAddress: mac) }
+        #expect(try store.load() == (signsInAgain ? newer : nil))
+    }
+
+    /// A store that can't be read (a locked Keychain, a cancelled password prompt) is not the
+    /// same as no saved account: the app must not show the user as signed out.
+    @Test func unreadableStoreIsNotSignedOut() async throws {
+        let account = SamsungAccount(http: FakeSamsung(mac: mac, phone: phone), store: UnreadableStore(), region: "IT")
+        await #expect(throws: GalaxyError.self) { try await account.signedInLogin() }
+
+        let empty = SamsungAccount(http: FakeSamsung(mac: mac, phone: phone), store: MemoryStore(), region: "IT")
+        #expect(try await empty.signedInLogin() == nil)
     }
 
     /// An OAuth error redirect carries escapes in its fragment: signing in

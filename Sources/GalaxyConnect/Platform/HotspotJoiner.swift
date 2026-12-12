@@ -9,7 +9,9 @@ import GalaxyCore
 @MainActor
 final class HotspotJoiner: NSObject, CLLocationManagerDelegate {
     private var location: CLLocationManager?
-    private var permission: CheckedContinuation<Void, Error>?
+    /// The Location prompt's answer. A second join while the prompt shows ends
+    /// the first one's wait instead of leaving it hanging.
+    private let permission = PendingAnswer()
 
     func join(_ credentials: AutoHotspot.Credentials) async throws {
         guard credentials.usable, let ssid = credentials.ssid, let password = credentials.password else {
@@ -49,6 +51,13 @@ final class HotspotJoiner: NSObject, CLLocationManagerDelegate {
         throw lastError
     }
 
+    /// Leaves `ssid` if this Mac is still on it; a network the user has since
+    /// switched to is left alone.
+    func leave(_ ssid: String) {
+        guard let interface = CWWiFiClient.shared().interface(), interface.ssid() == ssid else { return }
+        interface.disassociate()
+    }
+
     nonisolated private static func associate(interface: CWInterface, ssid: String, password: String) throws {
         if interface.ssid() == ssid { return }
         let networks = try interface.scanForNetworks(withSSID: Data(ssid.utf8))
@@ -85,10 +94,7 @@ final class HotspotJoiner: NSObject, CLLocationManagerDelegate {
         location = manager
         manager.delegate = self
         if manager.authorizationStatus == .notDetermined {
-            try await withCheckedThrowingContinuation { continuation in
-                permission = continuation
-                manager.requestWhenInUseAuthorization()
-            }
+            try await permission.wait { manager.requestWhenInUseAuthorization() }
         }
         guard manager.authorizationStatus == .authorizedAlways else {
             throw GalaxyError.rejected(String(localized: "Consenti la posizione a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Localizzazione. macOS la richiede per trovare le reti Wi‑Fi."))
@@ -98,13 +104,9 @@ final class HotspotJoiner: NSObject, CLLocationManagerDelegate {
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let status = manager.authorizationStatus
         MainActor.assumeIsolated {
-            guard status != .notDetermined, let pending = permission else { return }
-            permission = nil
-            if status == .authorizedAlways {
-                pending.resume()
-            } else {
-                pending.resume(throwing: GalaxyError.rejected(String(localized: "Senza la posizione macOS non permette di cercare la rete del telefono.")))
-            }
+            guard status != .notDetermined else { return }
+            permission.answer(status == .authorizedAlways ? .success(())
+                : .failure(GalaxyError.rejected(String(localized: "Senza la posizione macOS non permette di cercare la rete del telefono."))))
         }
     }
 }

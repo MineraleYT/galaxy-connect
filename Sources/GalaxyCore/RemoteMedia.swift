@@ -178,10 +178,11 @@ public struct RemoteMediaDownload: Sendable {
         }
     }
 
-    /// The last path component, without anything that could leave the folder.
-    static func safeName(_ raw: String) -> String {
+    /// The last path component, without anything that could leave the folder or hide the file;
+    /// `fallback` when nothing usable is left.
+    static func safeName(_ raw: String, fallback: String = "foto.jpg") -> String {
         let last = raw.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
         let cleaned = last.filter { !$0.isNewline && $0 != ":" }.trimmingCharacters(in: .whitespaces)
-        return cleaned.isEmpty || cleaned.hasPrefix(".") ? "foto.jpg" : String(cleaned.prefix(128))
+        return cleaned.isEmpty || cleaned.hasPrefix(".") ? fallback : String(cleaned.prefix(128))
     }
 }

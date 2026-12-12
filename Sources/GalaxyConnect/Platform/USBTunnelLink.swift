@@ -4,6 +4,7 @@ import IOKit
 import IOKit.usb
 import IOUSBHost
 import Network
+import os
 
 /// Second screen over Samsung's own USB channel (the tablet's `ss_conn_daemon2`),
 /// no adb needed. Gives the controller the same local endpoints adb did:
@@ -34,6 +35,10 @@ final class USBTunnelLink: @unchecked Sendable {
     private var keepAlive: DispatchSourceTimer?
     private var listeners: [NWListener] = []
     private var connections: [USBTunnel.StreamID: NWConnection] = [:]
+    /// The local port of each connection this link opened to our own `fromDevice` servers. Any
+    /// local process can connect to those servers too: this is how they tell the tablet's
+    /// connections apart. Read from the main queue, hence the lock.
+    private let localPorts = OSAllocatedUnfairLock<[USBTunnel.StreamID: UInt16]>(initialState: [:])
     private var portWaiters: [Port: [(Bool) -> Void]] = [:]
     private var finished = false
     private var reportedDrops = 0
@@ -149,6 +154,7 @@ final class USBTunnelLink: @unchecked Sendable {
         listeners.removeAll()
         connections.values.forEach { $0.cancel() }
         connections.removeAll()
+        localPorts.withLock { $0.removeAll() }
         for waiters in portWaiters.values { waiters.forEach { $0(false) } }
         portWaiters.removeAll()
         interface?.destroy()
@@ -215,6 +221,12 @@ final class USBTunnelLink: @unchecked Sendable {
         perform(outputs)
     }
 
+    /// A connection to one of our `fromDevice` servers comes from this link (so from the tablet)
+    /// when its remote port is the local port of a connection the link opened.
+    func carries(localPort port: UInt16) -> Bool {
+        localPorts.withLock { $0.values.contains(port) }
+    }
+
     /// The tablet connected to a `fromDevice` port: connect to our local server.
     private func connectLocal(_ id: USBTunnel.StreamID, port: UInt16) {
         let options = NWProtocolTCP.Options()
@@ -227,6 +239,9 @@ final class USBTunnelLink: @unchecked Sendable {
             switch state {
             case .ready:
                 answered = true
+                if case .hostPort(_, let local)? = connection.currentPath?.localEndpoint {
+                    self.localPorts.withLock { $0[id] = local.rawValue }
+                }
                 self.perform(self.session.acceptIncoming(id, connected: true))
                 self.pump(id, connection)
             case .failed, .waiting, .cancelled:
@@ -248,6 +263,7 @@ final class USBTunnelLink: @unchecked Sendable {
             if let data, !data.isEmpty { self.perform(self.session.send(data, on: id)) }
             if complete || error != nil {
                 self.connections[id] = nil
+                self.localPorts.withLock { $0[id] = nil }
                 connection.cancel()
                 self.perform(self.session.close(id))
                 return
@@ -271,12 +287,14 @@ final class USBTunnelLink: @unchecked Sendable {
                 if let connection = connections[id] { pump(id, connection) }
             case .streamFailed(let id):
                 connections.removeValue(forKey: id)?.cancel()
+                localPorts.withLock { $0[id] = nil }
             case .incomingStream(let id, let port):
                 connectLocal(id, port: port)
             case .received(let id, let data):
                 connections[id]?.send(content: data, completion: .idempotent)
             case .streamClosed(let id):
                 connections.removeValue(forKey: id)?.cancel()
+                localPorts.withLock { $0[id] = nil }
             case .datagram:
                 break
             case .portOpened(let port), .portFailed(let port):

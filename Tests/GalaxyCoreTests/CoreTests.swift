@@ -45,6 +45,19 @@ private func profile(local: String, peers: [String], key: Data = Data(repeating:
         #expect(try CommandPacket(decoding: #require(try reader.next())).body.count == 200)
         #expect(try reader.next() == nil)
     }
+
+    @Test func frameReaderRefusesOversizeFramesUntilRaised() throws {
+        let big = FrameReader.frame(Data(repeating: 7, count: FrameReader.handshakeLimit + 1))
+        var reader = FrameReader(maximumFrame: FrameReader.handshakeLimit)
+        // Only the length prefix has arrived: refused before the body is buffered.
+        reader.append(big.prefix(3))
+        #expect(throws: GalaxyError.self) { try reader.next() }
+
+        var authenticated = FrameReader(maximumFrame: FrameReader.handshakeLimit)
+        authenticated.maximumFrame = ProtoWire.maximumMessage
+        authenticated.append(big)
+        #expect(try authenticated.next()?.count == FrameReader.handshakeLimit + 1)
+    }
 }
 
 @Suite struct PacketTests {

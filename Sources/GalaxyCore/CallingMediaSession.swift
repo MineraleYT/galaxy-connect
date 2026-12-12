@@ -4,6 +4,8 @@ import Foundation
 public struct CallMediaStats: Equatable, Sendable {
     public var sent = 0, received = 0, rejected = 0, decodeErrors = 0
     public var lost = 0, late = 0, duplicates = 0
+    /// Times the remote restarted its stream (new SSRC or sequence) and playback followed it.
+    public var resyncs = 0
     public var encoded = 0, encodeFailures = 0, protectFailures = 0, sendFailures = 0
     public var latchedToSource = false
 }
@@ -12,17 +14,17 @@ public struct CallMediaStats: Equatable, Sendable {
 /// timestamp advances by 320 per frame. SRTCP is not implemented: no RTCP is sent and inbound RTCP
 /// fails authentication and is counted as rejected.
 public final class CallMediaSession: @unchecked Sendable {
-    private let plan: CallMediaPlan
+    private var plan: CallMediaPlan
     private let socket: UDPSocket
     private let audio: CallAudioIO
     private let codec: AMRWBCodec
-    private let srtp: SRTPSession
+    private var srtp: SRTPSession
     public let queue: DispatchQueue
     private var sendTimer: DispatchSourceTimer?
     private var playTimer: DispatchSourceTimer?
     private var sequence = UInt16.random(in: 0...UInt16.max)
     private var timestamp = UInt32.random(in: 0...UInt32.max)
-    private let ssrc = UInt32.random(in: 1...UInt32.max)
+    private var ssrc = UInt32.random(in: 1...UInt32.max)
     private var first = true
     private var jitter = JitterBuffer()
     private var remoteIP: String
@@ -51,8 +53,54 @@ public final class CallMediaSession: @unchecked Sendable {
 
     public func setMuted(_ value: Bool) { queue.async { self.muted = value } }
 
-    /// Until the call is answered the microphone is not sent.
+    /// Applies a plan the network renegotiated mid-call (UPDATE) to the running audio.
+    ///
+    /// With the same keys, suite and tag length the SRTP session is kept, with our SSRC and sequence: the remote
+    /// keeps its crypto context too (RFC 4568), and its rollover counter may already be past 0, so a new inbound
+    /// context, which assumes 0, would reject every packet for the rest of the call. Only the destination, payload
+    /// type, framing and direction change. New keys start new SRTP streams on both sides, so the session is
+    /// rebuilt then, with a new SSRC and sequence for ours.
+    public func update(_ new: CallMediaPlan) throws {
+        guard let port = UInt16(exactly: new.remotePort) else { throw GalaxyError.malformed("Invalid call media port.") }
+        try queue.sync {
+            let rekeyed = new.inboundKey != plan.inboundKey || new.outboundKey != plan.outboundKey
+                || new.suite != plan.suite || new.tagBytes != plan.tagBytes
+            if rekeyed {
+                let ssrc = UInt32.random(in: 1...UInt32.max)
+                srtp = try SRTPSession(outboundKey: new.outboundKey, inboundKey: new.inboundKey, ssrc: ssrc, tagBytes: new.tagBytes)
+                self.ssrc = ssrc
+                sequence = UInt16.random(in: 0...UInt16.max)
+                first = true
+                jitter = JitterBuffer()
+            }
+            // A moved address is followed, and latched again to whatever source then proves it has the key. An
+            // unchanged one keeps the latch: the SDP address may not be where the packets really come from.
+            if new.remoteIP != plan.remoteIP || new.remotePort != plan.remotePort {
+                remoteIP = new.remoteIP
+                remotePort = port
+                sourceLatched = false
+            }
+            plan = new
+            onLog?("media update remote=\(new.remoteIP):\(new.remotePort) pt=\(new.payloadType) mode=\(new.encoderMode) octet=\(new.octetAligned) suite=\(new.suite) dir=\(new.direction) rekeyed=\(rekeyed)")
+        }
+    }
+
+    /// Tests start the sequence where they need it, for example just before it wraps.
+    func setSequence(_ value: UInt16) { queue.sync { sequence = value } }
+
+    /// Until the call is answered the microphone is not sent. Whether audio flows once answered is the plan's
+    /// direction, which `setDirection` and `update` change.
     public func setSendEnabled(_ value: Bool) { queue.async { self.sendEnabled = value } }
+
+    /// Hold or resume from a re-INVITE. Only the direction changes: same keys, SSRC, sequence and destination.
+    /// A call answered `sendonly` or `inactive` starts sending and playing once it is resumed to `sendrecv`.
+    public func setDirection(_ direction: String) {
+        queue.async {
+            guard direction != self.plan.direction else { return }
+            self.plan.direction = direction
+            self.onLog?("media direction dir=\(direction)")
+        }
+    }
 
     /// During early media the network needs a return path through NAT: send encrypted silence only,
     /// never microphone samples, until the INVITE is answered.
@@ -80,7 +128,7 @@ public final class CallMediaSession: @unchecked Sendable {
             playTimer?.cancel()
             sendTimer = nil
             playTimer = nil
-            onLog?("media stop sent=\(stats.sent) received=\(stats.received) rejected=\(stats.rejected)")
+            onLog?("media stop sent=\(stats.sent) received=\(stats.received) rejected=\(stats.rejected) resyncs=\(stats.resyncs)")
         }
         audio.stop()
         if closeSocket { socket.close() } else { socket.stopReceiving() }
@@ -148,10 +196,11 @@ public final class CallMediaSession: @unchecked Sendable {
                 return
             }
             stats.received += 1
-            jitter.push(sequence: packet.sequence, frame: samples)
+            jitter.push(sequence: packet.sequence, frame: samples, ssrc: packet.ssrc)
             stats.lost = jitter.lost
             stats.late = jitter.late
             stats.duplicates = jitter.duplicates
+            stats.resyncs = jitter.resyncs
         }
     }
 

@@ -25,8 +25,10 @@ final class FramedSocket {
     var onClose: ((String) -> Void)?
 
     private let connection: NWConnection
-    private var reader = FrameReader()
+    private var reader = FrameReader(maximumFrame: FrameReader.handshakeLimit)
     private var closed = false
+    /// Closes the socket if the peer has not authenticated in time (see `InboundAdmission`).
+    private var handshakeDeadline: DispatchWorkItem?
 
     init(connection: NWConnection) { self.connection = connection }
 
@@ -47,8 +49,21 @@ final class FramedSocket {
         connection.viabilityUpdateHandler = { [weak self] viable in
             if !viable { self?.close(String(localized: "Rete non disponibile.")) }
         }
+        let deadline = DispatchWorkItem { [weak self] in
+            self?.close(String(localized: "Il dispositivo non si è autenticato in tempo."))
+        }
+        handshakeDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + InboundAdmission.handshakeTimeout, execute: deadline)
         connection.start(queue: .main)
         receive()
+    }
+
+    /// The peer has authenticated: from now on it may send frames of any allowed size, and
+    /// the socket stays open past the handshake deadline.
+    func authenticated() {
+        handshakeDeadline?.cancel()
+        handshakeDeadline = nil
+        reader.maximumFrame = ProtoWire.maximumMessage
     }
 
     func send(_ message: Data) {
@@ -61,6 +76,8 @@ final class FramedSocket {
     func close(_ reason: String) {
         guard !closed else { return }
         closed = true
+        handshakeDeadline?.cancel()
+        handshakeDeadline = nil
         connection.cancel()
         onClose?(reason)
     }
@@ -97,6 +114,8 @@ final class CommandLink {
     var onCommand: ((CommandPacket, Command) -> Void)?
     var onClose: ((String) -> Void)?
     private(set) var ready = false
+    /// Whether the device opened this link to one of our listeners.
+    var isInbound: Bool { if case .responder = role { true } else { false } }
     /// The account device that authenticated on this link.
     private(set) var peer: BluetoothAddress?
     var sessionKey: Data? { session?.sessionKey }
@@ -187,6 +206,7 @@ final class CommandLink {
 
     private func becomeReady(_ result: Handshake.Result) {
         session = CommandSession(result: result, revision: profile.revision)
+        socket.authenticated()
         peer = result.peer.address
         ready = true
         // The phone drops an idle link after ~25 s.
@@ -249,6 +269,7 @@ final class UploadConnection {
                 let (confirmation, result) = try initiator.finish(CommandPacket(decoding: frame))
                 socket.send(confirmation.encoded)
                 self.initiator = nil
+                socket.authenticated()
                 key = result.sessionKey
                 Log.clipboard.info("Upload channel authenticated; sending image")
                 try perform(upload.start())

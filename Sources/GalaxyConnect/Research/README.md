@@ -41,7 +41,7 @@ DistributedNotificationCenter.default().postNotificationName(
 | `dumpResources` | – | Saves every device's resource tree now |
 | `storage`, `storageStop` | `phone`, `tablet` or none | Phone files in Finder |
 | `multiControl`, `multiControlStop` | `phone`, `tablet` or none | Multi Control |
-| `hotspot` | – | Auto Hotspot: ask the phone and join it |
+| `hotspot`, `hotspotStop` | – | Auto Hotspot: ask the first connected phone and join it; leave it |
 | `callPopup`, `callNotification` | `<name>\|<number>` or none | Shows the incoming call pop-up or notification with an example caller |
 | `phoneMedia` | `<kind>:on` or `<kind>:off` | The device panel's Media control switch |
 | `showDevice` | `phone`, `tablet` | Opens that device's panel in the main window |
@@ -358,3 +358,35 @@ UDP 19000/19001 (RTP/RTCP), 50001/50002 (hardware cursor).
   (16.5 ms without), whatever the content; speed-over-quality changed nothing.
 - `experimental.secondScreen.stats` logs per-stage timings every 2 s
   (capture, encode, USB send, frame sizes, frame interval).
+
+### Security limits of Samsung's protocol
+
+The phone and tablet require these choices, so Galaxy Connect reproduces them;
+nothing on the Mac's side alone can change them. What the encryption does
+**not** protect against, for someone who can watch or tamper with the Wi-Fi
+(or Bluetooth) traffic between the Mac and the devices:
+
+- **Handshake** (`GalaxyCore/Handshake.swift`). Every handshake message, from
+  every device, is sealed with AES-256-GCM under the long-lived account key
+  and a fixed all-zero nonce. Reusing a nonce gives away the XOR of the
+  plaintexts and the GHASH key, so an observer of two handshakes can forge
+  GCM tags under that key. No practical man-in-the-middle was found: each
+  side proves the other's ephemeral public key with 6 bytes of its SHA-256,
+  which the attacker cannot produce without the keystream at that position.
+- **Session key.** The raw P-256 ECDH secret is the AES key, with no key
+  derivation step.
+- **Command channel** (`GalaxyCore/SessionCrypto.swift`, `Session.swift`).
+  AES-256-CBC with a random IV and **no MAC**. Commands can be altered
+  predictably (bit flips in a block garble the one before) and replayed
+  within a session. Incoming sequence numbers are not checked; whether the
+  phones would accept a check (in order, no repeats) is still to be tried.
+- **Feature channels** (`GalaxyCore/FeatureProtocol.swift`: Multi Control,
+  Storage Share, Camera Share). CBC with one fixed IV per channel and no MAC,
+  so the encryption is deterministic: the same message always gives the same
+  ciphertext. Multi Control key events are 4 bytes, one block each, so
+  someone watching the network sees which key events repeat and could
+  recover typed text by frequency analysis.
+
+In practice: on a network you don't trust (public Wi-Fi), Multi Control
+typing and commands sent over Wi-Fi are not confidential or tamper-proof in
+the way TLS would be.
