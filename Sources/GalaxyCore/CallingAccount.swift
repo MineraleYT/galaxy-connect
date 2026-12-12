@@ -14,6 +14,8 @@ public struct CallingAccountContext: Sendable, Equatable {
     public let entitlement: URL
     /// Device ids already enrolled on the line (this Mac's own id may be among them).
     public let deviceIDs: [String]
+    /// Samsung's message store for texts on other devices (`nms_address`), when the line has one.
+    public var nmsServer: URL? = nil
 
     /// Deterministic per Mac and account, so a leftover enrollment is always recognizable as ours.
     public var deviceID: String { "pc_" + Self.uuid5(installationID + userID).replacingOccurrences(of: "-", with: "") }
@@ -32,29 +34,53 @@ public struct CallingAccountContext: Sendable, Equatable {
         return [hex[0..<4], hex[4..<6], hex[6..<8], hex[8..<10], hex[10..<16]].map { $0.joined() }.joined(separator: "-")
     }
 
-    /// Body of the enrollment request for this Mac as a secondary calling device.
-    public func enrollment(deviceName: String) -> [String: Any] {
+    /// Body of the enrollment (POST) or update (PUT) of this Mac as a secondary device for `services`.
+    public func enrollment(deviceName: String, services: Set<CMCService> = [.calls]) -> [String: Any] {
+        enrollment(deviceID: deviceID, serial: Self.uuid5(installationID), deviceName: deviceName, services: services)
+    }
+
+    /// The same body for any device id (the research tool enrolls one of its own).
+    func enrollment(deviceID: String, serial: String, deviceName: String, services: Set<CMCService>) -> [String: Any] {
         [
             "account_type": "Samsung Account", "device_id": deviceID, "device_name": deviceName,
             "push_type": "wns", "push_token": "push-token-not-ready", "device_type": "PC", "model_number": "Mac",
-            "cmc_version": "2", "include_device_counting": true, "active_services": ["callforking", "calllogv2"],
+            "cmc_version": "2", "include_device_counting": true,
+            "active_services": CMCService.allCases.filter(services.contains).flatMap(\.activeServices),
             "device_data": [
                 "general_info": ["version": "1.1.03"],
-                "device_property": ["network_info": ["serial": Self.uuid5(installationID)]],
+                "device_property": ["network_info": ["serial": serial]],
                 "cmc_policy": [
                     "migrate_device": ["value": true], "activation_control": ["value": true],
                     "respective_control": ["value": true], "same_wifi_network": ["value": false],
                     "emergency_call": ["supported": false],
                 ],
                 "cmc_capability": [
-                    "cmc_service_type": ["message_sync": ["supported": false], "call_log_sync": ["supported": true],
-                                         "call_forking": ["supported": true]],
+                    "cmc_service_type": ["message_sync": ["supported": services.contains(.texts)], "call_log_sync": ["supported": true],
+                                         "call_forking": ["supported": services.contains(.calls)]],
                     "dual_sim_supported": ["supported": true],
                     "contact_sync_mode": ["access_type": 0, "value": 1],
                 ],
-                "cmc_state": ["cmc_activation_info": ["activation": 1, "call_activation": 1, "message_activation": 0]],
+                "cmc_state": ["cmc_activation_info": [
+                    "activation": 1,
+                    "call_activation": services.contains(.calls) ? 1 : 0,
+                    "message_activation": services.contains(.texts) ? 1 : 0,
+                ]],
             ],
         ]
+    }
+}
+
+/// What this Mac's own device on the line is enrolled for. One device carries both, like a Galaxy Tab:
+/// the phone lists it once, with its own switches for calls and texts.
+public enum CMCService: String, Sendable, Hashable, CaseIterable {
+    case calls, texts
+
+    /// Samsung's names in `active_services`.
+    var activeServices: [String] {
+        switch self {
+        case .calls: ["callforking", "calllogv2"]
+        case .texts: ["message", "msglogv2"]
+        }
     }
 }
 
@@ -185,11 +211,13 @@ extension SamsungAccount {
         var configHeaders = headers
         configHeaders["Auth-Device-Id"] = identifier
         let response = try await json(server.appendingPathComponent("1.0/users/\(user)/lines/\(id)/deviceconfiguration"), headers: configHeaders)
-        let servers = ((response["configurations"] as? [String: Any])?["pcscf_address_list"] as? [String]) ?? []
+        let configurations = response["configurations"] as? [String: Any]
+        let servers = (configurations?["pcscf_address_list"] as? [String]) ?? []
         guard !servers.isEmpty, servers.count <= 16 else { throw GalaxyError.rejected("Samsung non ha indicato server per le chiamate.") }
         return CallingAccountContext(userID: account.userID, installationID: account.deviceID, lineID: id, primaryID: identifier,
                                      servers: servers, headers: headers, entitlement: es,
-                                     deviceIDs: devices.compactMap { $0["device_id"] as? String })
+                                     deviceIDs: devices.compactMap { $0["device_id"] as? String },
+                                     nmsServer: (configurations?["nms_address"] as? String).flatMap(TextStore.serverURL))
     }
 
     // MARK: Own-device enrollment (reversible, journaled)
@@ -204,38 +232,58 @@ extension SamsungAccount {
         return headers
     }
 
-    /// Enrolls this Mac's own `pc_` device for the time calling is on. A journal lets a later run remove it
-    /// after a crash. Only this Mac's own device id is ever added or removed.
+    /// Enrolls this Mac's own `pc_` device for calls only. See `enrollDevice`.
     public func acquireCallingLease(journal: CallingJournal, status: Status = { _ in }) async throws -> CallingAccountContext {
-        try await acquireLease(journal: journal, status: status, forceRefresh: false)
+        try await enrollDevice(for: [.calls], journal: journal, replacingLeftover: true, status: status)
     }
 
-    private func acquireLease(journal: CallingJournal, status: Status, forceRefresh: Bool) async throws -> CallingAccountContext {
+    /// Enrolls this Mac's own `pc_` device for `services`, or updates the enrolled one (PUT) to exactly those.
+    /// With `replacingLeftover` (the first enrollment of a run), an enrollment the journal records from an
+    /// earlier run is removed first and made again. A journal lets a later run remove the device after a crash.
+    /// Only this Mac's own device id is ever added, changed or removed.
+    public func enrollDevice(for services: Set<CMCService>, journal: CallingJournal, replacingLeftover: Bool,
+                             status: Status = { _ in }) async throws -> CallingAccountContext {
+        precondition(!services.isEmpty, "release the lease instead")
+        return try await enroll(services, journal: journal, replacingLeftover: replacingLeftover, status: status, forceRefresh: false)
+    }
+
+    private func enroll(_ services: Set<CMCService>, journal: CallingJournal, replacingLeftover: Bool, status: Status,
+                        forceRefresh: Bool) async throws -> CallingAccountContext {
         let context = try await callingContext(status: status, forceRefresh: forceRefresh)
         do {
             var present = context.isEnrolled
-            if let data = try journal.load(),
+            if replacingLeftover, let data = try journal.load(),
                let entry = try? JSONSerialization.jsonObject(with: data) as? [String: Any], entry["device"] as? String == context.deviceID {
-                status("Rimuovo una registrazione chiamate rimasta da un'esecuzione precedente…")
+                status("Rimuovo una registrazione rimasta da un'esecuzione precedente…")
                 do { _ = try await json(context.ownDeviceURL, headers: removeHeaders(context), method: "DELETE") }
                 catch let error as SamsungHTTPError where error.status == 404 {}
                 try journal.delete()
                 present = false
             }
+            let body = context.enrollment(deviceName: deviceName, services: services)
             if present {
-                status("Riuso la registrazione chiamate esistente di questo Mac.")
-            } else {
-                status("Registro questo Mac come dispositivo per le chiamate…")
-                let added = try await json(context.devicesURL, body: context.enrollment(deviceName: deviceName), headers: context.headers)
+                status("Aggiorno la registrazione di questo Mac…")
+                do {
+                    let updated = try await json(context.ownDeviceURL, body: body, headers: removeHeaders(context), method: "PUT")
+                    guard updated.isEmpty || (updated["response"] as? [String: Any])?["result"] as? Bool == true else {
+                        throw GalaxyError.rejected("Samsung non ha accettato l'aggiornamento della registrazione di questo Mac.")
+                    }
+                } catch let error as SamsungHTTPError where error.status == 404 {
+                    present = false // removed meanwhile (from the phone, or by another copy of the app)
+                }
+            }
+            if !present {
+                status("Registro questo Mac su Samsung…")
+                let added = try await json(context.devicesURL, body: body, headers: context.headers)
                 guard (added["response"] as? [String: Any])?["result"] as? Bool == true else {
-                    throw GalaxyError.rejected("Samsung non ha accettato la registrazione di questo Mac per le chiamate.")
+                    throw GalaxyError.rejected("Samsung non ha accettato la registrazione di questo Mac.")
                 }
             }
             try journal.save(try journalEntry(context))
             return context
         } catch let error as SamsungHTTPError where !forceRefresh && CallingTokenPolicy.shouldRetryWithNewToken(status: error.status) {
             phoneToken = nil
-            return try await acquireLease(journal: journal, status: status, forceRefresh: true)
+            return try await enroll(services, journal: journal, replacingLeftover: replacingLeftover, status: status, forceRefresh: true)
         }
     }
 

@@ -522,6 +522,7 @@ private struct PageContent: View {
         case .clipboard: ClipboardPage()
         case .buds: BudsPage()
         case .calls: CallsPage()
+        case .texts: TextsPage()
         case .about: AboutPage()
         }
     }
