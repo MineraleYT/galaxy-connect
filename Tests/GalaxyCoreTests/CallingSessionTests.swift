@@ -162,6 +162,9 @@ import Testing
         try a.start()
         try b.start()
         a.setSendEnabled(true)
+        // setSendEnabled takes effect on A's queue. Wait for it: a send tick still queued from before
+        // would see sending off and clear the capture buffer, tone and all, on a slow machine.
+        _ = a.snapshot()
         for frame in 0..<40 { audioA.capture.write(tone(frame: frame)) } // 800 ms, capacity is 1 s
         try await Task.sleep(for: .milliseconds(1_200))
         a.stop()
