@@ -12,7 +12,11 @@
 > the features marked **Beta** below as lightly tested. Bug reports are welcome in
 > [Issues](https://github.com/MineraleYT/galaxy-connect/issues).
 
-https://github.com/user-attachments/assets/2e5a6a4f-e881-43eb-91a4-932c1b5988c1
+<p align="center">
+  <img src="docs/media/galaxy-connect-tour.gif" alt="A tour of Galaxy Connect: drag the phone onto the Mac, Multi Control, the device panel and the shared clipboard">
+  <br>
+  <a href="https://github.com/user-attachments/assets/2e5a6a4f-e881-43eb-91a4-932c1b5988c1">Watch the full video with sound</a>
+</p>
 
 ## What it does
 
