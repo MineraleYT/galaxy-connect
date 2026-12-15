@@ -98,15 +98,7 @@ func run(device: String?) async throws {
         bluez.disconnect(stale.address)
     }
     phone.onUnlinked = bluez.disconnect
-    // Ctrl+C or a stop from the system: close the link cleanly, so the next run finds the phone free.
-    signal(SIGINT, SIG_IGN)
-    signal(SIGTERM, SIG_IGN)
-    let stops = [SIGINT, SIGTERM].map { number in
-        let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-        source.setEventHandler { phone.stop(); exit(0) }
-        source.resume()
-        return source
-    }
+    // Before ignoring the signals: children inherit ignored signals.
     phone.onClip = Clipboard.set
     phone.onImage = Clipboard.set(image:name:)
     let watcher = Clipboard.watch { copy in
@@ -114,6 +106,15 @@ func run(device: String?) async throws {
         case .text(let text): phone.copied(text)
         case .image(let data, let name): phone.copied(image: data, name: name)
         }
+    }
+    // Ctrl+C or a stop from the system: close the link cleanly, so the next run finds the phone free.
+    signal(SIGINT, SIG_IGN)
+    signal(SIGTERM, SIG_IGN)
+    let stops = [SIGINT, SIGTERM].map { number in
+        let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+        source.setEventHandler { if let watcher { kill(watcher.processIdentifier, SIGKILL) }; phone.stop(); exit(0) }
+        source.resume()
+        return source
     }
     try bluez.scan { sighting in DispatchQueue.main.async { phone.sighted(sighting) } }
     log("Cerco \(target.name)…")

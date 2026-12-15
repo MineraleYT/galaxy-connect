@@ -90,7 +90,9 @@ enum Clipboard {
     /// when both are offered (like the Mac). Items that password managers mark as secret (KDE's
     /// hint) are skipped, like concealed items on the Mac. One base64 line per copy, tagged T/P/J.
     static func watch(onCopy: @escaping (Copy) -> Void) -> Process? {
+        // A watcher left behind (we crashed) ends itself at the next copy.
         let script = """
+        kill -0 "$GALAXY_PID" 2>/dev/null || { kill -KILL $PPID; exit; }
         cat >/dev/null
         types=$(wl-paste --list-types 2>/dev/null)
         has() { printf '%s\\n' "$types" | grep -qx "$1"; }
@@ -103,6 +105,7 @@ enum Clipboard {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["wl-paste", "--watch", "sh", "-c", script]
+        process.environment = ProcessInfo.processInfo.environment.merging(["GALAXY_PID": String(getpid())]) { $1 }
         let output = Pipe()
         process.standardOutput = output
         var pending = Data()
