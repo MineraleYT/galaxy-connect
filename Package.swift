@@ -72,6 +72,16 @@ targets.append(.executableTarget(name: "GalaxyCamera", swiftSettings: [.swiftLan
 products.append(.executable(name: "GalaxyCamera", targets: ["GalaxyCamera"]))
 #endif
 
+// Linux: a command-line client (Bluetooth via BlueZ, clipboard via wl-clipboard).
+#if os(Linux)
+targets.append(.systemLibrary(name: "CLinuxBT", path: "Sources/CLinuxBT", pkgConfig: "dbus-1"))
+targets.append(
+    .executableTarget(name: "GalaxyConnectLinux", dependencies: ["GalaxyCore", "CLinuxBT"],
+                      swiftSettings: [.swiftLanguageMode(.v5)])
+)
+products.append(.executable(name: "galaxy-connect", targets: ["GalaxyConnectLinux"]))
+#endif
+
 let package = Package(
     name: "GalaxyConnect",
     defaultLocalization: "it",

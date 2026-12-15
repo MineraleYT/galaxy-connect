@@ -1,0 +1,105 @@
+import Foundation
+import GalaxyCore
+
+/// GALAXY_DEBUG=1 logs every command and copy event with millisecond times (never payloads).
+let verbose = ProcessInfo.processInfo.environment["GALAXY_DEBUG"] == "1"
+
+func log(_ text: String) {
+    let time = Date().formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute().second().secondFraction(.fractional(3)))
+    FileHandle.standardError.write(Data("[\(time)] \(text)\n".utf8))
+}
+
+/// Account files in ~/.config/galaxy-connect, readable only by the user.
+/// shortcut: plain files, not the Secret Service keyring (libsecret); move there for the desktop app.
+enum Files {
+    static let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]
+        ?? NSHomeDirectory() + "/.config").appendingPathComponent("galaxy-connect")
+    static let profile = directory.appendingPathComponent("profile.json")
+    static let credentials = directory.appendingPathComponent("credentials.json")
+    static let callback = directory.appendingPathComponent("signin-callback")
+    static let lock = directory.appendingPathComponent("run.lock")
+
+    static func write(_ data: Data, to url: URL) throws {
+        // The folder is 0700, so the file is never readable by others even before its chmod.
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        try data.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    static func remove(_ url: URL) throws {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        try FileManager.default.removeItem(at: url)
+    }
+
+    static func loadProfile() -> AccountProfile? {
+        (try? Data(contentsOf: profile)).flatMap { try? JSONDecoder().decode(AccountProfile.self, from: $0) }
+    }
+}
+
+struct FileCredentialStore: CredentialStore {
+    func load() throws -> SamsungCredentials? {
+        guard let data = try? Data(contentsOf: Files.credentials) else { return nil }
+        return try JSONDecoder().decode(SamsungCredentials.self, from: data)
+    }
+    func save(_ credentials: SamsungCredentials) throws { try Files.write(try JSONEncoder().encode(credentials), to: Files.credentials) }
+    func delete() throws { try Files.remove(Files.credentials) }
+}
+
+/// The Wayland clipboard through wl-clipboard.
+/// shortcut: Wayland only; add xclip for X11 sessions if anyone needs them.
+enum Clipboard {
+    static func set(_ text: String) { copy(Data(text.utf8), type: nil) }
+
+    /// An image from the phone, typed by its file name.
+    static func set(image: Data, name: String) {
+        let type = switch (name as NSString).pathExtension.lowercased() {
+        case "jpg", "jpeg": "image/jpeg"
+        case "heic": "image/heic"
+        default: "image/png"
+        }
+        log("Immagine dal telefono: \(image.count / 1024) KB.")
+        copy(image, type: type)
+    }
+
+    private static func copy(_ data: Data, type: String?) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["wl-copy"] + (type.map { ["--type", $0] } ?? [])
+        let input = Pipe()
+        process.standardInput = input
+        do {
+            try process.run()
+            input.fileHandleForWriting.write(data)
+            try input.fileHandleForWriting.close()
+        } catch {
+            log("wl-copy non riuscito: \(error)")
+        }
+    }
+
+    /// Calls `onCopy` on the main queue with each text copied on this computer. Items that
+    /// password managers mark as secret (KDE's hint) are skipped, like concealed items on the Mac.
+    static func watch(onCopy: @escaping (String) -> Void) -> Process? {
+        let script = "if wl-paste --list-types | grep -qx x-kde-passwordManagerHint; then cat >/dev/null; echo; else base64 -w0; echo; fi"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["wl-paste", "--no-newline", "--type", "text", "--watch", "sh", "-c", script]
+        let output = Pipe()
+        process.standardOutput = output
+        var pending = Data()
+        output.fileHandleForReading.readabilityHandler = { handle in
+            pending.append(handle.availableData)
+            while let end = pending.firstIndex(of: 0x0A) {
+                let line = pending[pending.startIndex..<end]
+                pending = Data(pending[(end + 1)...])
+                guard let decoded = Data(base64Encoded: Data(line)), let text = String(data: decoded, encoding: .utf8), !text.isEmpty else { continue }
+                DispatchQueue.main.async { onCopy(text) }
+            }
+        }
+        do { try process.run() } catch {
+            log("wl-paste non disponibile: gli appunti vanno solo dal telefono al computer.")
+            return nil
+        }
+        return process
+    }
+}
