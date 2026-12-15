@@ -46,8 +46,8 @@ final class Phone {
     /// The address the current link was opened to (the phone rotates it).
     private var linkedAddress: BluetoothAddress?
 
-    private static let localSequenceKey = "clipboard.localSequence"
-    private static let contextSequenceKey = "clipboard.contextSequence"
+    /// Last saved [local, context] sequence numbers.
+    private var savedSequences: [UInt8] = []
 
     init(profile: AccountProfile, target: AccountProfile.Peer) throws {
         guard let fingerprint = profile.accountFingerprint else { throw GalaxyError.rejected("Il profilo non ha l'impronta dell'account: accedi di nuovo.") }
@@ -55,11 +55,12 @@ final class Phone {
         self.target = target
         self.fingerprint = fingerprint
         images = ImageReceiver(profile: profile)
-        let defaults = UserDefaults.standard
+        // First run: a random start, so we don't reuse numbers the phone saw from an earlier install.
+        let saved = (try? JSONDecoder().decode([UInt8].self, from: Data(contentsOf: Files.sequences))) ?? []
         engine = ClipboardEngine(
             local: profile.localAddress,
-            localSequence: UInt8(clamping: defaults.object(forKey: Self.localSequenceKey) as? Int ?? 1),
-            contextSequence: UInt8(clamping: defaults.object(forKey: Self.contextSequenceKey) as? Int ?? 31)
+            localSequence: saved.count == 2 ? saved[0] : UInt8.random(in: 1...254),
+            contextSequence: saved.count == 2 ? saved[1] : UInt8.random(in: 1...62)
         )
         engine.contextExtras = resources.contextItems
     }
@@ -245,8 +246,14 @@ final class Phone {
                 log("Il telefono non ha aperto il canale dell'immagine (codice \(code)\(code == 3 ? ": nessuna rete in comune" : "")).")
             }
         }
-        UserDefaults.standard.set(Int(engine.localSequence), forKey: Self.localSequenceKey)
-        UserDefaults.standard.set(Int(engine.contextSequence), forKey: Self.contextSequenceKey)
+        saveSequences()
+    }
+
+    private func saveSequences() {
+        let current = [engine.localSequence, engine.contextSequence]
+        guard current != savedSequences, let data = try? JSONEncoder().encode(current) else { return }
+        savedSequences = current
+        try? Files.write(data, to: Files.sequences)
     }
 
     /// The phone copied an image: ask it to send the image to our listener over the LAN.

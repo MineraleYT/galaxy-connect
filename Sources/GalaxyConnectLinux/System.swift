@@ -18,6 +18,8 @@ enum Files {
     static let credentials = directory.appendingPathComponent("credentials.json")
     static let callback = directory.appendingPathComponent("signin-callback")
     static let lock = directory.appendingPathComponent("run.lock")
+    /// The clipboard sequence counters: the phone ignores copy events whose number it has already seen.
+    static let sequences = directory.appendingPathComponent("clipboard.json")
 
     static func write(_ data: Data, to url: URL) throws {
         // The folder is 0700, so the file is never readable by others even before its chmod.
@@ -83,12 +85,24 @@ enum Clipboard {
         case image(Data, name: String)
     }
 
-    /// The last image we put on the clipboard, so its change event is not sent back to the phone.
+    /// The last image put on the clipboard or announced, so it is not sent (back) to the phone twice.
     private static var written: Data?
 
-    /// Calls `onCopy` on the main queue with each text or image copied on this computer. Text wins
-    /// when both are offered (like the Mac). Items that password managers mark as secret (KDE's
-    /// hint) are skipped, like concealed items on the Mac. One base64 line per copy, tagged T/P/J.
+    /// Calls `onCopy` on the main queue with each text or image copied on this computer. A copied file
+    /// comes first, then text, then image data. Items that password managers mark as secret (KDE's
+    /// hint) are skipped, like concealed items on the Mac. One base64 line per copy, tagged T/U/P/J.
+    /// A single PNG or JPEG file copied in a file manager, sent as it is. Other files are not sent.
+    static func image(fromURIList list: String) -> Copy? {
+        let uris = list.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        guard uris.count == 1, let url = URL(string: uris[0]), url.isFileURL, ["png", "jpg", "jpeg"].contains(url.pathExtension.lowercased()),
+              let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int,
+              size > 0, size <= ClipboardData.imageLimit,
+              let data = try? Data(contentsOf: url) else { return nil }
+        if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return .image(data, name: "image.png") }
+        if data.starts(with: [0xFF, 0xD8, 0xFF]) { return .image(data, name: "image.jpg") }
+        return nil
+    }
+
     static func watch(onCopy: @escaping (Copy) -> Void) -> Process? {
         // A watcher left behind (we crashed) ends itself at the next copy.
         let script = """
@@ -97,6 +111,7 @@ enum Clipboard {
         types=$(wl-paste --list-types 2>/dev/null)
         has() { printf '%s\\n' "$types" | grep -qx "$1"; }
         if has x-kde-passwordManagerHint; then echo
+        elif has text/uri-list; then printf U; wl-paste --type text/uri-list | base64 -w0; echo
         elif has 'text/plain.*' || has UTF8_STRING; then printf T; wl-paste --no-newline --type text | base64 -w0; echo
         elif has image/png; then printf P; wl-paste --type image/png | base64 -w0; echo
         elif has image/jpeg; then printf J; wl-paste --type image/jpeg | base64 -w0; echo
@@ -119,14 +134,18 @@ enum Clipboard {
                 case UInt8(ascii: "T"): String(data: decoded, encoding: .utf8).map(Copy.text)
                 case UInt8(ascii: "P"): .image(decoded, name: "image.png")
                 case UInt8(ascii: "J"): .image(decoded, name: "image.jpg")
+                case UInt8(ascii: "U"): String(data: decoded, encoding: .utf8).flatMap(image(fromURIList:))
                 default: nil
                 }
                 guard let copy else { continue }
                 DispatchQueue.main.async {
+                    // Skip the phone's own image coming back, and the repeats KDE fires for one file copy.
                     if case .image(let data, _) = copy {
                         guard data != written, data.count <= ClipboardData.imageLimit else { return }
+                        written = data
+                    } else {
+                        written = nil
                     }
-                    written = nil
                     onCopy(copy)
                 }
             }
