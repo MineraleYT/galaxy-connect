@@ -2,8 +2,8 @@ import Foundation
 import GalaxyCore
 
 /// One connection to the account's phone over Bluetooth: handshake, encrypted command session
-/// and text clipboard. The Linux counterpart of the Mac's PhoneConnection, without Wi-Fi links,
-/// images or features. Everything runs on the main queue.
+/// and clipboard (text, and images over Wi-Fi links). The Linux counterpart of the Mac's
+/// PhoneConnection, without features. Everything runs on the main queue.
 final class Phone {
     var onClip: ((String) -> Void)?
     /// An image the phone copied: its bytes and file name (image.png, .jpg or .heic).
@@ -33,6 +33,9 @@ final class Phone {
     private var commandPort: UInt16?
     /// An outbound Wi-Fi link is being opened.
     private var dialing = false
+    /// Waiting for the phone's answer to our clipboard core session request.
+    private var featureReply: ((Bool) -> Void)?
+    private var uploads: [ObjectIdentifier: ImageUploader] = [:]
     private var link: SocketLink?
     private var connecting = false
     private var reader = FrameReader(maximumFrame: FrameReader.handshakeLimit)
@@ -153,6 +156,7 @@ final class Phone {
         keepAlive = nil
         wifiLinks.forEach { $0.close() }
         wifiLinks = []
+        featureReply = nil
         link = nil
         session = nil
         initiator = nil
@@ -192,6 +196,12 @@ final class Phone {
             }
             return
         }
+        if packet.handler == CommandPacket.Handler.sdkClient.rawValue, let accepted = ClipboardFeature.accepted(command) {
+            let reply = featureReply
+            featureReply = nil
+            reply?(accepted)
+            return
+        }
         // Battery status, photos and scans: not on Linux yet.
         if AutoHotspot.parse(handler: packet.handler, command: command) != nil || packet.handler == RemoteMedia.handler { return }
         perform(try engine.handle(handler: packet.handler, command: command, context: packet.extendedContext), via: route)
@@ -202,6 +212,15 @@ final class Phone {
         if verbose { log("Copia locale, \(text.count) caratteri") }
         guard session != nil, !text.isEmpty, text.utf8.count <= 900_000 else { return }
         perform((try? engine.copied(text: text)) ?? [], via: nil)
+    }
+
+    /// An image copied on this computer (image.png or image.jpg).
+    func copied(image: Data, name: String) {
+        guard session != nil else { return }
+        log("Immagine copiata sul computer: \(image.count / 1024) KB, la annuncio al telefono.")
+        do { perform(try engine.copied(image: image, fileName: name), via: nil) } catch {
+            log("Immagine non annunciata: \(error)")
+        }
     }
 
     private func perform(_ outputs: [ClipboardEngine.Output], via route: Route?) {
@@ -216,11 +235,10 @@ final class Phone {
                 log("Il telefono ha copiato un tipo non ancora supportato (\(kind)).")
             case .handoverOffer(let channel, let endpoints):
                 accept(offer: channel, endpoints: endpoints, via: route ?? .bluetooth)
-            case .uploadChannel(let channel, _, _, _):
-                // shortcut: images from this computer to the phone are not sent yet.
-                send(.communication, Command(id: 2, kind: .response, payload: WifiOffer.reply(channel: channel, accepted: false)), via: route)
+            case .uploadChannel(let channel, let endpoints, let sequence, let data):
+                upload(channel: channel, endpoints: endpoints, sequence: sequence, data: data, via: route)
             case .prepareImageSession(let sequence):
-                perform(engine.imageSession(sequence: sequence, ready: false), via: route)
+                prepareImageSession(sequence, via: route ?? .bluetooth)
             case .openImageChannel(let sequence):
                 openImageChannel(sequence, via: route)
             case .channelRefused(let code):
@@ -244,6 +262,58 @@ final class Phone {
         } catch {
             log("Canale dell'immagine non aperto: \(error)")
         }
+    }
+
+    /// The phone wants our image: it needs the clipboard core session (app 102) and a Wi-Fi
+    /// command link first, then asks for a data channel we connect to.
+    private func prepareImageSession(_ sequence: UInt8, via route: Route) {
+        let answer = { (ready: Bool) in self.perform(self.engine.imageSession(sequence: sequence, ready: ready), via: route) }
+        if readyWifi != nil { return answer(true) }
+        let request: Command
+        do {
+            request = try ClipboardFeature.request(local: profile.localAddress, networks: LocalNetworks.current(), commandPort: try listenForCommands())
+        } catch {
+            log("Sessione appunti non aperta: \(error)")
+            return answer(false)
+        }
+        featureReply?(false)
+        var waiting = true
+        let reply = { (accepted: Bool) in
+            guard waiting else { return }
+            waiting = false
+            if verbose { log("Sessione appunti \(accepted ? "accettata" : "rifiutata") dal telefono.") }
+            guard accepted else { return answer(false) }
+            // Give the phone up to 15 s to open its Wi-Fi command link.
+            func poll(_ left: Int) {
+                if self.readyWifi != nil || left == 0 {
+                    if self.readyWifi == nil { log("Il telefono non ha aperto il collegamento Wi-Fi per l'immagine.") }
+                    return answer(self.readyWifi != nil)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { poll(left - 1) }
+            }
+            poll(150)
+        }
+        featureReply = reply
+        send(.sdkClient, request, via: route)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { reply(false) }
+    }
+
+    /// The phone opened a data channel for our image: connect to it and send the archive.
+    private func upload(channel: String, endpoints: [WifiOffer.Endpoint], sequence: UInt8, data: Data, via route: Route?) {
+        let chosen = WifiOffer.choose(endpoints, local: LocalNetworks.current(), allowRouted: false)
+        send(.communication, Command(id: 2, kind: .response, payload: WifiOffer.reply(channel: channel, accepted: chosen != nil)), via: route)
+        guard let chosen else { return log("Immagine non inviata: il telefono non è su una rete in comune.") }
+        let uploader = ImageUploader(host: chosen.ip, port: chosen.port, channel: channel, profile: profile, sequence: sequence, data: data)
+        let id = ObjectIdentifier(uploader)
+        uploader.onFinish = { [weak self] result in
+            self?.uploads[id] = nil
+            switch result {
+            case .success: log("Immagine consegnata al telefono.")
+            case .failure(let error): log("Immagine non inviata: \(error)")
+            }
+        }
+        uploads[id] = uploader
+        uploader.start()
     }
 
     // MARK: Wi-Fi command links

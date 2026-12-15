@@ -59,6 +59,7 @@ enum Clipboard {
         default: "image/png"
         }
         log("Immagine dal telefono: \(image.count / 1024) KB.")
+        written = image
         copy(image, type: type)
     }
 
@@ -77,13 +78,31 @@ enum Clipboard {
         }
     }
 
-    /// Calls `onCopy` on the main queue with each text copied on this computer. Items that
-    /// password managers mark as secret (KDE's hint) are skipped, like concealed items on the Mac.
-    static func watch(onCopy: @escaping (String) -> Void) -> Process? {
-        let script = "if wl-paste --list-types | grep -qx x-kde-passwordManagerHint; then cat >/dev/null; echo; else base64 -w0; echo; fi"
+    enum Copy {
+        case text(String)
+        case image(Data, name: String)
+    }
+
+    /// The last image we put on the clipboard, so its change event is not sent back to the phone.
+    private static var written: Data?
+
+    /// Calls `onCopy` on the main queue with each text or image copied on this computer. Text wins
+    /// when both are offered (like the Mac). Items that password managers mark as secret (KDE's
+    /// hint) are skipped, like concealed items on the Mac. One base64 line per copy, tagged T/P/J.
+    static func watch(onCopy: @escaping (Copy) -> Void) -> Process? {
+        let script = """
+        cat >/dev/null
+        types=$(wl-paste --list-types 2>/dev/null)
+        has() { printf '%s\\n' "$types" | grep -qx "$1"; }
+        if has x-kde-passwordManagerHint; then echo
+        elif has 'text/plain.*' || has UTF8_STRING; then printf T; wl-paste --no-newline --type text | base64 -w0; echo
+        elif has image/png; then printf P; wl-paste --type image/png | base64 -w0; echo
+        elif has image/jpeg; then printf J; wl-paste --type image/jpeg | base64 -w0; echo
+        else echo; fi
+        """
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["wl-paste", "--no-newline", "--type", "text", "--watch", "sh", "-c", script]
+        process.arguments = ["wl-paste", "--watch", "sh", "-c", script]
         let output = Pipe()
         process.standardOutput = output
         var pending = Data()
@@ -92,8 +111,21 @@ enum Clipboard {
             while let end = pending.firstIndex(of: 0x0A) {
                 let line = pending[pending.startIndex..<end]
                 pending = Data(pending[(end + 1)...])
-                guard let decoded = Data(base64Encoded: Data(line)), let text = String(data: decoded, encoding: .utf8), !text.isEmpty else { continue }
-                DispatchQueue.main.async { onCopy(text) }
+                guard let tag = line.first, let decoded = Data(base64Encoded: Data(line.dropFirst())), !decoded.isEmpty else { continue }
+                let copy: Copy? = switch tag {
+                case UInt8(ascii: "T"): String(data: decoded, encoding: .utf8).map(Copy.text)
+                case UInt8(ascii: "P"): .image(decoded, name: "image.png")
+                case UInt8(ascii: "J"): .image(decoded, name: "image.jpg")
+                default: nil
+                }
+                guard let copy else { continue }
+                DispatchQueue.main.async {
+                    if case .image(let data, _) = copy {
+                        guard data != written, data.count <= ClipboardData.imageLimit else { return }
+                    }
+                    written = nil
+                    onCopy(copy)
+                }
             }
         }
         do { try process.run() } catch {

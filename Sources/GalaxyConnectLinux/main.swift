@@ -109,7 +109,12 @@ func run(device: String?) async throws {
     }
     phone.onClip = Clipboard.set
     phone.onImage = Clipboard.set(image:name:)
-    let watcher = Clipboard.watch(onCopy: phone.copied)
+    let watcher = Clipboard.watch { copy in
+        switch copy {
+        case .text(let text): phone.copied(text)
+        case .image(let data, let name): phone.copied(image: data, name: name)
+        }
+    }
     try bluez.scan { sighting in DispatchQueue.main.async { phone.sighted(sighting) } }
     log("Cerco \(target.name)…")
     // Not dispatchMain(): this async code runs on a worker thread, which dispatchMain() would exit
