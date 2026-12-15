@@ -11,6 +11,8 @@ final class Phone {
         get { images.onImage }
         set { images.onImage = newValue }
     }
+    /// Called with true when the encrypted session is up, false when the link ends.
+    var onLinked: ((Bool) -> Void)?
     /// Called with the device's address when a link to it ends, to drop what bluetoothd keeps.
     var onUnlinked: ((BluetoothAddress) -> Void)?
 
@@ -130,6 +132,7 @@ final class Phone {
             self.initiator = nil
             self.session = CommandSession(result: result, revision: profile.revision)
             log("Collegato a \(result.peer.name).")
+            onLinked?(true)
             didConnect()
             return
         }
@@ -166,6 +169,7 @@ final class Phone {
         retryAfter = Date() + 5
         if let address = linkedAddress { onUnlinked?(address) }
         linkedAddress = nil
+        onLinked?(false)
     }
 
     /// Closes the link before the process exits.

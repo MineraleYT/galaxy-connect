@@ -6,8 +6,9 @@ import GalaxyCore
 
 let usage = """
 Uso: galaxy-connect <comando>
+  (nessuno)         icona nell'area di notifica, con il menu di Galaxy Connect
   signin            accedi con l'account Samsung e registra questo computer
-  run [dispositivo] collegati al telefono e condividi gli appunti (predefinito)
+  run [dispositivo] collegati al telefono e condividi gli appunti, senza icona
   devices           elenca i dispositivi dell'account
   scan              conta per 15 s le pubblicità Bluetooth Samsung (diagnostica)
   signout           elimina l'accesso salvato
@@ -18,7 +19,7 @@ let executable = ProcessInfo.processInfo.environment["APPIMAGE"] ?? URL(fileURLW
 
 func samsungAccount() -> SamsungAccount {
     SamsungAccount(http: URLSessionHTTPClient(), store: FileCredentialStore(),
-                   deviceName: { "Galaxy Connect (\(ProcessInfo.processInfo.hostName))" })
+                   deviceName: { "Galaxy Connect (\(Settings.load().deviceName.isEmpty ? ProcessInfo.processInfo.hostName : Settings.load().deviceName))" })
 }
 
 /// Makes this executable the handler of Samsung's ms-app:// redirect, so the browser hands it back.
@@ -74,69 +75,17 @@ func printDevices(_ profile: AccountProfile) {
     }
 }
 
-func run(device: String?) async throws {
-    // The phone keeps one session per computer: a second instance would keep knocking the first off.
-    // Opened in place, never rewritten: a replaced file would be a new lock.
-    let lock = open(Files.lock.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-    guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw GalaxyError.rejected("Galaxy Connect è già in esecuzione.") }
-    guard var profile = Files.loadProfile() else { throw GalaxyError.rejected("Prima accedi: galaxy-connect signin") }
-    let bluez = try BlueZ()
-    // Keys expire: renew them and the device list, as the Mac app does at launch.
-    do {
-        profile = try await samsungAccount().refresh(bluetoothAddress: try bluez.address())
-        try Files.write(try JSONEncoder().encode(profile), to: Files.profile)
-    } catch {
-        log("Aggiornamento dell'account non riuscito (\(error)); uso le chiavi salvate.")
-    }
-    try profile.validate()
-    // Only phones and tablets run the continuity service; computers and monitors in the account don't.
-    let kind = { (peer: AccountProfile.Peer) in ["phone", "tablet", "tab"].firstIndex(of: peer.deviceType?.lowercased() ?? "") }
-    let peers = profile.peers.filter { kind($0) != nil && device.map($0.name.localizedCaseInsensitiveContains) != false }
-    guard let target = peers.min(by: { kind($0)! < kind($1)! }) else { throw GalaxyError.rejected("Nessun dispositivo con questo nome. Elencali con: galaxy-connect devices") }
-    let phone = try Phone(profile: profile, target: target)
-    for stale in bluez.linked where Advertisement.decode(stale.data, fingerprint: profile.accountFingerprint ?? Data()) != nil {
-        bluez.disconnect(stale.address)
-    }
-    phone.onUnlinked = bluez.disconnect
-    // Before ignoring the signals: children inherit ignored signals.
-    phone.onClip = Clipboard.set
-    phone.onImage = Clipboard.set(image:name:)
-    let watcher = Clipboard.watch { copy in
-        switch copy {
-        case .text(let text): phone.copied(text)
-        case .image(let data, let name): phone.copied(image: data, name: name)
-        }
-    }
-    // Ctrl+C or a stop from the system: close the link cleanly, so the next run finds the phone free.
-    signal(SIGINT, SIG_IGN)
-    signal(SIGTERM, SIG_IGN)
-    let stops = [SIGINT, SIGTERM].map { number in
-        let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-        source.setEventHandler { if let watcher { kill(watcher.processIdentifier, SIGKILL) }; phone.stop(); exit(0) }
-        source.resume()
-        return source
-    }
-    try bluez.scan { sighting in DispatchQueue.main.async { phone.sighted(sighting) } }
-    log("Cerco \(target.name)…")
-    // Not dispatchMain(): this async code runs on a worker thread, which dispatchMain() would exit
-    // (libdispatch then crashes). The async main already serves the main queue; just wait here.
-    while true {
-        try await Task.sleep(for: .seconds(3600))
-        withExtendedLifetime((phone, watcher, bluez, stops)) {}
-    }
-}
+/// Keeps the command-line process alive: the main queue serves the link's callbacks.
+var keptAlive: [Any] = []
 
-do {
-    let arguments = Array(CommandLine.arguments.dropFirst())
+/// The command-line commands. Runs in a Task while the main thread serves the main queue.
+func command(_ arguments: [String]) async throws {
     switch arguments.first {
     case "signin":
-        let address = try BlueZ().address()
-        try registerCallbackHandler()
-        let profile = try await samsungAccount().signIn(bluetoothAddress: address, browser: browser, status: { log($0) })
-        try Files.write(try JSONEncoder().encode(profile), to: Files.profile)
+        let profile = try await signIn()
         print("Accesso riuscito. Dispositivi dell'account:")
         printDevices(profile)
-        print("Ora avvia: galaxy-connect run")
+        print("Ora avvia: galaxy-connect")
     case "callback":
         guard arguments.count == 2, arguments[1].hasPrefix("ms-app://") else { throw GalaxyError.rejected(usage) }
         try Files.write(Data(arguments[1].utf8), to: Files.callback)
@@ -159,13 +108,28 @@ do {
         try FileCredentialStore().delete()
         try Files.remove(Files.profile)
         print("Accesso eliminato.")
-    case "run", nil:
-        try await run(device: arguments.dropFirst().first)
+    case "run":
+        try takeLock()
+        let link = try await Link(device: arguments.dropFirst().first)
+        DispatchQueue.main.async { keptAlive = [link, exitOnSignals { link }] }
+        return
     default:
         print(usage)
         exit(2)
     }
-} catch {
-    log(String(describing: error))
-    exit(1)
+    exit(0)
 }
+
+// Synchronous top level, so this is the main thread: GTK's loop must run here, and
+// dispatchMain() may only be called from here (from a worker thread libdispatch crashes).
+let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.isEmpty {
+    App.run()
+}
+Task {
+    do { try await command(arguments) } catch {
+        log(String(describing: error))
+        exit(1)
+    }
+}
+dispatchMain()
