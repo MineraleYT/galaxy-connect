@@ -113,6 +113,21 @@ func drawing(width: Int32, height: Int32, animated: Bool = false, _ draw: @escap
     return area
 }
 
+/// A widget drawn through GtkSnapshot (on the GPU) by a Swift closure.
+func painted(animated: Bool = false, _ draw: @escaping (Snap, Double, Double) -> Void) -> Widget {
+    final class Painter {
+        let draw: (Snap, Double, Double) -> Void
+        init(_ draw: @escaping (Snap, Double, Double) -> Void) { self.draw = draw }
+    }
+    let widget = gc_canvas_new({ context, snapshot, width, height in
+                                   Unmanaged<Painter>.fromOpaque(context!).takeUnretainedValue().draw(Snap(snapshot: snapshot!), width, height)
+                               },
+                               { Unmanaged<Painter>.fromOpaque($0!).release() },
+                               Unmanaged.passRetained(Painter(draw)).toOpaque())!
+    if animated { gc_animate(widget) }
+    return widget
+}
+
 /// The mark on its dark orb with a blue-violet rim, at title-bar size (the Mac's AppMark).
 func appMark() -> Widget {
     drawing(width: 22, height: 22) { cr, width, height in

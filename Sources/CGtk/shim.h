@@ -115,12 +115,49 @@ static inline void gc_set_draw(GtkWidget *area, gc_draw_cb draw, gc_release rele
 
 static inline GtkAlertDialog *gc_alert_new(const char *title) { return gtk_alert_dialog_new("%s", title); }
 
-/* Redraws `widget` every frame while it is on screen (GTK stops ticking hidden widgets). */
+/* Redraws `widget` at most 30 times a second while it is on screen, like the Mac's TimelineView
+   (GTK stops ticking hidden widgets). `data` holds the last redraw's frame time. */
 static gboolean gc_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer data) {
-    gtk_widget_queue_draw(widget);
+    gint64 *last = data, now = gdk_frame_clock_get_frame_time(clock);
+    if (now - *last >= 1000000 / 30 - 2000) { *last = now; gtk_widget_queue_draw(widget); }
     return G_SOURCE_CONTINUE;
 }
 
-static inline void gc_animate(GtkWidget *widget) { gtk_widget_add_tick_callback(widget, gc_tick, NULL, NULL); }
+static inline void gc_animate(GtkWidget *widget) { gtk_widget_add_tick_callback(widget, gc_tick, g_new0(gint64, 1), g_free); }
+
+/* A widget painted by a Swift callback through GtkSnapshot: drawn by the GPU renderer, unlike a
+   GtkDrawingArea's cairo surface, which is rasterized on the CPU and uploaded on every redraw. */
+typedef void (*gc_snapshot_cb)(void *context, GtkSnapshot *snapshot, double width, double height);
+typedef struct { GtkWidget parent; gc_snapshot_cb draw; gc_release release; void *context; } GcCanvas;
+typedef struct { GtkWidgetClass parent; } GcCanvasClass;
+
+/* Registered by hand: G_DEFINE_TYPE's static variables don't survive Swift's import of this header. */
+static void gc_canvas_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
+    GcCanvas *canvas = (GcCanvas *)widget;
+    if (canvas->draw) canvas->draw(canvas->context, snapshot, gtk_widget_get_width(widget), gtk_widget_get_height(widget));
+}
+static void gc_canvas_finalize(GObject *object) {
+    GcCanvas *canvas = (GcCanvas *)object;
+    if (canvas->release) canvas->release(canvas->context);
+    G_OBJECT_CLASS(g_type_class_peek(GTK_TYPE_WIDGET))->finalize(object);
+}
+static void gc_canvas_class_init(gpointer klass, gpointer data) {
+    GTK_WIDGET_CLASS(klass)->snapshot = gc_canvas_snapshot;
+    G_OBJECT_CLASS(klass)->finalize = gc_canvas_finalize;
+}
+static inline GType gc_canvas_type(void) {
+    GType type = g_type_from_name("GcCanvas");
+    if (!type) type = g_type_register_static_simple(GTK_TYPE_WIDGET, g_intern_static_string("GcCanvas"), sizeof(GcCanvasClass),
+                                                    gc_canvas_class_init, sizeof(GcCanvas), NULL, 0);
+    return type;
+}
+
+static inline GtkWidget *gc_canvas_new(gc_snapshot_cb draw, gc_release release, void *context) {
+    GcCanvas *canvas = g_object_new(gc_canvas_type(), NULL);
+    canvas->draw = draw;
+    canvas->release = release;
+    canvas->context = context;
+    return GTK_WIDGET(canvas);
+}
 
 #endif

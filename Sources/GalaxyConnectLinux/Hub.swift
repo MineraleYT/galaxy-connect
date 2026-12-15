@@ -16,6 +16,7 @@ final class Hub {
 
     private let store: Store
     private let canvas: Widget
+    private let lifted: Widget
     private let sky: Widget
     private let name: Widget
     private let hint: Widget
@@ -40,7 +41,7 @@ final class Hub {
         widget.css("hub").expand(h: true, v: true)
         gtk_widget_set_overflow(widget, GTK_OVERFLOW_HIDDEN)
 
-        canvas = drawing(width: 100, height: 100, animated: true) { _, _, _ in }
+        canvas = vbox()
         sky = gtk_overlay_new()!
         sky.expand(h: true, v: true).size(height: 360)
         name = label("", "hubname")
@@ -56,36 +57,26 @@ final class Hub {
         let column = vbox([sky, hint, tray])
 
         // The dragged device floats over everything and never takes the pointer.
-        let lifted = drawing(width: 100, height: 100, animated: true) { _, _, _ in }
-        gtk_widget_set_can_target(lifted, 0)
+        lifted = vbox()
+        // The sky and the dragged device are drawn through GtkSnapshot, by the GPU: with cairo the
+        // whole hub was rasterized on the CPU 30 times a second.
+        let skyArea = painted(animated: true) { [weak self] snap, width, height in self?.drawSky(snap, width, height) }
+        let floating = painted { [weak self] snap, _, _ in self?.drawLifted(snap) }
+        append(canvas, skyArea.expand(h: true, v: true))
+        append(lifted, floating.expand(h: true, v: true))
+        canvas.expand(h: true, v: true)
 
         gtk_overlay_set_child(cast(overlay), canvas)
         gtk_overlay_add_overlay(cast(overlay), column)
         gtk_overlay_add_overlay(cast(overlay), lifted)
-        canvas.expand(h: true, v: true)
+        gtk_widget_set_can_target(lifted, 0)
 
-        redraw(canvas) { [weak self] cr, width, height in self?.drawSky(cr, width, height) }
-        redraw(lifted) { [weak self] cr, _, _ in self?.drawLifted(cr) }
         let wallpaperPath = Wallpaper.path()
         DispatchQueue.global(qos: .utility).async {
             let loaded = wallpaperPath.flatMap(Wallpaper.init(path:))
             DispatchQueue.main.async { [weak self] in self?.wallpaper = loaded }
         }
         update()
-    }
-
-    /// Replaces a drawing area's painter.
-    private func redraw(_ area: Widget, _ draw: @escaping (OpaquePointer, Double, Double) -> Void) {
-        final class Painter {
-            let draw: (OpaquePointer, Double, Double) -> Void
-            init(_ draw: @escaping (OpaquePointer, Double, Double) -> Void) { self.draw = draw }
-        }
-        gc_set_draw(area,
-                    { context, cr, width, height in
-                        Unmanaged<Painter>.fromOpaque(context!).takeUnretainedValue().draw(cr!, Double(width), Double(height))
-                    },
-                    { Unmanaged<Painter>.fromOpaque($0!).release() },
-                    Unmanaged.passRetained(Painter(draw)).toOpaque())
     }
 
     // MARK: State
@@ -191,6 +182,7 @@ final class Hub {
             drag = (peer, Double(out.x), Double(out.y))
             updateHint()
             gtk_widget_queue_draw(circle)
+            queueLifted()
         }
         on(gesture, "drag-end", arity: 4) { [weak self] in
             guard let self else { return }
@@ -199,6 +191,7 @@ final class Hub {
             drag = nil
             bubbleChange = now()
             gtk_widget_queue_draw(circle)
+            queueLifted()
             if inside {
                 show(reachable(peer) ? "Multi Control non è ancora disponibile su Linux." : "\(peer.name) non è raggiungibile.", for: 3)
             } else {
@@ -213,8 +206,12 @@ final class Hub {
 
     private func now() -> Double { Date().timeIntervalSinceReferenceDate }
 
-    private func drawSky(_ cr: OpaquePointer, _ width: Double, _ height: Double) {
-        Wallpaper.drawBackground(cr, wallpaper, width: width, height: height)
+    private func queueLifted() {
+        if let floating = gtk_widget_get_first_child(lifted) { gtk_widget_queue_draw(floating) }
+    }
+
+    private func drawSky(_ snap: Snap, _ width: Double, _ height: Double) {
+        Wallpaper.drawBackground(snap, wallpaper, width: width, height: height)
         guard let center = orbCenter else { return }
         var bounds = graphene_rect_t()
         gtk_widget_compute_bounds(sky, widget, &bounds)
@@ -223,37 +220,122 @@ final class Hub {
         let step = min(1, max(0, (t - bubbleChange) / 0.45))
         let eased = 1 - pow(1 - step, 3)
         let open = drag != nil ? eased : 1 - eased
-        Particles.draw(cr, center: center, width: Double(bounds.size.width), height: Double(bounds.size.height),
+        Particles.draw(snap, center: center, width: Double(bounds.size.width), height: Double(bounds.size.height),
                        orbRadius: Self.orbSize / 2, gatherRadius: Self.bubbleSize / 2, gather: open, time: t)
         if open > 0.001 {
             let lit = overBubble
             let scale = (Self.orbSize / Self.bubbleSize) + (1 - Self.orbSize / Self.bubbleSize) * open
                 * (lit && drag.map { !reachable($0.peer) } == false ? 1.03 : 1)
-            Orb.bubble(cr, x: center.x, y: center.y, radius: Self.bubbleSize / 2 * scale, lit: lit, opacity: open)
+            Orb.bubble(snap, x: center.x, y: center.y, radius: Self.bubbleSize / 2 * scale, lit: lit, opacity: open)
         }
         let glow = overBubble ? 1 : (drag != nil ? 0.8 : 0.55)
-        Orb.draw(cr, x: center.x, y: center.y, size: Self.orbSize, glow: glow, time: t)
-        cairo_set_source_rgb(cr, 1, 1, 1)
-        Glyph.draw(cr, .laptop, size: Self.orbSize * 0.36, x: center.x, y: center.y)
+        Orb.draw(snap, x: center.x, y: center.y, size: Self.orbSize, glow: glow, time: t)
+        snap.cairo(x: center.x, y: center.y, size: Self.orbSize * 0.4) { cr, x, y in
+            cairo_set_source_rgb(cr, 1, 1, 1)
+            Glyph.draw(cr, .laptop, size: Self.orbSize * 0.36, x: x, y: y)
+        }
     }
 
-    private func drawLifted(_ cr: OpaquePointer) {
+    private func drawLifted(_ snap: Snap) {
         guard let drag else { return }
         let over = overBubble
         let tablet = ["tablet", "tab"].contains(drag.peer.deviceType?.lowercased() ?? "")
-        // Shadow, then the circle.
-        cairo_arc(cr, drag.x, drag.y + 4, 29, 0, 2 * .pi)
-        cairo_set_source_rgba(cr, 0, 0, 0, 0.2)
-        cairo_fill(cr)
-        cairo_arc(cr, drag.x, drag.y, 27, 0, 2 * .pi)
-        cairo_set_source_rgb(cr, over ? 0.24 : 0.2, over ? 0.24 : 0.2, over ? 0.24 : 0.2)
-        cairo_fill(cr)
-        cairo_arc(cr, drag.x, drag.y, 26.5, 0, 2 * .pi)
-        cairo_set_source_rgba(cr, 1, 1, 1, over ? 0.4 : 0.12)
-        cairo_set_line_width(cr, 1)
-        cairo_stroke(cr)
-        cairo_set_source_rgb(cr, 1, 1, 1)
-        Glyph.draw(cr, tablet ? .tablet : .phone, size: 22, x: drag.x, y: drag.y)
+        snap.fill(circle: drag.x, drag.y + 4, 29, Snap.rgba(0, 0, 0, 0.2))
+        let shade = over ? 0.24 : 0.2
+        snap.fill(circle: drag.x, drag.y, 27, Snap.rgba(shade, shade, shade))
+        snap.ring(drag.x, drag.y, 27, width: 1, Snap.rgba(1, 1, 1, over ? 0.4 : 0.12))
+        snap.cairo(x: drag.x, y: drag.y, size: 26) { cr, x, y in
+            cairo_set_source_rgb(cr, 1, 1, 1)
+            Glyph.draw(cr, tablet ? .tablet : .phone, size: 22, x: x, y: y)
+        }
+    }
+}
+
+/// Drawing into a GtkSnapshot: render nodes the GPU draws, with native gradients.
+struct Snap {
+    let snapshot: OpaquePointer
+
+    static func rect(_ x: Double, _ y: Double, _ width: Double, _ height: Double) -> graphene_rect_t {
+        graphene_rect_t(origin: graphene_point_t(x: Float(x), y: Float(y)), size: graphene_size_t(width: Float(width), height: Float(height)))
+    }
+
+    static func rgba(_ red: Double, _ green: Double, _ blue: Double, _ alpha: Double = 1) -> GdkRGBA {
+        GdkRGBA(red: Float(red), green: Float(green), blue: Float(blue), alpha: Float(alpha))
+    }
+
+    private static func circle(_ x: Double, _ y: Double, _ r: Double) -> GskRoundedRect {
+        var bounds = rect(x - r, y - r, 2 * r, 2 * r), rounded = GskRoundedRect()
+        gsk_rounded_rect_init_from_rect(&rounded, &bounds, Float(r))
+        return rounded
+    }
+
+    private static func stops(_ stops: [(Double, GdkRGBA)]) -> [GskColorStop] {
+        stops.map { GskColorStop(offset: Float($0.0), color: $0.1) }
+    }
+
+    func clip(circle x: Double, _ y: Double, _ r: Double, _ body: () -> Void) {
+        var rounded = Self.circle(x, y, r)
+        gtk_snapshot_push_rounded_clip(snapshot, &rounded)
+        body()
+        gtk_snapshot_pop(snapshot)
+    }
+
+    func color(_ color: GdkRGBA, _ bounds: graphene_rect_t) {
+        var color = color, bounds = bounds
+        gtk_snapshot_append_color(snapshot, &color, &bounds)
+    }
+
+    func fill(circle x: Double, _ y: Double, _ r: Double, _ color: GdkRGBA) {
+        clip(circle: x, y, r) { self.color(color, Self.rect(x - r, y - r, 2 * r, 2 * r)) }
+    }
+
+    /// A line of `width` just inside the circle.
+    func ring(_ x: Double, _ y: Double, _ r: Double, width: Double, _ color: GdkRGBA) {
+        var rounded = Self.circle(x, y, r)
+        var widths = [Float](repeating: Float(width), count: 4), colors = [GdkRGBA](repeating: color, count: 4)
+        gtk_snapshot_append_border(snapshot, &rounded, &widths, &colors)
+    }
+
+    func opacity(_ alpha: Double, _ body: () -> Void) {
+        gtk_snapshot_push_opacity(snapshot, alpha)
+        body()
+        gtk_snapshot_pop(snapshot)
+    }
+
+    /// From `start` (a fraction of `radius`) out to the radius; the first colour also fills the middle.
+    func radial(_ x: Double, _ y: Double, radius: Double, start: Double = 0, _ stops: [(Double, GdkRGBA)], in bounds: graphene_rect_t) {
+        var bounds = bounds, center = graphene_point_t(x: Float(x), y: Float(y)), stops = Self.stops(stops)
+        gtk_snapshot_append_radial_gradient(snapshot, &bounds, &center, Float(radius), Float(radius), Float(start), 1, &stops, gsize(stops.count))
+    }
+
+    func linear(from: (Double, Double), to: (Double, Double), _ stops: [(Double, GdkRGBA)], in bounds: graphene_rect_t) {
+        var bounds = bounds, start = graphene_point_t(x: Float(from.0), y: Float(from.1)), end = graphene_point_t(x: Float(to.0), y: Float(to.1))
+        var stops = Self.stops(stops)
+        gtk_snapshot_append_linear_gradient(snapshot, &bounds, &start, &end, &stops, gsize(stops.count))
+    }
+
+    /// `angle` in degrees, 0 pointing right and turning clockwise (SwiftUI's AngularGradient).
+    func conic(_ x: Double, _ y: Double, angle: Double, _ stops: [(Double, GdkRGBA)], in bounds: graphene_rect_t) {
+        var bounds = bounds, center = graphene_point_t(x: Float(x), y: Float(y)), stops = Self.stops(stops)
+        // GSK's 0 is the top.
+        gtk_snapshot_append_conic_gradient(snapshot, &bounds, &center, Float(angle + 90), &stops, gsize(stops.count))
+    }
+
+    /// `mask`'s alpha cuts out `source`.
+    func masked(_ mask: () -> Void, _ source: () -> Void) {
+        gtk_snapshot_push_mask(snapshot, GSK_MASK_MODE_ALPHA)
+        mask()
+        gtk_snapshot_pop(snapshot)
+        source()
+        gtk_snapshot_pop(snapshot)
+    }
+
+    /// A small cairo drawing around (x, y), for shapes GSK has no node for.
+    func cairo(x: Double, y: Double, size: Double, _ draw: (OpaquePointer, Double, Double) -> Void) {
+        var bounds = Self.rect((x - size / 2).rounded(.down), (y - size / 2).rounded(.down), size.rounded(.up) + 1, size.rounded(.up) + 1)
+        guard let cr = gtk_snapshot_append_cairo(snapshot, &bounds) else { return }
+        draw(cr, x, y)
+        cairo_destroy(cr)
     }
 }
 
@@ -329,100 +411,46 @@ enum Glyph {
 
 /// The Mac's Orb and Bubble.
 enum Orb {
-    /// A conic gradient (SwiftUI's AngularGradient) as a mesh of thin wedges; 0 points right, clockwise.
-    private static func conic(x: Double, y: Double, radius: Double, rotation: Double,
-                              stops: [(at: Double, r: Double, g: Double, b: Double, a: Double)]) -> OpaquePointer {
-        let mesh = cairo_pattern_create_mesh()!
-        func color(_ at: Double) -> (Double, Double, Double, Double) {
-            let upper = stops.firstIndex { $0.at >= at } ?? stops.count - 1
-            let hi = stops[upper], lo = stops[max(0, upper - 1)]
-            let f = hi.at == lo.at ? 0 : (at - lo.at) / (hi.at - lo.at)
-            return (lo.r + (hi.r - lo.r) * f, lo.g + (hi.g - lo.g) * f, lo.b + (hi.b - lo.b) * f, lo.a + (hi.a - lo.a) * f)
-        }
-        let wedges = 48
-        for index in 0..<wedges {
-            let a0 = Double(index) / Double(wedges), a1 = Double(index + 1) / Double(wedges)
-            let t0 = rotation + a0 * 2 * .pi, t1 = rotation + a1 * 2 * .pi
-            // A bit past the radius so the wedge's straight chord stays outside the circle.
-            let r = radius * 1.05
-            cairo_mesh_pattern_begin_patch(mesh)
-            cairo_mesh_pattern_move_to(mesh, x, y)
-            cairo_mesh_pattern_line_to(mesh, x + cos(t0) * r, y + sin(t0) * r)
-            cairo_mesh_pattern_line_to(mesh, x + cos(t1) * r, y + sin(t1) * r)
-            cairo_mesh_pattern_line_to(mesh, x, y)
-            let c0 = color(a0), c1 = color(a1)
-            cairo_mesh_pattern_set_corner_color_rgba(mesh, 0, c0.0, c0.1, c0.2, c0.3)
-            cairo_mesh_pattern_set_corner_color_rgba(mesh, 1, c0.0, c0.1, c0.2, c0.3)
-            cairo_mesh_pattern_set_corner_color_rgba(mesh, 2, c1.0, c1.1, c1.2, c1.3)
-            cairo_mesh_pattern_set_corner_color_rgba(mesh, 3, c1.0, c1.1, c1.2, c1.3)
-            cairo_mesh_pattern_end_patch(mesh)
-        }
-        return mesh
-    }
-
-    static func draw(_ cr: OpaquePointer, x: Double, y: Double, size: Double, glow: Double, time t: Double) {
+    static func draw(_ snap: Snap, x: Double, y: Double, size: Double, glow: Double, time t: Double) {
         let r = size / 2
         // Halo.
-        let halo = cairo_pattern_create_radial(x, y, size * 0.42, x, y, size * (0.78 + 0.25 * glow))!
-        cairo_pattern_add_color_stop_rgba(halo, 0, 0.3, 0.42, 1, 0.75)
-        cairo_pattern_add_color_stop_rgba(halo, 0.5, 0.45, 0.3, 0.95, 0.25)
-        cairo_pattern_add_color_stop_rgba(halo, 1, 0.45, 0.3, 0.95, 0)
-        cairo_pattern_set_extend(halo, CAIRO_EXTEND_PAD)
-        cairo_save(cr)
-        cairo_arc(cr, x, y, size * 1.1, 0, 2 * .pi)
-        cairo_clip(cr)
-        cairo_set_source(cr, halo)
-        cairo_paint_with_alpha(cr, 0.35 + 0.65 * glow)
-        cairo_restore(cr)
-        cairo_pattern_destroy(halo)
+        let haloEnd = size * (0.78 + 0.25 * glow)
+        snap.opacity(0.35 + 0.65 * glow) {
+            snap.clip(circle: x, y, size * 1.1) {
+                snap.radial(x, y, radius: haloEnd, start: size * 0.42 / haloEnd, [
+                    (0, Snap.rgba(0.3, 0.42, 1, 0.75)), (0.5, Snap.rgba(0.45, 0.3, 0.95, 0.25)), (1, Snap.rgba(0.45, 0.3, 0.95, 0)),
+                ], in: Snap.rect(x - size * 1.1, y - size * 1.1, size * 2.2, size * 2.2))
+            }
+        }
         // Body.
-        cairo_arc(cr, x, y, r, 0, 2 * .pi)
-        cairo_set_source_rgb(cr, 0.03, 0.03, 0.06)
-        cairo_fill(cr)
-        // Light circling the rim: a turning conic gradient, faded towards the middle.
-        let rim = conic(x: x, y: y, radius: r, rotation: (t * 36).truncatingRemainder(dividingBy: 360) * .pi / 180, stops: [
-            (0, 0.22, 0.42, 1, 1), (0.18, 0.5, 0.35, 0.98, 1), (0.42, 0.5, 0.35, 0.98, 0),
-            (0.62, 0.42, 0.3, 0.9, 0), (0.82, 0.42, 0.3, 0.9, 0.7), (1, 0.22, 0.42, 1, 1),
-        ])
-        let fade = cairo_pattern_create_radial(x, y, r * 0.5, x, y, r)!
-        cairo_pattern_add_color_stop_rgba(fade, 0, 0, 0, 0, 0)
-        cairo_pattern_add_color_stop_rgba(fade, 1, 0, 0, 0, 1)
-        cairo_pattern_set_extend(fade, CAIRO_EXTEND_PAD)
-        cairo_save(cr)
-        cairo_arc(cr, x, y, r, 0, 2 * .pi)
-        cairo_clip(cr)
-        cairo_set_source(cr, rim)
-        cairo_mask(cr, fade)
-        // Soft shade towards the top left.
-        let shade = cairo_pattern_create_linear(x - r, y - r, x, y)!
-        cairo_pattern_add_color_stop_rgba(shade, 0, 0, 0, 0, 0.55)
-        cairo_pattern_add_color_stop_rgba(shade, 1, 0, 0, 0, 0)
-        cairo_set_source(cr, shade)
-        cairo_paint(cr)
-        cairo_restore(cr)
-        cairo_pattern_destroy(shade)
-        cairo_pattern_destroy(fade)
-        cairo_pattern_destroy(rim)
-        cairo_arc(cr, x, y, r - 0.5, 0, 2 * .pi)
-        cairo_set_source_rgba(cr, 1, 1, 1, 0.08)
-        cairo_set_line_width(cr, 1)
-        cairo_stroke(cr)
+        snap.fill(circle: x, y, r, Snap.rgba(0.03, 0.03, 0.06))
+        let box = Snap.rect(x - r, y - r, size, size)
+        snap.clip(circle: x, y, r) {
+            // Light circling the rim, faded towards the middle.
+            snap.masked({
+                snap.radial(x, y, radius: r, start: 0.5, [(0, Snap.rgba(0, 0, 0, 0)), (1, Snap.rgba(0, 0, 0, 1))], in: box)
+            }, {
+                snap.conic(x, y, angle: (t * 36).truncatingRemainder(dividingBy: 360), [
+                    (0, Snap.rgba(0.22, 0.42, 1)), (0.18, Snap.rgba(0.5, 0.35, 0.98)), (0.42, Snap.rgba(0.5, 0.35, 0.98, 0)),
+                    (0.62, Snap.rgba(0.42, 0.3, 0.9, 0)), (0.82, Snap.rgba(0.42, 0.3, 0.9, 0.7)), (1, Snap.rgba(0.22, 0.42, 1)),
+                ], in: box)
+            })
+            // Soft shade towards the top left.
+            snap.linear(from: (x - r, y - r), to: (x, y), [(0, Snap.rgba(0, 0, 0, 0.55)), (1, Snap.rgba(0, 0, 0, 0))], in: box)
+        }
+        snap.ring(x, y, r, width: 1, Snap.rgba(1, 1, 1, 0.08))
     }
 
     /// The frosted sphere that opens around the orb while a device is dragged.
-    static func bubble(_ cr: OpaquePointer, x: Double, y: Double, radius: Double, lit: Bool, opacity: Double) {
-        let fill = cairo_pattern_create_radial(x, y, 0, x, y, radius)!
-        cairo_pattern_add_color_stop_rgba(fill, 0.25, 0.3, 0.45, 1, (lit ? 0.55 : 0.42) * opacity)
-        cairo_pattern_add_color_stop_rgba(fill, 0.6, 0.4, 0.45, 0.85, (lit ? 0.22 : 0.15) * opacity)
-        cairo_pattern_add_color_stop_rgba(fill, 1, 1, 1, 1, (lit ? 0.13 : 0.09) * opacity)
-        cairo_arc(cr, x, y, radius, 0, 2 * .pi)
-        cairo_set_source(cr, fill)
-        cairo_fill(cr)
-        cairo_pattern_destroy(fill)
-        cairo_arc(cr, x, y, radius - 0.5, 0, 2 * .pi)
-        cairo_set_source_rgba(cr, 1, 1, 1, (lit ? 0.22 : 0.1) * opacity)
-        cairo_set_line_width(cr, 1)
-        cairo_stroke(cr)
+    static func bubble(_ snap: Snap, x: Double, y: Double, radius: Double, lit: Bool, opacity: Double) {
+        snap.clip(circle: x, y, radius) {
+            snap.radial(x, y, radius: radius, [
+                (0.25, Snap.rgba(0.3, 0.45, 1, (lit ? 0.55 : 0.42) * opacity)),
+                (0.6, Snap.rgba(0.4, 0.45, 0.85, (lit ? 0.22 : 0.15) * opacity)),
+                (1, Snap.rgba(1, 1, 1, (lit ? 0.13 : 0.09) * opacity)),
+            ], in: Snap.rect(x - radius, y - radius, 2 * radius, 2 * radius))
+        }
+        snap.ring(x, y, radius, width: 1, Snap.rgba(1, 1, 1, (lit ? 0.22 : 0.1) * opacity))
     }
 }
 
@@ -443,7 +471,7 @@ enum Particles {
         }
     }()
 
-    static func draw(_ cr: OpaquePointer, center: (x: Double, y: Double), width: Double, height: Double,
+    static func draw(_ snap: Snap, center: (x: Double, y: Double), width: Double, height: Double,
                      orbRadius: Double, gatherRadius: Double, gather: Double, time t: Double) {
         let open = min(width, height * 1.6) * 0.5
         let outer = open + (gatherRadius * 0.9 - open) * gather
@@ -461,16 +489,15 @@ enum Particles {
             let opacity = fadeIn * fadeOut * twinkle * 0.85
             guard opacity > 0.01 else { continue }
             let dot = particle.size * (0.6 + 0.4 * fadeOut)
-            cairo_arc(cr, center.x + cos(swirl) * radius, center.y + sin(swirl) * radius * squash, dot / 2, 0, 2 * .pi)
-            cairo_set_source_rgba(cr, 1, 1, 1, min(1, opacity))
-            cairo_fill(cr)
+            snap.fill(circle: center.x + cos(swirl) * radius, center.y + sin(swirl) * radius * squash, dot / 2,
+                      Snap.rgba(1, 1, 1, min(1, opacity)))
         }
     }
 }
 
 /// The desktop picture, heavily blurred and darkened (the Mac's WallpaperBackground), or a dark gradient.
 struct Wallpaper {
-    let surface: OpaquePointer
+    let texture: OpaquePointer
     /// Average luminance, 0…1.
     let luminance: Double
     /// How bright the dimmed picture ends up, whatever it was.
@@ -539,19 +566,10 @@ struct Wallpaper {
         }
         luminance = total / Double(width * height)
         for _ in 0..<3 { Self.boxBlur(&rgb, width: width, height: height, radius: 3) }
-        let surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, Int32(width), Int32(height))!
-        let stride = Int(cairo_image_surface_get_stride(surface))
-        let data = cairo_image_surface_get_data(surface)!
-        for row in 0..<height {
-            for column in 0..<width {
-                let index = (row * width + column) * 3
-                let word = UInt32(min(255, max(0, rgb[index] * 255))) << 16 | UInt32(min(255, max(0, rgb[index + 1] * 255))) << 8
-                    | UInt32(min(255, max(0, rgb[index + 2] * 255)))
-                (data + row * stride + column * 4).withMemoryRebound(to: UInt32.self, capacity: 1) { $0.pointee = word }
-            }
-        }
-        cairo_surface_mark_dirty(surface)
-        self.surface = surface
+        let bytes = rgb.map { UInt8(min(255, max(0, $0 * 255))) }
+        let data = bytes.withUnsafeBytes { g_bytes_new($0.baseAddress, gsize($0.count)) }
+        defer { g_bytes_unref(data) }
+        texture = gdk_memory_texture_new(Int32(width), Int32(height), GDK_MEMORY_R8G8B8, data, gsize(width * 3))
     }
 
     /// One horizontal and one vertical pass of a box blur, edges clamped.
@@ -573,36 +591,20 @@ struct Wallpaper {
         }
     }
 
-    static func drawBackground(_ cr: OpaquePointer, _ wallpaper: Wallpaper?, width: Double, height: Double) {
-        let gradient = cairo_pattern_create_linear(0, 0, 0, height)!
-        cairo_pattern_add_color_stop_rgb(gradient, 0, 0.2, 0.17, 0.2)
-        cairo_pattern_add_color_stop_rgb(gradient, 1, 0.07, 0.08, 0.11)
-        cairo_set_source(cr, gradient)
-        cairo_paint(cr)
-        cairo_pattern_destroy(gradient)
+    static func drawBackground(_ snap: Snap, _ wallpaper: Wallpaper?, width: Double, height: Double) {
+        let all = Snap.rect(0, 0, width, height)
+        snap.linear(from: (0, 0), to: (0, height), [(0, Snap.rgba(0.2, 0.17, 0.2)), (1, Snap.rgba(0.07, 0.08, 0.11))], in: all)
         var dim = 0.38
         if let wallpaper {
-            let w = Double(cairo_image_surface_get_width(wallpaper.surface)), h = Double(cairo_image_surface_get_height(wallpaper.surface))
+            let w = Double(gdk_texture_get_width(wallpaper.texture)), h = Double(gdk_texture_get_height(wallpaper.texture))
             let scale = max(width / w, height / h)
-            cairo_save(cr)
-            cairo_translate(cr, (width - w * scale) / 2, (height - h * scale) / 2)
-            cairo_scale(cr, scale, scale)
-            cairo_set_source_surface(cr, wallpaper.surface, 0, 0)
-            cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR)
-            cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD)
-            cairo_paint(cr)
-            cairo_restore(cr)
+            var bounds = Snap.rect((width - w * scale) / 2, (height - h * scale) / 2, w * scale, h * scale)
+            gtk_snapshot_append_scaled_texture(snap.snapshot, wallpaper.texture, GSK_SCALING_FILTER_LINEAR, &bounds)
             dim = min(0.88, max(0.3, 1 - targetLuminance / max(wallpaper.luminance, 0.01)))
         }
-        cairo_set_source_rgba(cr, 0, 0, 0, dim)
-        cairo_paint(cr)
+        snap.color(Snap.rgba(0, 0, 0, dim), all)
         // A darker middle, so the orb's glow and the text always stand out.
-        let middle = cairo_pattern_create_radial(width / 2, height / 2, 0, width / 2, height / 2, 520)!
-        cairo_pattern_add_color_stop_rgba(middle, 0, 0, 0, 0, 0.35)
-        cairo_pattern_add_color_stop_rgba(middle, 1, 0, 0, 0, 0)
-        cairo_set_source(cr, middle)
-        cairo_paint(cr)
-        cairo_pattern_destroy(middle)
+        snap.radial(width / 2, height / 2, radius: 520, [(0, Snap.rgba(0, 0, 0, 0.35)), (1, Snap.rgba(0, 0, 0, 0))], in: all)
     }
 }
 
