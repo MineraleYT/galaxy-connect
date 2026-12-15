@@ -36,12 +36,37 @@ struct Pages {
         case .general: general()
         case .devices: noDevices()
         case .clipboard: clipboard()
-        case .calls: unavailable("call-start-symbolic", "Chiamate",
-                                 "Ricevere le chiamate del telefono su questo computer non è ancora disponibile su Linux.")
-        case .buds: unavailable("audio-headphones-symbolic", "Galaxy Buds",
-                                "Il cambio automatico delle Buds non è ancora disponibile su Linux.")
+        case .calls: calls()
+        case .buds: buds()
         case .about: about()
         }
+    }
+
+    // MARK: Chiamate e Buds: the Mac's pages, switched off until they run on Linux.
+
+    private func calls() -> [Widget] {
+        [section("Chiamate", [
+            group([
+                toggleRow("Ricevi le chiamate su questo computer",
+                          detail: "Resta collegato a Samsung: le chiamate in arrivo sul telefono squillano anche qui e puoi rispondere dal computer. Il computer non chiama mai da solo.",
+                          isOn: false, disabled: true) { _ in },
+                row("Avviso di chiamata in arrivo",
+                    detail: "Come il computer ti mostra chi chiama. Il pop-up ha l'aspetto di una notifica, con Accetta e Rifiuta sempre visibili.",
+                    dropdown(["Pop-up", "Notifica di sistema", "Apri la finestra"], selected: 0) { _ in }.sensitive(false)),
+            ]),
+            label("Le chiamate non sono ancora disponibili su Linux.", "note", wrap: true),
+        ])]
+    }
+
+    private func buds() -> [Widget] {
+        [section("Galaxy Buds", [
+            group([
+                toggleRow("Cambio automatico",
+                          detail: "Quando il computer inizia a riprodurre audio, le Buds passano al computer. Il telefono le riprende quando riparte lì.",
+                          isOn: false, disabled: true) { _ in },
+            ]),
+            label("Le Galaxy Buds non sono ancora disponibili su Linux.", "note", wrap: true),
+        ])]
     }
 
     // MARK: Generale

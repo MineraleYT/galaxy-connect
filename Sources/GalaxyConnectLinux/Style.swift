@@ -115,7 +115,7 @@ enum Style {
 
     /* Device panel (DeviceSheet), over the dimmed window. */
     .scrim { background: rgba(0,0,0,0.35); }
-    .sheet { background: var(--ground); border: 1px solid var(--border); border-radius: 16px; padding: 24px;
+    .sheet { background: var(--ground); border: 1px solid var(--border); border-radius: 24px; padding: 24px; margin-top: 52px;
              box-shadow: 0 20px 50px rgba(0,0,0,0.5); }
     .sheettitle { font-size: 16px; font-weight: 600; color: var(--fg); }
     .featurerule { background: var(--border); }

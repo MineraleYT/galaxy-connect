@@ -686,7 +686,7 @@ func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping (
                         .css("row")]).css("settingsgroup")]
     }
     let done = button("Fatto", "sheetdone", action: close).size(width: 160, height: 36).align(h: GTK_ALIGN_CENTER)
-    let card = vbox(spacing: 18, [header] + body + [done]).css("sheet").size(width: 460).align(h: GTK_ALIGN_CENTER, v: GTK_ALIGN_CENTER)
+    let card = vbox(spacing: 18, [header] + body + [done]).css("sheet").size(width: 460).align(h: GTK_ALIGN_CENTER, v: GTK_ALIGN_START)
     // The dimmed window behind takes the clicks, as under a Mac sheet.
     let scrim = vbox([card]).css("scrim").expand(h: true, v: true)
     let escape = gtk_shortcut_controller_new()!
