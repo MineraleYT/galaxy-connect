@@ -10,6 +10,15 @@ extension AppModel {
     func installDebugHooks() {
         observe("secondScreen") { model, _ in model.requestSecondScreen() }
         observe("secondScreenStop") { model, _ in model.stopSecondScreen() }
+        // Object: the tablet's IP. Same as `secondScreen`, but needs no MCF
+        // connection or account: the Wi-Fi path starts the tablet's player
+        // through the bridge app (or adb when it is not installed).
+        observe("secondScreenWiFi") { model, object in
+            if let ip = object { model.startSecondScreenWiFi(tabletIP: ip) }
+        }
+        // What the updater does before restarting into another build: leaves the
+        // Keychain items in the handoff file so the next build needs no prompt.
+        observe("keychainHandover") { _, _ in KeychainHandoffSupport.handOver() }
         // Object "tablet" picks the tablet, else the preferred device.
         observe("camera") { model, object in
             let kind = object.flatMap(Device.Kind.init(rawValue:))

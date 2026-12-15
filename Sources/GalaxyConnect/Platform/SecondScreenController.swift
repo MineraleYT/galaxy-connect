@@ -10,12 +10,20 @@ import VideoToolbox
 /// encoded to H.264 and sent as a Miracast stream to the tablet's Second
 /// screen app.
 ///
-/// Everything goes over the USB cable, through Samsung's own USB channel
+/// Over USB everything goes through Samsung's own USB channel
 /// (`USBTunnelLink`): MS-MICE to the tablet's 127.0.0.1:7250, RTSP and touch
 /// back to us, and the video as UDP to the player's port. When the channel
 /// does not open and adb is installed, adb carries the same connections
 /// (`adb reverse`), with the video through a small relay on the tablet that
 /// turns it back into UDP; without the relay, video falls back to Wi-Fi.
+///
+/// Experimental, `experimental.secondScreen.wifi` = YES: no cable and no
+/// Wi-Fi Direct. The tablet cannot discover a source over the LAN (its app
+/// only looks for a P2P source), so something has to hand it our address and
+/// start its player: the small Galaxy Connect Bridge app on the tablet
+/// (`tools/SecondScreenBridge`, one TCP line, no adb), or adb when the bridge
+/// is not installed. The RTSP, touch and video sessions are exactly the ones
+/// used over USB.
 @MainActor
 final class SecondScreenController {
     enum State: Equatable {
@@ -62,6 +70,13 @@ final class SecondScreenController {
     private var streamer: SecondScreenStreamer?
     private var keepAlive: Timer?
     private var videoTarget: SecondScreenStreamer.Target?
+    /// Where the RTSP and touch listeners bind: loopback over USB, every
+    /// interface over Wi-Fi (the tablet connects from the network).
+    private var bindHost = "127.0.0.1"
+    /// Set on the Wi-Fi path: the only address allowed to open RTSP or touch.
+    private var wifiTabletIP: String?
+    /// adb serial of the Wi-Fi path, used to stop the player adb started.
+    private var wifiSerial: String?
     /// Samsung's USB channel, when it replaces adb.
     private var tunnel: USBTunnelLink?
     /// The tablet's connections come through adb (the USB channel did not open).
@@ -80,7 +95,8 @@ final class SecondScreenController {
         return true
     }
 
-    /// Call right after asking the tablet to start Second screen (USB mode).
+    /// Call right after asking the tablet to start Second screen (USB mode),
+    /// or on its own when `prefersWiFi`.
     func start(tabletIP: String?) {
         stop()
         source = WFDSource()
@@ -94,11 +110,16 @@ final class SecondScreenController {
         let session = UUID()
         self.session = session
         state = .starting(String(localized: "Aspetto il tablet…"))
+        bindHost = Self.prefersWiFi ? "0.0.0.0" : "127.0.0.1"
         do {
             try startRTSPListener()
             try startUIBCListener()
         } catch {
             fail(String(describing: error))
+            return
+        }
+        if Self.prefersWiFi {
+            startWiFi(session: session, tabletIP: tabletIP)
             return
         }
         Task {
@@ -164,6 +185,12 @@ final class SecondScreenController {
         uibcListener = nil
         releaseTouch()
         ADBBridge.stopRelay()
+        if let wifiSerial {
+            Task { await ADBBridge.stopSecondScreenPlayer(serial: wifiSerial) }
+        }
+        wifiSerial = nil
+        wifiTabletIP = nil
+        bindHost = "127.0.0.1"
         tunnel?.onEnd = nil
         tunnel?.stop()
         tunnel = nil
@@ -172,6 +199,94 @@ final class SecondScreenController {
         session = nil
         display = nil
         if state != .off { state = .off }
+    }
+
+    // MARK: Wi-Fi (experimental)
+
+    /// Stream over the network instead of the cable: `experimental.secondScreen.wifi`
+    /// = YES. No Wi-Fi Direct is involved: adb starts the tablet's player with
+    /// `wfd://<this Mac>:7236`, and everything after that is the USB session
+    /// over the LAN.
+    static var prefersWiFi: Bool {
+        UserDefaults.standard.bool(forKey: "experimental.secondScreen.wifi")
+    }
+
+    /// The tablet's player connects back to us within a couple of seconds of
+    /// being started; `wifiAddress` also covers a tablet that is not the one
+    /// the MCF connection named.
+    private func startWiFi(session: UUID, tabletIP: String?) {
+        Task {
+            var address = tabletIP
+            if address == nil { address = await ADBBridge.wifiAddress() }
+            guard isCurrent(session) else { return }
+            guard let address else {
+                fail(String(localized: "Indirizzo Wi‑Fi del tablet sconosciuto."))
+                return
+            }
+            guard let local = Self.localAddress(towards: address) else {
+                fail(String(localized: "Questo Mac non ha un indirizzo sulla rete del tablet."))
+                return
+            }
+            wifiTabletIP = address
+            videoTarget = .udp(host: address)
+
+            // The helper app on the tablet starts its own player: no adb, no
+            // cable. Android may need a tap on a notification instead, when
+            // "display over other apps" is not granted.
+            if await SecondScreenBridge.isReachable(tabletIP: address) {
+                guard isCurrent(session) else { return }
+                var wait: Duration = .seconds(15)
+                switch await SecondScreenBridge.start(tabletIP: address, rtspPort: Self.rtspPort) {
+                case .started:
+                    Log.link.notice("Second screen: Wi-Fi to \(address, privacy: .public) from \(local, privacy: .public) (tablet bridge)")
+                case .tap:
+                    state = .starting(String(localized: "Tocca la notifica sul tablet, poi Avvia."))
+                    wait = .seconds(45)
+                case .failed(let reason):
+                    if isCurrent(session) {
+                        fail(String(localized: "Galaxy Connect Bridge sul tablet non ha avviato lo schermo: \(reason)"))
+                    }
+                    return
+                }
+                guard isCurrent(session) else { return }
+                if !(await waitForRTSP(session: session, timeout: wait)), isCurrent(session) {
+                    fail(String(localized: "Il tablet non si è collegato. È sulla stessa rete Wi‑Fi?"))
+                }
+                return
+            }
+
+            // No helper on the tablet: adb can start the player too.
+            guard let serial = await ADBBridge.resolveSerial() else {
+                if isCurrent(session) {
+                    fail(String(localized: "Per il secondo schermo senza cavo serve l'app Galaxy Connect Bridge sul tablet."))
+                }
+                return
+            }
+            guard isCurrent(session) else { return }
+            wifiSerial = serial
+            Log.link.notice("Second screen: Wi-Fi to \(address, privacy: .public) from \(local, privacy: .public) (adb \(serial, privacy: .public))")
+            guard await ADBBridge.launchSecondScreenPlayer(source: local, port: Self.rtspPort, serial: serial) else {
+                if isCurrent(session) {
+                    fail(String(localized: "adb non è riuscito ad avviare il secondo schermo sul tablet."))
+                }
+                return
+            }
+            guard isCurrent(session) else { return }
+            guard await waitForRTSP(session: session, timeout: .seconds(15)) else {
+                if isCurrent(session) {
+                    fail(String(localized: "Il tablet non si è collegato. Wireless debugging attivo?"))
+                }
+                return
+            }
+        }
+    }
+
+    /// This Mac's IPv4 address on the tablet's subnet, or the first active
+    /// `en*` address when the tablet is on another network (still worth a try).
+    static func localAddress(towards tablet: String) -> String? {
+        let addresses = LocalNetworks.current().map(\.ip)
+        let prefix = tablet.components(separatedBy: ".").dropLast().joined(separator: ".")
+        return addresses.first { !prefix.isEmpty && $0.hasPrefix(prefix + ".") } ?? addresses.first
     }
 
     // MARK: Samsung USB channel
@@ -338,11 +453,19 @@ final class SecondScreenController {
 
     private func startRTSPListener() throws {
         let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.rtspPort)!)
+        parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(bindHost), port: NWEndpoint.Port(rawValue: Self.rtspPort)!)
         parameters.allowLocalEndpointReuse = true
         let listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [weak self] connection in
             MainActor.assumeIsolated { self?.accept(connection) }
+        }
+        // Without this a port already taken only shows up as "tablet never connected".
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+            guard case .failed(let error) = state else { return }
+            DispatchQueue.main.async {
+                guard let self, let listener, self.listener === listener else { return }
+                self.fail(String(localized: "Porta RTSP non disponibile: \(error.localizedDescription)"))
+            }
         }
         listener.start(queue: .main)
         self.listener = listener
@@ -354,6 +477,8 @@ final class SecondScreenController {
     /// is refused, and so is everything before the session has chosen its path. Through adb they
     /// come from the adb server, which cannot be told apart from another local process.
     private func isFromTablet(_ connection: NWConnection) async -> Bool {
+        // Over Wi-Fi the only trusted caller is the tablet's address itself.
+        if let wifiTabletIP { return Self.hostString(connection.endpoint) == wifiTabletIP }
         if usingADB { return true }
         guard let tunnel, case .hostPort(_, let port) = connection.endpoint else { return false }
         // The listener may see the connection a moment before the link sees it ready.
@@ -362,6 +487,17 @@ final class SecondScreenController {
             try? await Task.sleep(for: .milliseconds(50))
         }
         return false
+    }
+
+    /// The peer address of an accepted connection ("192.168.10.180").
+    private static func hostString(_ endpoint: NWEndpoint) -> String? {
+        guard case .hostPort(let host, _) = endpoint else { return nil }
+        switch host {
+        case .ipv4(let address): return "\(address)"
+        case .ipv6(let address): return "\(address)"
+        case .name(let name, _): return name
+        @unknown default: return nil
+        }
     }
 
     private func accept(_ connection: NWConnection) {
@@ -441,7 +577,7 @@ final class SecondScreenController {
 
     private func startUIBCListener() throws {
         let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.uibcPort)!)
+        parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(bindHost), port: NWEndpoint.Port(rawValue: Self.uibcPort)!)
         parameters.allowLocalEndpointReuse = true
         let listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [weak self] connection in
@@ -966,6 +1102,41 @@ enum ADBBridge {
     static var adb: String? {
         ["/opt/homebrew/bin/adb", "/usr/local/bin/adb", "\(NSHomeDirectory())/Library/Android/sdk/platform-tools/adb"]
             .first(where: { FileManager.default.isExecutableFile(atPath: $0) })
+    }
+
+    /// The adb serial to drive: the USB device when one is attached, otherwise
+    /// the wireless one (wireless debugging). Wi-Fi second screen has no cable.
+    static func resolveSerial() async -> String? {
+        guard let adb else { return nil }
+        let (status, output) = await run(adb, ["devices"], timeout: .seconds(10))
+        guard status == 0 else { return nil }
+        let serials = output.split(separator: "\n").dropFirst()
+            .filter { $0.contains("\tdevice") }
+            .compactMap { $0.split(separator: "\t").first.map(String.init) }
+            .filter { !$0.isEmpty }
+        return serials.first { !$0.contains("_adb-tls-connect") } ?? serials.first
+    }
+
+    /// Starts the tablet's Second screen player on a `wfd://` source over the
+    /// network. Samsung's own app uses Wi-Fi Direct just to deliver this URI;
+    /// adb replaces it, and the player then runs the same session as over USB.
+    static func launchSecondScreenPlayer(source: String, port: UInt16, serial: String) async -> Bool {
+        guard let adb else { return false }
+        // A player left from a previous session would keep the old one open.
+        _ = await run(adb, ["-s", serial, "shell", "am", "force-stop", "com.samsung.android.secondscreen"])
+        let (status, _) = await run(adb, ["-s", serial, "shell", "am", "start", "-n",
+                                          "com.samsung.android.secondscreen/.player.SecondScreenPlayer",
+                                          "--es", "uri", "wfd://\(source):\(port)",
+                                          "--ez", "ScreenSharing", "true",
+                                          "--ez", "pre_wifi_enable_status", "true",
+                                          "--ez", "isSamsungDevice", "false"])
+        return status == 0
+    }
+
+    /// Ends the player adb started; the tablet is back to its launcher.
+    static func stopSecondScreenPlayer(serial: String) async {
+        guard let adb else { return }
+        _ = await run(adb, ["-s", serial, "shell", "am", "force-stop", "com.samsung.android.secondscreen"])
     }
 
     static func prepare(micePort: UInt16, reverse ports: [UInt16]) async {

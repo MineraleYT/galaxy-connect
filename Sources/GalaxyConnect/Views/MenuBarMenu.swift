@@ -304,8 +304,8 @@ private struct DeviceMenuRow: View {
             if device.kind == .tablet {
                 switch model.secondScreen {
                 case .off, .failed:
-                    let cabled = model.usbCableAttached
-                    menu.add(cabled ? "Avvia secondo schermo" : "Secondo schermo: collega il cavo USB", symbol: "display.2", enabled: cabled) {
+                    let available = model.usbCableAttached || SecondScreenController.prefersWiFi
+                    menu.add(available ? "Avvia secondo schermo" : "Secondo schermo: collega il cavo USB", symbol: "display.2", enabled: available) {
                         model.requestSecondScreen()
                     }
                 case .starting, .streaming: menu.add("Interrompi secondo schermo", symbol: "display.2") { model.stopSecondScreen() }

@@ -1051,14 +1051,18 @@ private struct DeviceSheet: View {
             let starting = { if case .starting = model.secondScreen { true } else { false } }()
             let screenOn = model.secondScreen == .streaming
             // Second screen runs over the cable (Samsung's USB channel, adb as a
-            // fallback): offered once a cable is really plugged in.
+            // fallback): offered once a cable is really plugged in. The
+            // experimental Wi-Fi path needs no cable.
+            let wifi = SecondScreenController.prefersWiFi
             FeatureRow(symbol: "display.2", title: "Secondo schermo",
-                       detail: model.usbCableAttached || screenOn
-                           ? "Usa \(device.name) come schermo del Mac, con un cavo USB"
-                           : "Collega \(device.name) al Mac con un cavo USB per usarlo come schermo",
+                       detail: wifi
+                           ? "Usa \(device.name) come schermo del Mac, senza cavo (sperimentale)"
+                           : model.usbCableAttached || screenOn
+                               ? "Usa \(device.name) come schermo del Mac, con un cavo USB"
+                               : "Collega \(device.name) al Mac con un cavo USB per usarlo come schermo",
                        busy: starting,
                        isOn: screenOn,
-                       enabled: screenOn || starting || model.usbCableAttached) { on in
+                       enabled: screenOn || starting || model.usbCableAttached || wifi) { on in
                 on ? model.requestSecondScreen() : model.stopSecondScreen()
             }
         }
