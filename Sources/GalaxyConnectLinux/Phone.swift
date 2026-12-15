@@ -46,7 +46,8 @@ final class Phone {
     /// The address the current link was opened to (the phone rotates it).
     private var linkedAddress: BluetoothAddress?
 
-    /// Last saved [local, context] sequence numbers.
+    /// Last saved [local, context] sequence numbers. Both must survive restarts: the phone ignores
+    /// a copy event it has seen, and a context whose counter is behind the last one it saw.
     private var savedSequences: [UInt8] = []
 
     init(profile: AccountProfile, target: AccountProfile.Peer) throws {
@@ -389,6 +390,8 @@ final class Phone {
     private func send(_ handler: CommandPacket.Handler, _ command: Command, via route: Route? = nil) {
         guard session != nil else { return }
         let context = engine.nextContext()
+        // The phone drops contexts whose counter is not newer than the last one it saw.
+        saveSequences()
         let wifi: CommandLink? = switch route {
         case .wifi(let link) where link.ready: link
         case .bluetooth: nil
