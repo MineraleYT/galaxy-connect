@@ -44,10 +44,9 @@ final class Link {
     init(device: String?, onLinked: @escaping (AccountProfile.Peer, Bool) -> Void = { _, _ in }) async throws {
         guard var profile = Files.loadProfile() else { throw GalaxyError.rejected("Prima accedi con l'account Samsung.") }
         bluez = try BlueZ()
-        // Keys expire: renew them and the device list, as the Mac app does at launch. The name too:
-        // older versions registered "Galaxy Connect (<name>)", and a new one is set in General.
+        // Keys expire: renew them and the device list, as the Mac app does at launch.
         do {
-            profile = try await samsungAccount().refresh(bluetoothAddress: try bluez.address(), rename: true)
+            profile = try await samsungAccount().refresh(bluetoothAddress: try bluez.address())
             try Files.write(try JSONEncoder().encode(profile), to: Files.profile)
         } catch {
             log("Aggiornamento dell'account non riuscito (\(error)); uso le chiavi salvate.")
