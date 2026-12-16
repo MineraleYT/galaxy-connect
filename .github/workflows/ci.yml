@@ -3,7 +3,7 @@ name: CI
 # Changes that touch only documentation (README, docs/, notes) skip the build and tests.
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, linux]
     paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
     paths-ignore: ["**.md", "docs/**", "LICENSE"]
@@ -14,14 +14,34 @@ permissions:
 
 jobs:
   core-linux:
-    name: Core tests (Linux)
-    runs-on: ubuntu-24.04
+    name: Core tests (Linux ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     container: swift:6.2-noble
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The Linux client builds with the tests: D-Bus for Bluetooth, GTK 4 for its window, and
+      # gtk4-layer-shell for its tray panel (not packaged by Ubuntu 24.04: built from source).
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libdbus-1-dev libgtk-4-dev pkg-config curl ca-certificates \
+            meson ninja-build libwayland-dev wayland-protocols file # file: appimagetool needs it
+          scripts/install-gtk4-layer-shell.sh /usr
       - run: swift test
+      # Built on Ubuntu 24.04 so the AppImage runs on distributions with glibc 2.39 or later.
+      - run: bash scripts/build-appimage.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: GalaxyConnect-Linux-${{ matrix.arch }}-${{ github.sha }}
+          path: dist/GalaxyConnect-${{ matrix.arch }}.AppImage
+          retention-days: 14
 
   app-macos:
     name: App build (macOS)
