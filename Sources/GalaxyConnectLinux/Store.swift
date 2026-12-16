@@ -182,6 +182,13 @@ final class Store {
                         notify(name, linked ? "Collegato a questo computer." : "Scollegato.")
                     }
                     self.linked = linked
+                    // Joining or joined: the Wi-Fi connection outlives the Bluetooth link, so only a pending ask or an error is dropped.
+                    if !linked {
+                        switch hotspot {
+                        case .joining, .joined: break
+                        case .idle, .requesting, .failed: hotspotGeneration += 1; hotspot = .idle
+                        }
+                    }
                     changed()
                 }
                 DispatchQueue.main.async { self.adopt(link) }
@@ -240,6 +247,8 @@ final class Store {
     }
 
     private func joinHotspot(_ credentials: AutoHotspot.Credentials) {
+        // Only an answer we are waiting for: after the timeout the user was told it failed.
+        guard hotspot == .requesting else { return log("Hotspot: risposta del telefono arrivata dopo l'attesa, ignorata.") }
         hotspotGeneration += 1
         let mine = hotspotGeneration
         guard credentials.usable, let ssid = credentials.ssid, let password = credentials.password else {
