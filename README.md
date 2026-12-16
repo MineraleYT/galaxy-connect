@@ -112,6 +112,65 @@ key signed.
   network you don't trust, someone watching it could work out what you type with Multi Control.
   Details in the [protocol notes](Sources/GalaxyConnect/Research/README.md#security-limits-of-samsungs-protocol).
 
+## Linux (preview)
+
+A Linux client is in progress: `galaxy-connect`, a GTK 4 app with a tray icon. Its interface
+is in Italian only for now.
+
+**What works today:** Samsung sign-in, the device list, the connection to the phone over
+Bluetooth and then Wi-Fi, and the shared clipboard (text and images, both ways). The window
+has the Devices, General, Clipboard and About pages; the tray icon opens the same panel as
+the Mac's menu bar. Multi Control, calls, media control, Auto Hotspot, phone files, Camera
+share, Galaxy Buds and second screen are shown but turned off.
+
+### Requirements
+
+- A Wayland session (GNOME, KDE Plasma, Sway, Hyprland…): the clipboard uses
+  `wl-clipboard` and has no X11 support yet.
+- Bluetooth through BlueZ, with the adapter on.
+- GTK 4 (4.14 or later), D-Bus and [gtk4-layer-shell](https://github.com/wmww/gtk4-layer-shell)
+  from your distribution. The AppImage carries the Swift runtime but not these.
+- For the tray icon, a desktop with StatusNotifierItem support (KDE Plasma; on GNOME, the
+  AppIndicator extension).
+
+```sh
+sudo dnf install gtk4 gtk4-layer-shell wl-clipboard bluez             # Fedora
+sudo apt install libgtk-4-1 wl-clipboard bluez                        # Ubuntu 24.04 (*)
+sudo pacman -S gtk4 gtk4-layer-shell wl-clipboard bluez               # Arch
+```
+
+(*) Ubuntu 24.04 doesn't package gtk4-layer-shell: build it with
+`sudo scripts/install-gtk4-layer-shell.sh` (needs `meson ninja-build libgtk-4-dev
+libwayland-dev wayland-protocols`).
+
+### Install
+
+Download `GalaxyConnect-x86_64.AppImage` from the artifacts of the newest
+[CI run](https://github.com/MineraleYT/galaxy-connect/actions/workflows/ci.yml) (or build it, below), make it executable and run it:
+
+```sh
+chmod +x GalaxyConnect-x86_64.AppImage
+./GalaxyConnect-x86_64.AppImage
+```
+
+Keep it in a fixed place, such as `~/Applications`: the sign-in handler and **Open at login**
+point to the AppImage's path, so after moving it, sign in again or toggle the setting.
+
+### First sign-in
+
+From the window, **General > Sign in with Samsung**, or from a terminal:
+
+```sh
+./GalaxyConnect-x86_64.AppImage signin
+```
+
+Both open Samsung's login page in your browser. The app registers itself as the handler of
+Samsung's `ms-app://` redirect, so the browser hands the login back by itself; if it
+doesn't, copy the `ms-app://…` address and paste it in the terminal. Other commands:
+`devices`, `run [device]` (connect without the tray icon), `scan` and `signout`.
+The sign-in is kept in `~/.config/galaxy-connect`, readable only by you (not yet in the
+system keyring).
+
 ## For developers
 
 Galaxy Connect is written from scratch in Swift and SwiftUI.
@@ -146,6 +205,17 @@ TEAM_ID=XXXXXXXXXX APP_PROFILE=path/to/app.provisionprofile bash scripts/build-a
 capability; the script stops before building if it isn't. These builds use the hardened runtime.
 The extension takes the app's version, and macOS replaces an installed extension only with
 a different version: set `APP_VERSION` and `BUILD_NUMBER` (as releases do) to update it.
+
+On Linux (Swift 6, plus the `-dev` packages of D-Bus, GTK 4 and gtk4-layer-shell):
+
+```sh
+swift test                              # protocol tests, builds the client too
+swift run galaxy-connect                # the client from the build folder
+bash scripts/build-appimage.sh          # dist/GalaxyConnect-<arch>.AppImage
+```
+
+The AppImage runs only where glibc is as new as on the machine that built it; CI builds it on
+Ubuntu 24.04 (glibc 2.39) and keeps it as a workflow artifact.
 
 ### Interface text
 

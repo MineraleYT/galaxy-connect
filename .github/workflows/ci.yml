@@ -29,6 +29,13 @@ jobs:
             meson ninja-build libwayland-dev wayland-protocols
           scripts/install-gtk4-layer-shell.sh /usr
       - run: swift test
+      # Built on Ubuntu 24.04 so the AppImage runs on distributions with glibc 2.39 or later.
+      - run: bash scripts/build-appimage.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: GalaxyConnect-Linux-${{ github.sha }}
+          path: dist/GalaxyConnect-x86_64.AppImage
+          retention-days: 14
 
   app-macos:
     name: App build (macOS)

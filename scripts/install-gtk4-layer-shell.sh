@@ -14,7 +14,8 @@ trap 'rm -rf "$work"' EXIT
 curl -fsSL -o "$work/source.tar.gz" "https://github.com/wmww/gtk4-layer-shell/archive/refs/tags/v$VERSION.tar.gz"
 echo "$SHA256  $work/source.tar.gz" | sha256sum -c -
 tar -xzf "$work/source.tar.gz" -C "$work"
-meson setup "$work/build" "$work/gtk4-layer-shell-$VERSION" --prefix="$PREFIX" --buildtype=release \
+# libdir=lib: Ubuntu's loader does not search lib64, where meson would put it.
+meson setup "$work/build" "$work/gtk4-layer-shell-$VERSION" --prefix="$PREFIX" --libdir=lib --buildtype=release \
     -Dintrospection=false -Dvapi=false -Dexamples=false -Ddocs=false -Dtests=false -Dsmoke-tests=false
 ninja -C "$work/build" install
 ldconfig 2>/dev/null || true
