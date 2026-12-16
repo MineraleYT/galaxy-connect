@@ -20,6 +20,7 @@ enum Files {
     static let lock = directory.appendingPathComponent("run.lock")
     /// The clipboard sequence counters: the phone ignores copy events whose number it has already seen.
     static let sequences = directory.appendingPathComponent("clipboard.json")
+    static let settings = directory.appendingPathComponent("settings.json")
 
     static func write(_ data: Data, to url: URL) throws {
         // The folder is 0700, so the file is never readable by others even before its chmod.

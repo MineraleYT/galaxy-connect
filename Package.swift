@@ -75,8 +75,9 @@ products.append(.executable(name: "GalaxyCamera", targets: ["GalaxyCamera"]))
 // Linux: a command-line client (Bluetooth via BlueZ, clipboard via wl-clipboard).
 #if os(Linux)
 targets.append(.systemLibrary(name: "CLinuxBT", path: "Sources/CLinuxBT", pkgConfig: "dbus-1"))
+targets.append(.systemLibrary(name: "CGtk", path: "Sources/CGtk", pkgConfig: "gtk4"))
 targets.append(
-    .executableTarget(name: "GalaxyConnectLinux", dependencies: ["GalaxyCore", "CLinuxBT"],
+    .executableTarget(name: "GalaxyConnectLinux", dependencies: ["GalaxyCore", "CLinuxBT", "CGtk"],
                       swiftSettings: [.swiftLanguageMode(.v5)])
 )
 products.append(.executable(name: "galaxy-connect", targets: ["GalaxyConnectLinux"]))

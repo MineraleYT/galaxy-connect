@@ -172,7 +172,7 @@ final class BlueZ {
         dbus_message_iter_close_container(&dict, &entry)
     }
 
-    private static func arguments(_ message: OpaquePointer) -> [Any] {
+    static func arguments(_ message: OpaquePointer) -> [Any] {
         var it = DBusMessageIter()
         guard dbus_message_iter_init(message, &it) != 0 else { return [] }
         var out: [Any] = []
@@ -180,7 +180,7 @@ final class BlueZ {
         return out
     }
 
-    /// Reads the value at `it`. Types BlueZ uses that we don't need come back as `()`.
+    /// Reads the value at `it` (structs as arrays). Types we don't need come back as `()`.
     static func value(_ it: inout DBusMessageIter) -> Any {
         switch dbus_message_iter_get_arg_type(&it) {
         case type("s"), type("o"), type("g"):
@@ -199,6 +199,23 @@ final class BlueZ {
             var flag: dbus_bool_t = 0
             dbus_message_iter_get_basic(&it, &flag)
             return flag != 0
+        case type("i"):
+            var number: Int32 = 0
+            dbus_message_iter_get_basic(&it, &number)
+            return number
+        case type("u"):
+            var number: UInt32 = 0
+            dbus_message_iter_get_basic(&it, &number)
+            return number
+        case type("r"):
+            var inner = DBusMessageIter()
+            dbus_message_iter_recurse(&it, &inner)
+            var fields: [Any] = []
+            while dbus_message_iter_get_arg_type(&inner) != 0 {
+                fields.append(value(&inner))
+                dbus_message_iter_next(&inner)
+            }
+            return fields
         case type("v"):
             var inner = DBusMessageIter()
             dbus_message_iter_recurse(&it, &inner)
