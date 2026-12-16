@@ -19,7 +19,12 @@ enum Files {
     static let callback = directory.appendingPathComponent("signin-callback")
     static let lock = directory.appendingPathComponent("run.lock")
     /// The clipboard sequence counters: the phone ignores copy events whose number it has already seen.
+    /// Older versions' single file, read once per device when its own is missing.
     static let sequences = directory.appendingPathComponent("clipboard.json")
+    /// Each device keeps its own counters: one device's last numbers would be stale for another.
+    static func sequences(for peer: AccountProfile.Peer) -> URL {
+        directory.appendingPathComponent("clipboard-\(peer.address.description).json")
+    }
     static let settings = directory.appendingPathComponent("settings.json")
 
     static func write(_ data: Data, to url: URL) throws {

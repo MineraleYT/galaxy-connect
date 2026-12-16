@@ -30,23 +30,25 @@ func iconTile(_ name: String) -> Widget {
 /// What plays on the phone, with volume buttons: the Mac's NowPlayingView, without play, pause and
 /// track buttons (they need Multi Control). In the tray panel and the device panel.
 func nowPlaying(_ store: Store, _ peer: AccountProfile.Peer) -> Widget {
-    let value = store.media?.nowPlaying ?? NowPlaying()
+    // One player at a time: another phone's is not this one's.
+    let media = store.mediaPeer?.address == peer.address ? store.media : nil
+    let value = media?.nowPlaying ?? NowPlaying()
     var subtitle = peer.name
     if !value.isEmpty {
         // YouTube puts the channel in both fields.
         let text = [value.artist, value.album == value.artist ? "" : value.album].filter { !$0.isEmpty }.joined(separator: " · ")
         if !text.isEmpty { subtitle = text }
-    } else if store.media?.state == .connecting {
+    } else if media?.state == .connecting {
         subtitle = "Collegamento a \(peer.name)…"
-    } else if case .failed(let reason) = store.media?.state {
+    } else if case .failed(let reason) = media?.state {
         subtitle = reason
     }
     let text = vbox(spacing: 2, [label(value.isEmpty ? "Niente in riproduzione" : value.title, "rowtitle", lines: 1),
                                  label(subtitle, "rowdetail", wrap: value.isEmpty, lines: value.isEmpty ? 0 : 1)])
     let volume = hbox(spacing: 4, [
-        button(icon("audio-volume-low-symbolic", size: 14), "iconbutton") { store.media?.press(.volumeDown) }.tooltip("Abbassa volume"),
-        button(icon("audio-volume-high-symbolic", size: 14), "iconbutton") { store.media?.press(.volumeUp) }.tooltip("Alza volume"),
-    ]).sensitive(store.media?.state == .ready)
+        button(icon("audio-volume-low-symbolic", size: 14), "iconbutton") { media?.press(.volumeDown) }.tooltip("Abbassa volume"),
+        button(icon("audio-volume-high-symbolic", size: 14), "iconbutton") { media?.press(.volumeUp) }.tooltip("Alza volume"),
+    ]).sensitive(media?.state == .ready)
     return hbox(spacing: 10, [iconTile("audio-x-generic-symbolic"), text.expand(h: true).align(v: GTK_ALIGN_CENTER),
                               volume.align(v: GTK_ALIGN_CENTER)])
 }

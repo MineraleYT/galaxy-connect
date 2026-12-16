@@ -86,7 +86,7 @@ final class Hub {
         return custom.isEmpty ? ProcessInfo.processInfo.hostName : custom
     }
 
-    private func reachable(_ peer: Peer) -> Bool { store.linkedDevice?.address == peer.address }
+    private func reachable(_ peer: Peer) -> Bool { store.isLinked(peer) }
 
     /// Over the bubble: letting go there would connect it.
     private var overBubble: Bool {
@@ -160,10 +160,10 @@ final class Hub {
         // As on the Mac: why it can't be dragged in, else the battery, else the Auto Hotspot hint.
         let status: Widget? = if !reachable(peer) {
             label("Non raggiungibile", "traystatus").align(h: GTK_ALIGN_CENTER)
-        } else if let battery = store.battery {
+        } else if let battery = store.battery(peer) {
             hbox(spacing: 4, [batteryGlyph(battery).align(v: GTK_ALIGN_CENTER), label("\(battery)%", "traystatus")])
                 .align(h: GTK_ALIGN_CENTER).tooltip("Batteria \(battery)%")
-        } else if store.batteryNeedsAutoHotspot, !tablet {
+        } else if store.batteryNeedsAutoHotspot(peer), !tablet {
             icon("dialog-information-symbolic", size: 11, "traystatus").align(h: GTK_ALIGN_CENTER).tooltip(autoHotspotHint)
         } else { nil }
         let item = vbox(spacing: 8, [circle, vbox(spacing: 3, [title, status]).size(width: 96)]).css("trayitem")
@@ -658,7 +658,7 @@ func batteryGlyph(_ percent: Int) -> Widget {
 /// for it. Only the hotspot runs on Linux yet: the others are shown switched off.
 func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping () -> Void) -> Widget {
     let tablet = ["tablet", "tab"].contains(peer.deviceType?.lowercased() ?? "")
-    let linked = store.linkedDevice?.address == peer.address
+    let linked = store.isLinked(peer)
     func miniOrb(_ kind: Glyph.Kind) -> Widget {
         drawing(width: 48, height: 48) { cr, width, height in
             let gradient = cairo_pattern_create_linear(0, 0, width, height)!
@@ -672,9 +672,9 @@ func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping (
             Glyph.draw(cr, kind, size: 18, x: width / 2, y: height / 2, filled: true)
         }
     }
-    let status = linked ? "Connesso" : (store.link?.target.address == peer.address ? "Cerco…" : "Non connesso")
+    let status = linked ? "Connesso" : (store.isSearching(peer) ? "Cerco…" : "Non connesso")
     // Wi-Fi-only tablets never answer the status request, whatever their settings.
-    let batteryHint = linked && !tablet && store.battery == nil && store.batteryNeedsAutoHotspot
+    let batteryHint = linked && !tablet && store.battery(peer) == nil && store.batteryNeedsAutoHotspot(peer)
         ? label(autoHotspotHint, "rowdetail", wrap: true)
         : nil
     batteryHint.map { gtk_label_set_xalign(cast($0), 0.5); gtk_label_set_justify(cast($0), GTK_JUSTIFY_CENTER) }
@@ -682,7 +682,7 @@ func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping (
         hbox(spacing: 10, [miniOrb(.laptop), icon("view-more-horizontal-symbolic", size: 14, "muted").align(v: GTK_ALIGN_CENTER),
                            miniOrb(tablet ? .tablet : .phone)]).align(h: GTK_ALIGN_CENTER),
         label(peer.name, "sheettitle").align(h: GTK_ALIGN_CENTER),
-        label([peer.model, status, linked ? store.battery.map { "Batteria \($0)%" } : nil].compactMap { $0 }.joined(separator: " · "), "rowdetail").align(h: GTK_ALIGN_CENTER),
+        label([peer.model, status, linked ? store.battery(peer).map { "Batteria \($0)%" } : nil].compactMap { $0 }.joined(separator: " · "), "rowdetail").align(h: GTK_ALIGN_CENTER),
         batteryHint,
     ])
     /// Without `action`, greyed out: not on Linux yet.
@@ -697,7 +697,7 @@ func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping (
         if action == nil { gtk_widget_set_opacity(row, 0.55) }
         return row
     }
-    let hotspot: (detail: String, on: Bool) = switch store.hotspot {
+    let hotspot: (detail: String, on: Bool) = switch store.hotspot(for: peer) {
     case .idle: ("Usa la connessione di \(peer.name), senza password", false)
     case .requesting: ("Chiedo a \(peer.name) di accendere l'hotspot…", true)
     case .joining(let ssid): ("Collegamento a \(ssid)…", true)
@@ -716,7 +716,7 @@ func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping (
             rows += [
                 feature("camera-web-symbolic", "Condivisione fotocamera", "Usa la fotocamera di \(peer.name) come webcam"),
                 feature("network-wireless-hotspot-symbolic", "Hotspot", hotspot.detail, isOn: hotspot.on) { on in
-                    on ? store.connectToHotspot() : store.disconnectHotspot()
+                    on ? store.connectToHotspot(peer) : store.disconnectHotspot()
                 },
             ]
             let mediaOn = store.mediaOn(peer)

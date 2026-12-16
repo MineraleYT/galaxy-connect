@@ -116,7 +116,7 @@ final class TrayPanel {
             append(content, label("Dispositivi", "menulabel"))
             store.devices.forEach { append(content, deviceRow($0)) }
         }
-        if let peer = store.linkedDevice, store.mediaOn(peer) {
+        if let peer = store.mediaPeer {
             append(content, separator())
             append(content, label("In riproduzione", "menulabel"))
             append(content, nowPlaying(store, peer).css("nowplaying"))
@@ -146,8 +146,8 @@ final class TrayPanel {
     /// A device: its glyph, name and link dot. Click for its actions, in a submenu to the right.
     private func deviceRow(_ peer: AccountProfile.Peer) -> Widget {
         let tablet = ["tablet", "tab"].contains(peer.deviceType?.lowercased() ?? "")
-        let linked = store.linkedDevice?.address == peer.address
-        let searching = !linked && store.link?.target.address == peer.address
+        let linked = store.isLinked(peer)
+        let searching = store.isSearching(peer)
         let glyph = drawing(width: 16, height: 16) { [weak self] cr, width, height in
             let muted = self?.dark ?? true ? 0.63 : 0.44
             cairo_set_source_rgb(cr, muted, muted, muted + 0.03)
@@ -187,13 +187,13 @@ final class TrayPanel {
             } else {
                 rows.append(menuRow("Condividi fotocamera", icon: "camera-web-symbolic", enabled: false) {})
                 // As on the Mac: while a request or join is under way, picking it again would only restart it.
-                switch store.hotspot {
+                switch store.hotspot(for: peer) {
                 case .joined:
                     rows.append(menuRow("Scollega dall'hotspot", icon: "network-wireless-hotspot-symbolic") { [weak self] in close(); self?.store.disconnectHotspot() })
                 case .requesting, .joining:
                     rows.append(menuRow("Collegamento all'hotspot…", icon: "network-wireless-hotspot-symbolic", enabled: false) {})
                 case .idle, .failed:
-                    rows.append(menuRow("Usa hotspot", icon: "network-wireless-hotspot-symbolic") { [weak self] in close(); self?.store.connectToHotspot() })
+                    rows.append(menuRow("Usa hotspot", icon: "network-wireless-hotspot-symbolic") { [weak self] in close(); self?.store.connectToHotspot(peer) })
                 }
             }
         } else {

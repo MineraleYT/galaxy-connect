@@ -87,7 +87,8 @@ final class Store {
     private(set) var accountError: String?
     private(set) var devices: [AccountProfile.Peer] = []
     private(set) var link: Link?
-    private(set) var linked = false
+    /// Addresses of the devices whose session is up.
+    private(set) var linked: Set<String> = []
     /// Why there is no link (no Bluetooth, another instance…), shown on the Devices page.
     private(set) var linkError: String?
     private(set) var clips: [ClipItem] = []
@@ -96,13 +97,15 @@ final class Store {
         /// `active` is NetworkManager's active connection, for leaving it.
         case joined(ssid: String, active: String)
     }
-    private(set) var hotspot = Hotspot.idle
-    /// The linked device's battery percentage, once it has answered a status request.
-    private(set) var battery: Int?
-    /// The phone answers commands but not status requests: Auto Hotspot is off.
-    private(set) var batteryNeedsAutoHotspot = false
-    /// Warned for the current low-battery crossing; rearmed at `batteryRearm`.
-    private var batteryWarned = false
+    /// One phone's hotspot at a time: `hotspotPeer`'s.
+    private var hotspot = Hotspot.idle
+    private var hotspotPeer: AccountProfile.Peer?
+    /// Each linked device's battery percentage, once it has answered a status request.
+    private var batteries: [String: Int] = [:]
+    /// Devices that answer commands but not status requests: Auto Hotspot is off.
+    private var needsAutoHotspot: Set<String> = []
+    /// Devices warned for the current low-battery crossing; rearmed at `batteryRearm`.
+    private var batteryWarned: Set<String> = []
     /// Bumped by every hotspot action: only the newest may write `hotspot`.
     private var hotspotGeneration = 0
     var page = Page.devices { didSet { changed() } }
@@ -173,7 +176,7 @@ final class Store {
     func signOut() {
         link?.stop()
         link = nil
-        linked = false
+        linked = []
         try? KeyringCredentialStore().delete()
         try? Files.remove(Files.profile)
         loadAccount()
@@ -189,15 +192,16 @@ final class Store {
             do {
                 // The lock is taken once and held: the phone keeps one session per computer.
                 try Store.lock()
-                let link = try await Link(device: nil) { [weak self] linked in
+                let link = try await Link(device: nil) { [weak self] peer, linked in
                     guard let self else { return }
-                    if linked != self.linked, settings.notifyConnections, let name = self.link?.target.name {
-                        notify(name, linked ? "Collegato a questo computer." : "Scollegato.")
+                    let id = peer.address.description
+                    if linked != self.linked.contains(id), settings.notifyConnections {
+                        notify(peer.name, linked ? "Collegato a questo computer." : "Scollegato.")
                     }
-                    self.linked = linked
-                    if !linked { battery = nil; batteryNeedsAutoHotspot = false }
+                    if linked { self.linked.insert(id) } else { self.linked.remove(id) }
+                    if !linked { batteries[id] = nil; needsAutoHotspot.remove(id) }
                     // Joining or joined: the Wi-Fi connection outlives the Bluetooth link, so only a pending ask or an error is dropped.
-                    if !linked {
+                    if !linked, hotspotPeer?.address == peer.address {
                         switch hotspot {
                         case .joining, .joined: break
                         case .idle, .requesting, .failed: hotspotGeneration += 1; hotspot = .idle
@@ -227,8 +231,8 @@ final class Store {
         link.sharing = settings.clipboard
         link.images = settings.clipboardImages
         link.onShared = { [weak self] copy, source in self?.record(copy, source: source) }
-        link.onHotspot = { [weak self] credentials in self?.joinHotspot(credentials) }
-        link.onBattery = { [weak self] battery in self?.batteryChanged(battery) }
+        link.onHotspot = { [weak self] peer, credentials in self?.joinHotspot(credentials, from: peer) }
+        link.onBattery = { [weak self] peer, battery in self?.batteryChanged(battery, of: peer) }
         // The profile was refreshed on connect: its device list may have changed.
         loadAccount()
         changed()
@@ -237,16 +241,40 @@ final class Store {
     /// Stops the link before the process exits.
     func stop() { link?.stop() }
 
-    var linkedDevice: AccountProfile.Peer? { linked ? link?.target : nil }
+    func isLinked(_ peer: AccountProfile.Peer) -> Bool { linked.contains(peer.address.description) }
+
+    /// Being looked for: in the link, not linked yet.
+    func isSearching(_ peer: AccountProfile.Peer) -> Bool {
+        !isLinked(peer) && link?.targets.contains { $0.address == peer.address } == true
+    }
+
+    /// The linked devices, the preferred one first.
+    var linkedDevices: [AccountProfile.Peer] {
+        let all = (link?.targets ?? []).filter(isLinked)
+        return all.filter { $0.address.description == settings.defaultDeviceID } + all.filter { $0.address.description != settings.defaultDeviceID }
+    }
+
+    /// The Mac's `preferredDevice`, for features that need one device when none is named:
+    /// the default device if linked, else the first linked, phones first.
+    var preferredDevice: AccountProfile.Peer? { linkedDevices.first }
+
+    func battery(_ peer: AccountProfile.Peer) -> Int? { batteries[peer.address.description] }
+    func batteryNeedsAutoHotspot(_ peer: AccountProfile.Peer) -> Bool { needsAutoHotspot.contains(peer.address.description) }
 
     // MARK: Hotspot
 
-    /// Asks the linked phone to turn its hotspot on; its credentials then arrive through `onHotspot`.
-    func connectToHotspot() {
-        guard hotspot != .requesting else { return }
+    /// `peer`'s hotspot state; idle while another phone's is in use.
+    func hotspot(for peer: AccountProfile.Peer) -> Hotspot { hotspotPeer?.address == peer.address ? hotspot : .idle }
+
+    /// Asks a linked phone to turn its hotspot on; its credentials then arrive through `onHotspot`.
+    /// Another phone's hotspot is left first: one at a time.
+    func connectToHotspot(_ peer: AccountProfile.Peer) {
+        guard hotspot(for: peer) != .requesting else { return }
+        if hotspotPeer?.address != peer.address { disconnectHotspot() }
+        hotspotPeer = peer
         hotspotGeneration += 1
         let mine = hotspotGeneration
-        guard link?.requestHotspot() == true else { return setHotspot(.failed("Il telefono non è collegato.")) }
+        guard link?.requestHotspot(from: peer) == true else { return setHotspot(.failed("Il telefono non è collegato.")) }
         setHotspot(.requesting)
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
             guard self.hotspotGeneration == mine, self.hotspot == .requesting else { return }
@@ -261,9 +289,9 @@ final class Store {
         setHotspot(.idle)
     }
 
-    private func joinHotspot(_ credentials: AutoHotspot.Credentials) {
+    private func joinHotspot(_ credentials: AutoHotspot.Credentials, from peer: AccountProfile.Peer) {
         // Only an answer we are waiting for: after the timeout the user was told it failed.
-        guard hotspot == .requesting else { return log("Hotspot: risposta del telefono arrivata dopo l'attesa, ignorata.") }
+        guard hotspot(for: peer) == .requesting else { return log("Hotspot: risposta del telefono arrivata dopo l'attesa, ignorata.") }
         hotspotGeneration += 1
         let mine = hotspotGeneration
         guard credentials.usable, let ssid = credentials.ssid, let password = credentials.password else {
@@ -302,22 +330,24 @@ final class Store {
     static let batteryLow = 20
     static let batteryRearm = 25
 
-    private func batteryChanged(_ now: Int?) {
-        battery = now
-        batteryNeedsAutoHotspot = now == nil
+    private func batteryChanged(_ now: Int?, of peer: AccountProfile.Peer) {
+        let id = peer.address.description
+        batteries[id] = now
+        if now == nil { needsAutoHotspot.insert(id) } else { needsAutoHotspot.remove(id) }
         guard let now else { return changed() }
-        if now >= Self.batteryRearm { batteryWarned = false }
-        else if now <= Self.batteryLow, !batteryWarned, settings.notifyBattery, let name = link?.target.name {
-            batteryWarned = true
-            notify("\(name): batteria al \(now)%", "Mettilo in carica.")
+        if now >= Self.batteryRearm { batteryWarned.remove(id) }
+        else if now <= Self.batteryLow, !batteryWarned.contains(id), settings.notifyBattery {
+            batteryWarned.insert(id)
+            notify("\(peer.name): batteria al \(now)%", "Mettilo in carica.")
         }
         changed()
     }
 
     // MARK: Media control
 
-    /// The linked phone's player, while its switch is on.
+    /// One linked phone's player, while its switch is on: the preferred one's, else the first with it on.
     private(set) var media: PhoneMediaController?
+    private(set) var mediaPeer: AccountProfile.Peer?
 
     func mediaOn(_ peer: AccountProfile.Peer) -> Bool { settings.phoneMedia?.contains(peer.address.description) == true }
 
@@ -331,12 +361,12 @@ final class Store {
 
     /// The AVRCP channel lives only while the continuity link is up, as on the Mac.
     private func applyMedia() {
-        guard let peer = linkedDevice, mediaOn(peer) else {
-            media?.stop()
-            media = nil
-            return
-        }
-        guard media == nil else { return }
+        let peer = linkedDevices.first(where: mediaOn)
+        guard peer?.address != mediaPeer?.address || media == nil else { return }
+        media?.stop()
+        media = nil
+        mediaPeer = peer
+        guard let peer else { return }
         let controller = PhoneMediaController(address: peer.address)
         controller.onChange = { [weak self] in self?.changed() }
         media = controller

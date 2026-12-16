@@ -1,7 +1,7 @@
 import Foundation
 import GalaxyCore
 
-/// One connection to the account's phone over Bluetooth: handshake, encrypted command session
+/// One connection to one of the account's phones or tablets over Bluetooth: handshake, encrypted command session
 /// and clipboard (text, and images over Wi-Fi links). The Linux counterpart of the Mac's
 /// PhoneConnection, without features. Everything runs on the main queue.
 final class Phone {
@@ -22,7 +22,7 @@ final class Phone {
     var onUnlinked: ((BluetoothAddress) -> Void)?
 
     private let profile: AccountProfile
-    private let target: AccountProfile.Peer
+    let target: AccountProfile.Peer
     private let fingerprint: Data
     private var engine: ClipboardEngine
     private let resources = DeviceResources.computer(features: [])
@@ -62,6 +62,7 @@ final class Phone {
     /// Last saved [local, context] sequence numbers. Both must survive restarts: the phone ignores
     /// a copy event it has seen, and a context whose counter is behind the last one it saw.
     private var savedSequences: [UInt8] = []
+    private let sequences: URL
 
     init(profile: AccountProfile, target: AccountProfile.Peer) throws {
         guard let fingerprint = profile.accountFingerprint else { throw GalaxyError.rejected("Il profilo non ha l'impronta dell'account: accedi di nuovo.") }
@@ -70,7 +71,9 @@ final class Phone {
         self.fingerprint = fingerprint
         images = ImageReceiver(profile: profile)
         // First run: a random start, so we don't reuse numbers the phone saw from an earlier install.
-        let saved = (try? JSONDecoder().decode([UInt8].self, from: Data(contentsOf: Files.sequences))) ?? []
+        sequences = Files.sequences(for: target)
+        // The shared file of older versions, until this device has its own.
+        let saved = [sequences, Files.sequences].lazy.compactMap { try? JSONDecoder().decode([UInt8].self, from: Data(contentsOf: $0)) }.first ?? []
         engine = ClipboardEngine(
             local: profile.localAddress,
             localSequence: saved.count == 2 ? saved[0] : UInt8.random(in: 1...254),
@@ -311,7 +314,7 @@ final class Phone {
         let current = [engine.localSequence, engine.contextSequence]
         guard current != savedSequences, let data = try? JSONEncoder().encode(current) else { return }
         savedSequences = current
-        try? Files.write(data, to: Files.sequences)
+        try? Files.write(data, to: sequences)
     }
 
     /// The phone copied an image: ask it to send the image to our listener over the LAN.
@@ -419,7 +422,7 @@ final class Phone {
             case .acceptClosingOldestPending: pending.first?.close()
             case .refuse: return link.close()
             }
-            self.adopt(CommandLink(link: link, profile: self.profile, role: .responder))
+            self.adopt(CommandLink(link: link, profile: self.profile, role: .responder(expectedPeer: self.target.address)))
         }
         commandPort = port
         return port
