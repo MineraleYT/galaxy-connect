@@ -32,6 +32,11 @@ final class Link {
         get { phone.onHotspot }
         set { phone.onHotspot = newValue }
     }
+    /// The phone's battery percentage, from its status replies. Main queue.
+    var onBattery: ((Int) -> Void)? {
+        get { phone.onBattery }
+        set { phone.onBattery = newValue }
+    }
     private let phone: Phone
     private let bluez: BlueZ
     private var watcher: Process?

@@ -95,6 +95,10 @@ final class Store {
         case joined(ssid: String, active: String)
     }
     private(set) var hotspot = Hotspot.idle
+    /// The linked device's battery percentage, once it has answered a status request.
+    private(set) var battery: Int?
+    /// Warned for the current low-battery crossing; rearmed at `batteryRearm`.
+    private var batteryWarned = false
     /// Bumped by every hotspot action: only the newest may write `hotspot`.
     private var hotspotGeneration = 0
     var page = Page.devices { didSet { changed() } }
@@ -182,6 +186,7 @@ final class Store {
                         notify(name, linked ? "Collegato a questo computer." : "Scollegato.")
                     }
                     self.linked = linked
+                    if !linked { battery = nil }
                     // Joining or joined: the Wi-Fi connection outlives the Bluetooth link, so only a pending ask or an error is dropped.
                     if !linked {
                         switch hotspot {
@@ -214,6 +219,7 @@ final class Store {
         link.images = settings.clipboardImages
         link.onShared = { [weak self] copy, source in self?.record(copy, source: source) }
         link.onHotspot = { [weak self] credentials in self?.joinHotspot(credentials) }
+        link.onBattery = { [weak self] battery in self?.batteryChanged(battery) }
         // The profile was refreshed on connect: its device list may have changed.
         loadAccount()
         changed()
@@ -277,6 +283,23 @@ final class Store {
 
     private func setHotspot(_ state: Hotspot) {
         hotspot = state
+        changed()
+    }
+
+    // MARK: Low battery
+
+    /// The Mac's thresholds: notify once at or below `batteryLow` (also when the link comes up
+    /// already low), again only after charging to `batteryRearm`.
+    static let batteryLow = 20
+    static let batteryRearm = 25
+
+    private func batteryChanged(_ now: Int) {
+        battery = now
+        if now >= Self.batteryRearm { batteryWarned = false }
+        else if now <= Self.batteryLow, !batteryWarned, settings.notifyBattery, let name = link?.target.name {
+            batteryWarned = true
+            notify("\(name): batteria al \(now)%", "Mettilo in carica.")
+        }
         changed()
     }
 

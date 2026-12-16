@@ -15,6 +15,8 @@ final class Phone {
     var onLinked: ((Bool) -> Void)?
     /// The phone's answer to `requestHotspot`: its hotspot's name and password, or why it failed.
     var onHotspot: ((AutoHotspot.Credentials) -> Void)?
+    /// The battery percentage from a status reply (asked on link and every 5 minutes, as on the Mac).
+    var onBattery: ((Int) -> Void)?
     /// Called with the device's address when a link to it ends, to drop what bluetoothd keeps.
     var onUnlinked: ((BluetoothAddress) -> Void)?
 
@@ -46,6 +48,7 @@ final class Phone {
     private var initiator: Handshake.Initiator?
     private var session: CommandSession?
     private var keepAlive: DispatchSourceTimer?
+    private var statusTimer: DispatchSourceTimer?
     private var retryAfter = Date.distantPast
     /// The address the current link was opened to (the phone rotates it).
     private var linkedAddress: BluetoothAddress?
@@ -150,6 +153,12 @@ final class Phone {
         timer.setEventHandler { self.send(.communication, Command(id: 9, kind: .request), via: .bluetooth) }
         timer.resume()
         keepAlive = timer
+        // Status replies carry the battery. Phones answer only while Auto Hotspot is on.
+        let status = DispatchSource.makeTimerSource(queue: .main)
+        status.schedule(deadline: .now(), repeating: 300)
+        status.setEventHandler { self.send(.sdkClient, AutoHotspot.statusRequest()) }
+        status.resume()
+        statusTimer = status
     }
 
     private func fail(_ reason: String) {
@@ -161,6 +170,8 @@ final class Phone {
         log("Scollegato: \(reason) Riprovo tra 5 s.")
         keepAlive?.cancel()
         keepAlive = nil
+        statusTimer?.cancel()
+        statusTimer = nil
         wifiLinks.forEach { $0.close() }
         wifiLinks = []
         featureReply = nil
@@ -211,8 +222,10 @@ final class Phone {
             return
         }
         if let reply = AutoHotspot.parse(handler: packet.handler, command: command) {
-            // Status replies carry the battery: not shown on Linux yet.
-            if case .credentials(let credentials) = reply { onHotspot?(credentials) }
+            switch reply {
+            case .credentials(let credentials): onHotspot?(credentials)
+            case .status(let status): if let battery = status.battery { onBattery?(battery) }
+            }
             return
         }
         // Media, photos and scans: not on Linux yet.
