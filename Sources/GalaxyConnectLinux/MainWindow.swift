@@ -39,7 +39,8 @@ final class MainWindow {
         let sidebar = vbox([Self.handle(hbox(spacing: 10, [Self.titleGroup(nil)]).css("titlerow")), nav]).css("sidebar")
 
         pageTitle = hbox(spacing: 10)
-        let controls = gtk_window_controls_new(GTK_PACK_END)!
+        // Centred in the 52 px row: filling it, the theme's hover highlight became a tall pill.
+        let controls = gtk_window_controls_new(GTK_PACK_END)!.align(v: GTK_ALIGN_CENTER)
         info = hubInfoButton()
         header = Self.handle(hbox(spacing: 8, [pageTitle, spacer(), info, controls]).css("titlerow"))
         header.align(v: GTK_ALIGN_START)

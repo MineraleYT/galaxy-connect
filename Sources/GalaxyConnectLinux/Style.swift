@@ -27,6 +27,10 @@ enum Style {
     .sidebartoggle { min-width: 28px; min-height: 22px; padding: 0; border-radius: 5px; background: none;
                      border: none; box-shadow: none; color: var(--muted); }
     .sidebartoggle:hover { background: var(--hover); color: var(--fg); }
+    /* The window as on the Mac: rounded, a hairline border and a soft shadow. */
+    window.galaxy.csd { border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,0.45), 0 0 0 1px rgba(255,255,255,0.12); }
+    window.galaxy.light.csd { box-shadow: 0 8px 28px rgba(0,0,0,0.25), 0 0 0 1px rgba(0,0,0,0.15); }
+    window.galaxy.csd.maximized, window.galaxy.csd.fullscreen, window.galaxy.csd.tiled { border-radius: 0; box-shadow: none; }
     windowcontrols button { min-width: 24px; min-height: 24px; padding: 0; margin: 0 2px; border-radius: 12px;
                             background: none; box-shadow: none; border: none; color: var(--muted); }
     windowcontrols button:hover { background: var(--hover); color: var(--fg); }
