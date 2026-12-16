@@ -20,6 +20,8 @@ final class MainWindow {
     private let headerGap: Widget
     private let info: Widget
     private let sheetLayer: Widget
+    private let onboardingLayer: Widget
+    private(set) var onboarding: Onboarding?
     /// The device whose panel is open.
     private var presented: AccountProfile.Peer?
     private var sidebarVisible = true
@@ -70,6 +72,8 @@ final class MainWindow {
         gtk_overlay_set_child(cast(root), paned)
         sheetLayer = vbox().expand(h: true, v: true).visible(false)
         gtk_overlay_add_overlay(cast(root), sheetLayer)
+        onboardingLayer = vbox().expand(h: true, v: true).visible(false)
+        gtk_overlay_add_overlay(cast(root), onboardingLayer)
         gtk_window_set_child(cast(window), root)
 
         // The page grows with the window up to a reading width of 860, then stays centred.
@@ -95,7 +99,7 @@ final class MainWindow {
     func present() { gtk_window_present(cast(window)) }
 
     /// A row that moves the window when dragged and maximizes it on double-click.
-    private static func handle(_ child: Widget) -> Widget {
+    static func handle(_ child: Widget) -> Widget {
         let handle = gtk_window_handle_new()!
         gtk_window_handle_set_child(cast(handle), child)
         return handle
@@ -131,6 +135,17 @@ final class MainWindow {
 
     private func render() {
         applyTheme()
+        if store.onboarding, onboarding == nil {
+            onboarding = Onboarding(store: store)
+            append(onboardingLayer, onboarding!.widget)
+        } else if !store.onboarding, onboarding != nil {
+            clear(onboardingLayer)
+            onboarding = nil
+        }
+        onboarding?.update()
+        onboardingLayer.visible(store.onboarding)
+        // Hidden under it: no focus or hub animation behind the onboarding.
+        paned.visible(!store.onboarding)
         // The toggle lives in the sidebar's title row while it shows, else in the page's.
         let sidebarTitle = gtk_widget_get_first_child(gtk_widget_get_first_child(gtk_paned_get_start_child(cast(paned))))!
         clear(sidebarTitle)

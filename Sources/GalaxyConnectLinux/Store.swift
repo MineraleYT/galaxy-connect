@@ -18,6 +18,8 @@ struct Settings: Codable, Equatable {
     var defaultDeviceID: String?
     /// Addresses of the phones whose media control switch is on. Optional: older files lack it.
     var phoneMedia: [String]?
+    /// The welcome: nil never started (older files), false started but not finished, true done.
+    var onboardingDone: Bool?
 
     static func load() -> Settings {
         (try? Data(contentsOf: Files.settings)).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) } ?? Settings()
@@ -98,11 +100,16 @@ final class Store {
     /// Bumped by every hotspot action: only the newest may write `hotspot`.
     private var hotspotGeneration = 0
     var page = Page.devices { didSet { changed() } }
+    /// The welcome and walkthrough cover the main window (the Mac's OnboardingView).
+    private(set) var onboarding = false
     private var signInTask: Task<Void, Never>?
 
     init() {
         loadAccount()
         if case .signedIn = account { connect() }
+        // As on the Mac: whoever never started it and is not signed in, or left it half way.
+        let signedIn = if case .signedIn = account { true } else { false }
+        onboarding = settings.onboardingDone == false || (settings.onboardingDone == nil && !signedIn)
     }
 
     private func changed() {
@@ -366,6 +373,24 @@ final class Store {
         link?.sharing = settings.clipboard
         link?.images = settings.clipboardImages
         changed()
+    }
+
+    // MARK: Onboarding
+
+    func showOnboarding() {
+        onboarding = true
+        changed()
+    }
+
+    /// Past the welcome: quitting before Fine shows it again at the next launch.
+    func beginOnboarding() {
+        if settings.onboardingDone != false { update { $0.onboardingDone = false } }
+    }
+
+    func finishOnboarding() {
+        onboarding = false
+        page = .devices
+        update { $0.onboardingDone = true }
     }
 
     func resetSettings() {

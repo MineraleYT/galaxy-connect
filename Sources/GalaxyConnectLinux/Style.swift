@@ -147,6 +147,37 @@ enum Style {
     .statusdot.connected { background: var(--success); }
     .statusdot.searching { background: #F59E0B; }
 
+    /* Onboarding (OnboardingView): the night sky in the orb's colours, dark whatever the theme. */
+    .onboarding { color: white;
+        background-color: #05050D;
+        background-image: radial-gradient(circle farthest-side at 50% 22%, rgba(115,77,242,0.32), rgba(115,77,242,0.08) 50%, transparent),
+                          radial-gradient(circle farthest-corner at 5% 105%, rgba(56,107,255,0.22), transparent 60%),
+                          radial-gradient(circle farthest-corner at 98% 95%, rgba(115,77,242,0.16), transparent 45%); }
+    .onboarding scrolledwindow, .onboarding stack { background: none; }
+    .onbtitle { font-size: 26px; font-weight: 700; }
+    .onbtitle.small { font-size: 22px; }
+    .onbsubtitle { font-size: 14px; color: rgba(255,255,255,0.72); }
+    .onbtiletitle { font-size: 13px; font-weight: 600; }
+    .onbmuted { font-size: 12px; color: rgba(255,255,255,0.65); }
+    .onbnote { font-size: 11.5px; color: rgba(255,255,255,0.6); }
+    .onberror { font-size: 12px; color: #FF807A; }
+    .onbaccent { color: #8CA6FF; }
+    .onbsuccess { color: #34D399; }
+    .onbavatar { border-radius: 48px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); color: rgba(255,255,255,0.9); }
+    .onbgoal { min-width: 10px; min-height: 10px; border-radius: 6px; border: 1.5px solid rgba(255,255,255,0.45); }
+    .onbgoaldone { font-size: 12px; color: rgba(255,255,255,0.9); }
+    .onbdot { min-width: 6px; min-height: 6px; border-radius: 3px; background: rgba(255,255,255,0.25); }
+    .onbdot.current { min-width: 18px; background: rgba(255,255,255,0.9); }
+    button.onbbutton { min-height: 34px; padding: 0 16px; border-radius: 17px; font-size: 13px; font-weight: 600; color: white;
+                       background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); box-shadow: none; background-image: none; }
+    button.onbbutton.prominent { min-width: 120px; padding: 0 22px; background: #4F6EF0; border: none; }
+    button.onbbutton:hover { background: rgba(255,255,255,0.14); }
+    button.onbbutton.prominent:hover { background: mix(#4F6EF0, white, 0.08); }
+    button.onbbutton:disabled { opacity: 0.4; }
+    button.onblink { padding: 0; min-height: 0; background: none; border: none; box-shadow: none; font-size: 12.5px;
+                     color: rgba(255,255,255,0.75); }
+    button.onblink:hover { color: white; }
+
     /* Empty states (ContentUnavailableView). */
     .unavailable { padding: 60px 0; }
     .unavailable .title { font-size: 17px; font-weight: 600; color: var(--fg); }

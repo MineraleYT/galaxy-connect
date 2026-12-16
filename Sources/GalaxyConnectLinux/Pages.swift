@@ -170,7 +170,7 @@ struct Pages {
 
         out.append(section("Avanzate", [group([
             row("Presentazione", detail: "Rivedi il benvenuto e la prova di come si collega un dispositivo.",
-                button("Mostra", "outline") {}.sensitive(false).tooltip("Non ancora disponibile su Linux")),
+                button("Mostra", "outline") { store.showOnboarding() }),
             row("Ripristina le impostazioni",
                 detail: "Riporta interruttori e preferenze ai valori iniziali. Account e dispositivi restano.",
                 button("Ripristina…", "outline", "destructive") {
