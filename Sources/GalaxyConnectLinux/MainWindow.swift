@@ -32,7 +32,7 @@ final class MainWindow {
         window = gtk_application_window_new(app)
         gtk_window_set_title(cast(window), "Galaxy Connect")
         gtk_window_set_default_size(cast(window), 1100, 720)
-        gtk_window_set_icon_name(cast(window), "galaxy-connect")
+        gtk_window_set_icon_name(cast(window), appID)
         window.css("galaxy")
         // No system title bar: GTK still draws the frame (shadow, resize edges).
         gtk_window_set_titlebar(cast(window), vbox().size(height: 0))

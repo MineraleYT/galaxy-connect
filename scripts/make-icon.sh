@@ -1,5 +1,5 @@
 #!/bin/bash
-# Regenerates Resources/AppIcon.icns and Resources/AppIcon.png from the menu bar mark.
+# Regenerates Resources/AppIcon.icns, AppIcon.png and AppIcon-256.png from the menu bar mark.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TMP="$(mktemp -d)"

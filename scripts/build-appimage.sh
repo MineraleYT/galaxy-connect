@@ -25,20 +25,26 @@ BIN="$(swift build -c release --show-bin-path)/galaxy-connect"
 
 APPDIR=".build/GalaxyConnect.AppDir"
 rm -rf "$APPDIR"
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib"
+# The desktop entry and icon are named after the GTK app ID (App.swift): desktops match windows and
+# notifications to <app ID>.desktop. AppImageLauncher reads them from usr/share.
+ID=io.github.mineraleyt.galaxyconnect
+mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 cp "$BIN" "$APPDIR/usr/bin/galaxy-connect"
 ln -s usr/bin/galaxy-connect "$APPDIR/AppRun"
-cp Resources/AppIcon.png "$APPDIR/galaxy-connect.png"
-cat > "$APPDIR/galaxy-connect.desktop" <<'EOF'
+cp Resources/AppIcon-256.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/$ID.png"
+ln -s "usr/share/icons/hicolor/256x256/apps/$ID.png" "$APPDIR/$ID.png"
+cat > "$APPDIR/usr/share/applications/$ID.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Galaxy Connect
 Comment=Connect this computer to your Samsung Galaxy phone
 Exec=galaxy-connect
-Icon=galaxy-connect
+Icon=$ID
+StartupWMClass=$ID
 Categories=Utility;
 Terminal=false
 EOF
+ln -s "usr/share/applications/$ID.desktop" "$APPDIR/$ID.desktop"
 
 # The Swift runtime: whatever the executable links from the toolchain (stdlib, Foundation, dispatch, ICU).
 # System libraries (GTK and the rest) are not checked: the user's system provides them.
