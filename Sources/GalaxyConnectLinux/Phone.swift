@@ -15,8 +15,9 @@ final class Phone {
     var onLinked: ((Bool) -> Void)?
     /// The phone's answer to `requestHotspot`: its hotspot's name and password, or why it failed.
     var onHotspot: ((AutoHotspot.Credentials) -> Void)?
-    /// The battery percentage from a status reply (asked on link and every 5 minutes, as on the Mac).
-    var onBattery: ((Int) -> Void)?
+    /// The battery percentage from a status reply (asked on link and every 5 minutes, as on the Mac);
+    /// nil when the phone answers other commands but not that one: Auto Hotspot is off.
+    var onBattery: ((Int?) -> Void)?
     /// Called with the device's address when a link to it ends, to drop what bluetoothd keeps.
     var onUnlinked: ((BluetoothAddress) -> Void)?
 
@@ -49,6 +50,11 @@ final class Phone {
     private var session: CommandSession?
     private var keepAlive: DispatchSourceTimer?
     private var statusTimer: DispatchSourceTimer?
+    /// Waits for the answer to the latest status request.
+    private var statusCheck: DispatchWorkItem?
+    /// Whether the phone sent anything since the latest status request: a phone that answers
+    /// nothing at all says nothing about its status setting.
+    private var heardSinceStatusRequest = false
     private var retryAfter = Date.distantPast
     /// The address the current link was opened to (the phone rotates it).
     private var linkedAddress: BluetoothAddress?
@@ -156,9 +162,22 @@ final class Phone {
         // Status replies carry the battery. Phones answer only while Auto Hotspot is on.
         let status = DispatchSource.makeTimerSource(queue: .main)
         status.schedule(deadline: .now(), repeating: 300)
-        status.setEventHandler { self.send(.sdkClient, AutoHotspot.statusRequest()) }
+        status.setEventHandler { self.requestStatus() }
         status.resume()
         statusTimer = status
+    }
+
+    /// The Mac's check: no status reply within 15 s, while other commands arrive, means Auto Hotspot is off.
+    private func requestStatus() {
+        heardSinceStatusRequest = false
+        send(.sdkClient, AutoHotspot.statusRequest())
+        statusCheck?.cancel()
+        let check = DispatchWorkItem { [weak self] in
+            guard let self, self.session != nil, self.heardSinceStatusRequest else { return }
+            self.onBattery?(nil)
+        }
+        statusCheck = check
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: check)
     }
 
     private func fail(_ reason: String) {
@@ -172,6 +191,8 @@ final class Phone {
         keepAlive = nil
         statusTimer?.cancel()
         statusTimer = nil
+        statusCheck?.cancel()
+        statusCheck = nil
         wifiLinks.forEach { $0.close() }
         wifiLinks = []
         featureReply = nil
@@ -194,6 +215,7 @@ final class Phone {
     // MARK: Commands
 
     private func process(_ packet: CommandPacket, _ command: Command, via route: Route) throws {
+        heardSinceStatusRequest = true
         if verbose { log("RX[\(route.name)] handler \(packet.handler) comando \(command.id) tipo \(command.kind) byte \(command.payload.count)") }
         if packet.handler == DeviceResources.handler {
             if let reply = resources.reply(to: command) { send(.resources, reply, via: route) }
@@ -224,7 +246,10 @@ final class Phone {
         if let reply = AutoHotspot.parse(handler: packet.handler, command: command) {
             switch reply {
             case .credentials(let credentials): onHotspot?(credentials)
-            case .status(let status): if let battery = status.battery { onBattery?(battery) }
+            case .status(let status):
+                statusCheck?.cancel()
+                statusCheck = nil
+                if let battery = status.battery { onBattery?(battery) }
             }
             return
         }

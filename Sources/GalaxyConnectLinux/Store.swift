@@ -97,6 +97,8 @@ final class Store {
     private(set) var hotspot = Hotspot.idle
     /// The linked device's battery percentage, once it has answered a status request.
     private(set) var battery: Int?
+    /// The phone answers commands but not status requests: Auto Hotspot is off.
+    private(set) var batteryNeedsAutoHotspot = false
     /// Warned for the current low-battery crossing; rearmed at `batteryRearm`.
     private var batteryWarned = false
     /// Bumped by every hotspot action: only the newest may write `hotspot`.
@@ -186,7 +188,7 @@ final class Store {
                         notify(name, linked ? "Collegato a questo computer." : "Scollegato.")
                     }
                     self.linked = linked
-                    if !linked { battery = nil }
+                    if !linked { battery = nil; batteryNeedsAutoHotspot = false }
                     // Joining or joined: the Wi-Fi connection outlives the Bluetooth link, so only a pending ask or an error is dropped.
                     if !linked {
                         switch hotspot {
@@ -293,8 +295,10 @@ final class Store {
     static let batteryLow = 20
     static let batteryRearm = 25
 
-    private func batteryChanged(_ now: Int) {
+    private func batteryChanged(_ now: Int?) {
         battery = now
+        batteryNeedsAutoHotspot = now == nil
+        guard let now else { return changed() }
         if now >= Self.batteryRearm { batteryWarned = false }
         else if now <= Self.batteryLow, !batteryWarned, settings.notifyBattery, let name = link?.target.name {
             batteryWarned = true

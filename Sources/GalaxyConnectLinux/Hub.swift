@@ -649,11 +649,17 @@ func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping (
         }
     }
     let status = linked ? "Connesso" : (store.link?.target.address == peer.address ? "Cerco…" : "Non connesso")
+    // Wi-Fi-only tablets never answer the status request, whatever their settings.
+    let batteryHint = linked && !tablet && store.battery == nil && store.batteryNeedsAutoHotspot
+        ? label("Per vedere la batteria attiva \"Hotspot automatico\" sul telefono: Impostazioni > Connessioni > Hotspot mobile e tethering > Hotspot mobile. La modalità aereo lo disattiva.", "rowdetail", wrap: true)
+        : nil
+    batteryHint.map { gtk_label_set_xalign(cast($0), 0.5); gtk_label_set_justify(cast($0), GTK_JUSTIFY_CENTER) }
     let header = vbox(spacing: 10, [
         hbox(spacing: 10, [miniOrb(.laptop), icon("view-more-horizontal-symbolic", size: 14, "muted").align(v: GTK_ALIGN_CENTER),
                            miniOrb(tablet ? .tablet : .phone)]).align(h: GTK_ALIGN_CENTER),
         label(peer.name, "sheettitle").align(h: GTK_ALIGN_CENTER),
         label([peer.model, status, linked ? store.battery.map { "Batteria \($0)%" } : nil].compactMap { $0 }.joined(separator: " · "), "rowdetail").align(h: GTK_ALIGN_CENTER),
+        batteryHint,
     ])
     /// Without `action`, greyed out: not on Linux yet.
     func feature(_ symbol: String, _ title: String, _ detail: String, isOn: Bool = false, action: ((Bool) -> Void)? = nil) -> Widget {
