@@ -14,13 +14,15 @@ final class SocketLink {
         self.mtu = mtu
     }
 
-    /// Opens an LE credit-based L2CAP channel. Blocks until it is open (the kernel gives up after about 40 s).
-    static func l2cap(address: BluetoothAddress, random: Bool, psm: UInt16) throws -> SocketLink {
+    /// Opens an LE credit-based L2CAP channel, or a Bluetooth classic one with `classic`.
+    /// Blocks until it is open (the kernel gives up after about 40 s).
+    static func l2cap(address: BluetoothAddress, random: Bool = false, classic: Bool = false, psm: UInt16) throws -> SocketLink {
         var mtu: UInt16 = 0
-        let fd = address.bytes.withUnsafeBufferPointer { gc_l2cap_le_connect($0.baseAddress, random ? 1 : 0, psm, &mtu) }
+        let type: Int32 = classic ? 0 : (random ? 2 : 1)
+        let fd = address.bytes.withUnsafeBufferPointer { gc_l2cap_connect($0.baseAddress, type, psm, &mtu) }
         guard fd >= 0 else { throw GalaxyError.rejected("Canale L2CAP non aperto: \(String(cString: strerror(errno))).") }
-        // 23 bytes is the smallest LE MTU, always safe if the kernel did not say.
-        return SocketLink(fd: fd, mtu: mtu > 0 ? Int(mtu) : 23)
+        // The kernel reports it only on LE: classic channels use the default 672, LE at least 23.
+        return SocketLink(fd: fd, mtu: mtu > 0 ? Int(mtu) : (classic ? 672 : 23))
     }
 
     /// Connects to a device on the LAN. Blocks until connected or refused.

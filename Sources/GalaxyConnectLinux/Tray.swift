@@ -18,7 +18,11 @@ final class Tray {
         didSet { if tooltip != oldValue { signal("/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewToolTip", []) } }
     }
 
-    private let connection: OpaquePointer
+    let connection: OpaquePointer
+    /// Main queue. What the phone plays, shown as an MPRIS player (Mpris.swift); nil: no player.
+    var player: NowPlaying? { didSet { playerChanged(from: oldValue) } }
+    /// The player's name in the desktop's media controls (the phone's name).
+    var playerName = "Galaxy Connect"
     private let name = "org.kde.StatusNotifierItem-\(getpid())-1"
     /// White on dark panels, black on light ones.
     private var light: Bool { gc_prefers_dark() != 0 }
@@ -84,6 +88,8 @@ final class Tray {
     /// The reply's arguments, or nil for an unknown method. Main queue.
     private func answer(_ path: String, _ interface: String, _ member: String, _ arguments: [Any]) -> [Value]? {
         switch (path, interface, member) {
+        case (Self.playerPath, _, _):
+            return playerAnswer(interface, member, arguments)
         case (_, "org.freedesktop.DBus.Introspectable", "Introspect"):
             return [.string(path == "/StatusNotifierItem" ? Self.introspection : "<node/>")]
         case ("/StatusNotifierItem", "org.freedesktop.DBus.Properties", "GetAll"):
@@ -116,7 +122,7 @@ final class Tray {
                 ("ToolTip", .structure([.string(""), .array("(iiay)", []), .string("Galaxy Connect"), .string(tooltip)]))]
     }
 
-    private func signal(_ path: String, _ interface: String, _ member: String, _ arguments: [Value]) {
+    func signal(_ path: String, _ interface: String, _ member: String, _ arguments: [Value]) {
         guard let message = dbus_message_new_signal(path, interface, member) else { return }
         defer { dbus_message_unref(message) }
         Self.append(arguments, to: message)
@@ -126,7 +132,7 @@ final class Tray {
     // MARK: Writing D-Bus values
 
     indirect enum Value {
-        case string(String), object(String), bool(Bool), int(Int32), uint(UInt32)
+        case string(String), object(String), bool(Bool), int(Int32), uint(UInt32), int64(Int64), double(Double)
         case bytes([UInt8])
         case variant(Value)
         /// Elements of the given signature.
@@ -142,6 +148,8 @@ final class Tray {
             case .bool: "b"
             case .int: "i"
             case .uint: "u"
+            case .int64: "x"
+            case .double: "d"
             case .bytes: "ay"
             case .variant: "v"
             case .array(let element, _): "a" + element
@@ -151,7 +159,7 @@ final class Tray {
         }
     }
 
-    private static func append(_ values: [Value], to message: OpaquePointer) {
+    static func append(_ values: [Value], to message: OpaquePointer) {
         var it = DBusMessageIter()
         dbus_message_iter_init_append(message, &it)
         for value in values { append(value, &it) }
@@ -180,6 +188,12 @@ final class Tray {
         case .uint(let number):
             var number = number
             dbus_message_iter_append_basic(&it, code("u"), &number)
+        case .int64(let number):
+            var number = number
+            dbus_message_iter_append_basic(&it, code("x"), &number)
+        case .double(let number):
+            var number = number
+            dbus_message_iter_append_basic(&it, code("d"), &number)
         case .bytes(let bytes):
             container("a", "y") { inner in
                 bytes.withUnsafeBufferPointer { buffer in

@@ -116,6 +116,11 @@ final class TrayPanel {
             append(content, label("Dispositivi", "menulabel"))
             store.devices.forEach { append(content, deviceRow($0)) }
         }
+        if let peer = store.linkedDevice, store.mediaOn(peer) {
+            append(content, separator())
+            append(content, label("In riproduzione", "menulabel"))
+            append(content, nowPlaying(store, peer).css("nowplaying"))
+        }
         let history = store.settings.clipboardHistory
         if history > 0, !store.clips.isEmpty {
             append(content, separator())

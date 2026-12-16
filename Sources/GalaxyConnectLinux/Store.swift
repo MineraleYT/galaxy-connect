@@ -15,6 +15,8 @@ struct Settings: Codable, Equatable {
     var notifyMissedCalls = false
     var deviceName = ""
     var defaultDeviceID: String?
+    /// Addresses of the phones whose media control switch is on. Optional: older files lack it.
+    var phoneMedia: [String]?
 
     static func load() -> Settings {
         (try? Data(contentsOf: Files.settings)).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) } ?? Settings()
@@ -94,7 +96,10 @@ final class Store {
         if case .signedIn = account { connect() }
     }
 
-    private func changed() { observers.forEach { $0() } }
+    private func changed() {
+        applyMedia()
+        observers.forEach { $0() }
+    }
 
     private func loadAccount() {
         do {
@@ -197,6 +202,34 @@ final class Store {
     func stop() { link?.stop() }
 
     var linkedDevice: AccountProfile.Peer? { linked ? link?.target : nil }
+
+    // MARK: Media control
+
+    /// The linked phone's player, while its switch is on.
+    private(set) var media: PhoneMediaController?
+
+    func mediaOn(_ peer: AccountProfile.Peer) -> Bool { settings.phoneMedia?.contains(peer.address.description) == true }
+
+    func setMedia(_ on: Bool, for peer: AccountProfile.Peer) {
+        update { settings in
+            var list = (settings.phoneMedia ?? []).filter { $0 != peer.address.description }
+            if on { list.append(peer.address.description) }
+            settings.phoneMedia = list
+        }
+    }
+
+    /// The AVRCP channel lives only while the continuity link is up, as on the Mac.
+    private func applyMedia() {
+        guard let peer = linkedDevice, mediaOn(peer) else {
+            media?.stop()
+            media = nil
+            return
+        }
+        guard media == nil else { return }
+        let controller = PhoneMediaController(address: peer.address)
+        controller.onChange = { [weak self] in self?.changed() }
+        media = controller
+    }
 
     // MARK: Clipboard
 

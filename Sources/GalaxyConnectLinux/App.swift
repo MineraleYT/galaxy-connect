@@ -147,6 +147,8 @@ enum App {
                 model.observe {
                     icon.connected = model.linkedDevice != nil
                     icon.tooltip = model.linkedDevice.map { "Collegato a \($0.name)" } ?? "Nessun dispositivo collegato"
+                    icon.playerName = model.linkedDevice?.name ?? "Galaxy Connect"
+                    icon.player = model.media.map(\.nowPlaying).flatMap { $0.isEmpty ? nil : $0 }
                 }
                 tray = icon
             } catch {
