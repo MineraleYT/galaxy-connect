@@ -8,7 +8,8 @@ import GalaxyCore
 /// these natively; GNOME needs the AppIndicator extension. The D-Bus thread asks the main queue for answers.
 final class Tray {
     /// Called on the main queue when the icon is clicked.
-    var onActivate: (() -> Void)?
+    /// The icon was clicked, at this point on the screen (0, 0 when the host doesn't say).
+    var onActivate: ((Int32, Int32) -> Void)?
     /// Main queue. A device is connected: the mark's device is solid.
     var connected = false {
         didSet { if connected != oldValue { signal("/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewIcon", []) } }
@@ -94,7 +95,8 @@ final class Tray {
              ("/StatusNotifierItem", "org.kde.StatusNotifierItem", "SecondaryActivate"),
              ("/StatusNotifierItem", "org.kde.StatusNotifierItem", "ContextMenu"):
             // After the reply: opening a window may take a moment.
-            DispatchQueue.main.async { self.onActivate?() }
+            let x = arguments.first as? Int32 ?? 0, y = arguments.dropFirst().first as? Int32 ?? 0
+            DispatchQueue.main.async { self.onActivate?(x, y) }
             return []
         case ("/StatusNotifierItem", "org.kde.StatusNotifierItem", _):
             return []

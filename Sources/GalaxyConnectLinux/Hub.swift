@@ -691,18 +691,6 @@ func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping (
     let card = vbox(spacing: 18, [header] + body + [done]).css("sheet").size(width: 460).align(h: GTK_ALIGN_CENTER, v: GTK_ALIGN_START)
     // The dimmed window behind takes the clicks, as under a Mac sheet.
     let scrim = vbox([card]).css("scrim").expand(h: true, v: true)
-    let escape = gtk_shortcut_controller_new()!
-    gtk_shortcut_controller_add_shortcut(escape, gtk_shortcut_new(gtk_shortcut_trigger_parse_string("Escape"),
-                                                                  gtk_callback_action_new({ _, _, context in
-                                                                      Unmanaged<Box>.fromOpaque(context!).takeUnretainedValue().run()
-                                                                      return 1
-                                                                  }, Unmanaged.passRetained(Box(close)).toOpaque(), { Unmanaged<Box>.fromOpaque($0!).release() })))
-    gtk_shortcut_controller_set_scope(escape, GTK_SHORTCUT_SCOPE_GLOBAL)
-    gtk_widget_add_controller(scrim, escape)
+    shortcut(scrim, "Escape", close)
     return scrim
-}
-
-private final class Box {
-    let run: () -> Void
-    init(_ run: @escaping () -> Void) { self.run = run }
 }

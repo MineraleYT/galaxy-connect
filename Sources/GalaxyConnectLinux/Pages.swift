@@ -187,7 +187,7 @@ struct Pages {
 
     private func clipRow(_ clip: ClipItem) -> Widget {
         let preview: Widget
-        if case .image(let data, _) = clip.content, let thumbnail = thumbnail(data) {
+        if case .image(let data, _) = clip.content, let thumbnail = Self.thumbnail(data) {
             preview = thumbnail
         } else {
             preview = iconTile(clip.content.isImage ? "image-x-generic-symbolic" : "format-justify-left-symbolic").size(width: 36)
@@ -203,7 +203,7 @@ struct Pages {
             .css("row", "dense")
     }
 
-    private func thumbnail(_ data: Data) -> Widget? {
+    static func thumbnail(_ data: Data, size: Int32 = 36) -> Widget? {
         let bytes = data.withUnsafeBytes { g_bytes_new($0.baseAddress, gsize($0.count)) }
         defer { g_bytes_unref(bytes) }
         guard let texture = gdk_texture_new_from_bytes(bytes, nil) else { return nil }
@@ -211,10 +211,10 @@ struct Pages {
         g_object_unref(raw(texture))
         gtk_picture_set_content_fit(cast(picture), GTK_CONTENT_FIT_COVER)
         gtk_widget_set_overflow(picture, GTK_OVERFLOW_HIDDEN)
-        return picture.size(width: 36, height: 36).css("thumb").align(v: GTK_ALIGN_CENTER)
+        return picture.size(width: size, height: size).css("thumb").align(v: GTK_ALIGN_CENTER)
     }
 
-    private static func when(_ date: Date) -> String {
+    static func when(_ date: Date) -> String {
         let seconds = Date().timeIntervalSince(date)
         if seconds < 60 { return "adesso" }
         if seconds < 3600 { return "\(Int(seconds / 60)) min fa" }

@@ -206,3 +206,16 @@ func onClick(_ widget: Widget, _ action: @escaping () -> Void) {
     on(gesture, "released", arity: 3, action)
     gtk_widget_add_controller(widget, gesture)
 }
+
+/// Runs `action` when `trigger` ("Escape", "<Control>q") is pressed anywhere in `widget`'s window.
+func shortcut(_ widget: Widget, _ trigger: String, _ action: @escaping () -> Void) {
+    final class Run { let action: () -> Void; init(_ action: @escaping () -> Void) { self.action = action } }
+    let controller = gtk_shortcut_controller_new()!
+    let callback = gtk_callback_action_new({ _, _, context in
+        Unmanaged<Run>.fromOpaque(context!).takeUnretainedValue().action()
+        return 1
+    }, Unmanaged.passRetained(Run(action)).toOpaque(), { Unmanaged<Run>.fromOpaque($0!).release() })
+    gtk_shortcut_controller_add_shortcut(controller, gtk_shortcut_new(gtk_shortcut_trigger_parse_string(trigger), callback))
+    gtk_shortcut_controller_set_scope(controller, GTK_SHORTCUT_SCOPE_GLOBAL)
+    gtk_widget_add_controller(widget, controller)
+}

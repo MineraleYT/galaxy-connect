@@ -122,6 +122,26 @@ enum Style {
     button.sheetdone { font-size: 14px; font-weight: 600; border-radius: 18px; background: var(--hover);
                        border: 1px solid var(--border); box-shadow: none; color: var(--fg); background-image: none; }
 
+    /* Tray panel (MenuBarMenu): T3 Code's dropdown menus, 28 px rows. */
+    window.galaxy.traypanel { background: transparent; }
+    .menupanel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 4px; min-width: 300px; }
+    .submenupanel { min-width: 240px; }
+    popover.submenu contents { padding: 4px; border-radius: 8px; }
+    .menulabel { font-size: 12px; font-weight: 500; color: var(--muted); padding: 6px 8px 4px 8px; }
+    .menuseparator { min-height: 1px; background: var(--border); margin: 4px 0; }
+    button.menurow { min-height: 28px; padding: 0 8px; border-radius: 4px; background: none; border: none; box-shadow: none;
+                     background-image: none; }
+    button.menurow:hover { background: var(--hover); }
+    button.menurow:disabled { opacity: 0.5; }
+    button.cliprow { padding: 4px 8px; }
+    .menutitle { font-size: 13px; color: var(--fg); }
+    .menushortcut { font-size: 11px; color: var(--muted); }
+    .menuicon { color: var(--muted); }
+    .menuchevron { color: var(--faint); }
+    .statusdot { min-width: 7px; min-height: 7px; border-radius: 4px; background: var(--faint); }
+    .statusdot.connected { background: var(--success); }
+    .statusdot.searching { background: #F59E0B; }
+
     /* Empty states (ContentUnavailableView). */
     .unavailable { padding: 60px 0; }
     .unavailable .title { font-size: 17px; font-weight: 600; color: var(--fg); }

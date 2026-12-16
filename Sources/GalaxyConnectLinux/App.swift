@@ -101,14 +101,21 @@ func exitOnSignals(_ link: @escaping () -> Link?) -> [DispatchSourceSignal] {
 }
 
 /// Debugging: GALAXY_SNAPSHOT=file.png [GALAXY_PAGE=general] saves the window as a picture and quits.
-private func snapshot(_ window: MainWindow?, _ store: Store?) {
+/// GALAXY_PANEL=1 saves the tray panel instead, opened as if the icon at the bottom right were clicked.
+private func snapshot(_ window: MainWindow?, _ store: Store?, _ panel: TrayPanel?) {
     guard let path = ProcessInfo.processInfo.environment["GALAXY_SNAPSHOT"], let window, let store else { return }
     if let name = ProcessInfo.processInfo.environment["GALAXY_PAGE"],
        let page = Page.allCases.first(where: { "\($0)" == name }) { store.page = page }
     window.present()
-    if ProcessInfo.processInfo.environment["GALAXY_SHEET"] != nil { window.presentFirstDevice() }
+    if ProcessInfo.processInfo.environment["GALAXY_SHEET"] != nil { window.show(.devices, device: store.devices.first) }
+    if ProcessInfo.processInfo.environment["GALAXY_PANEL"] != nil {
+        // Alone, as after a click on the icon: the main window taking focus would close it.
+        gtk_widget_set_visible(window.window, 0)
+        panel?.toggle(x: 1900, y: 1060)
+    }
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-        _ = gc_save_png(window.window, path)
+        let saved = gc_save_png(ProcessInfo.processInfo.environment["GALAXY_PANEL"] != nil ? panel!.window : window.window, path)
+        if saved == 0 { log("Snapshot non salvato, pannello visibile: \(gtk_widget_get_visible(panel?.window))") }
         store.stop()
         exit(0)
     }
@@ -122,6 +129,7 @@ enum App {
         var store: Store?
         var window: MainWindow?
         var tray: Tray?
+        var panel: TrayPanel?
         var signals: [DispatchSourceSignal] = []
         var launched = false
         on(app, "startup") {
@@ -133,7 +141,9 @@ enum App {
             window = MainWindow(app: app, store: model)
             do {
                 let icon = try Tray()
-                icon.onActivate = { window?.present() }
+                let popup = TrayPanel(app: app, store: model, main: window!)
+                icon.onActivate = { x, y in popup.toggle(x: x, y: y) }
+                panel = popup
                 model.observe {
                     icon.connected = model.linkedDevice != nil
                     icon.tooltip = model.linkedDevice.map { "Collegato a \($0.name)" } ?? "Nessun dispositivo collegato"
@@ -149,10 +159,10 @@ enum App {
             defer { launched = true }
             guard let store, launched || store.settings.openWindowAtLaunch || tray == nil else { return }
             window?.present()
-            snapshot(window, store)
+            snapshot(window, store, panel)
         }
         let status = g_application_run(cast(app), 0, nil)
-        withExtendedLifetime((store, window, tray, signals)) {}
+        withExtendedLifetime((store, window, tray, panel, signals)) {}
         store?.stop()
         exit(status)
     }

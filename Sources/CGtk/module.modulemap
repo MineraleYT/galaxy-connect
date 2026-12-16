@@ -1,5 +1,6 @@
 module CGtk [system] {
     header "shim.h"
+    link "gtk4-layer-shell"
     link "gtk-4"
     link "gobject-2.0"
     link "glib-2.0"

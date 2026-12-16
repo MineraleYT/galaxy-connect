@@ -2,6 +2,7 @@
 #define GC_GTK_SHIM_H
 
 #include <gtk/gtk.h>
+#include <gtk4-layer-shell/gtk4-layer-shell.h>
 #include <glib-unix.h>
 #include <sys/eventfd.h>
 

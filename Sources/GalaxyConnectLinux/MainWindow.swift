@@ -83,10 +83,12 @@ final class MainWindow {
         render()
     }
 
-    /// Debugging (GALAXY_SHEET): opens the first device's panel.
-    func presentFirstDevice() {
-        presented = store.devices.first
+    /// Brings the window up on `page`, with `device`'s panel open if given.
+    func show(_ page: Page, device: AccountProfile.Peer? = nil) {
+        presented = device
+        store.page = page
         render()
+        present()
     }
 
     func present() { gtk_window_present(cast(window)) }
