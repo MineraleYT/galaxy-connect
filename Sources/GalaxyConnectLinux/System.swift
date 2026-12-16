@@ -40,9 +40,12 @@ enum Files {
     }
 }
 
-/// The Wayland clipboard through wl-clipboard.
-/// shortcut: Wayland only; add xclip for X11 sessions if anyone needs them.
+/// The clipboard through wl-clipboard on Wayland, xclip on X11 sessions.
 enum Clipboard {
+    /// X11 only when no Wayland display is there: under Wayland, X apps share its clipboard anyway.
+    private static let x11 = ProcessInfo.processInfo.environment["WAYLAND_DISPLAY"] == nil
+        && ProcessInfo.processInfo.environment["DISPLAY"] != nil
+
     static func set(_ text: String) { copy(Data(text.utf8), type: nil) }
 
     /// An image from the phone, typed by its file name.
@@ -60,7 +63,9 @@ enum Clipboard {
     private static func copy(_ data: Data, type: String?) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["wl-copy"] + (type.map { ["--type", $0] } ?? [])
+        process.arguments = x11
+            ? ["xclip", "-selection", "clipboard"] + (type.map { ["-target", $0] } ?? [])
+            : ["wl-copy"] + (type.map { ["--type", $0] } ?? [])
         let input = Pipe()
         process.standardInput = input
         do {
@@ -68,7 +73,7 @@ enum Clipboard {
             input.fileHandleForWriting.write(data)
             try input.fileHandleForWriting.close()
         } catch {
-            log("wl-copy non riuscito: \(error)")
+            log("\(x11 ? "xclip" : "wl-copy") non riuscito: \(error)")
         }
     }
 
@@ -96,22 +101,41 @@ enum Clipboard {
     }
 
     static func watch(onCopy: @escaping (Copy) -> Void) -> Process? {
-        // A watcher left behind (we crashed) ends itself at the next copy.
-        let script = """
-        kill -0 "$GALAXY_PID" 2>/dev/null || { kill -KILL $PPID; exit; }
-        cat >/dev/null
-        types=$(wl-paste --list-types 2>/dev/null)
+        let (list, get, text) = x11
+            ? ("xclip -o -selection clipboard -target TARGETS", "xclip -o -selection clipboard -target", "UTF8_STRING")
+            : ("wl-paste --list-types", "wl-paste --no-newline --type", "text")
+        let read = """
+        types=$(\(list) 2>/dev/null)
         has() { printf '%s\\n' "$types" | grep -qx "$1"; }
         if has x-kde-passwordManagerHint; then echo
-        elif has text/uri-list; then printf U; wl-paste --type text/uri-list | base64 -w0; echo
-        elif has 'text/plain.*' || has UTF8_STRING; then printf T; wl-paste --no-newline --type text | base64 -w0; echo
-        elif has image/png; then printf P; wl-paste --type image/png | base64 -w0; echo
-        elif has image/jpeg; then printf J; wl-paste --type image/jpeg | base64 -w0; echo
+        elif has text/uri-list; then printf U; \(get) text/uri-list | base64 -w0; echo
+        elif has 'text/plain.*' || has UTF8_STRING; then printf T; \(get) \(text) | base64 -w0; echo
+        elif has image/png; then printf P; \(get) image/png | base64 -w0; echo
+        elif has image/jpeg; then printf J; \(get) image/jpeg | base64 -w0; echo
         else echo; fi
         """
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["wl-paste", "--watch", "sh", "-c", script]
+        process.arguments = x11
+            // xclip cannot watch: every 0.5 s, compare the owner's TARGETS and TIMESTAMP, which change with each copy.
+            // Owners without TIMESTAMP (xclip, which answers any target with its whole data) are compared by their text.
+            // shortcut: two images copied in a row by such an owner look the same; use clipnotify if that matters.
+            ? ["sh", "-c", """
+              command -v xclip >/dev/null || { echo "xclip non disponibile: gli appunti vanno solo dal telefono al computer." >&2; exit 1; }
+              while sleep 0.5; do
+              kill -0 "$GALAXY_PID" 2>/dev/null || exit
+              now=$(t=$(\(list) 2>/dev/null); echo "$t"; case "$t" in
+              *TIMESTAMP*) \(get) TIMESTAMP;; *UTF8_STRING*) \(get) UTF8_STRING;; esac 2>/dev/null | cksum)
+              [ "$now" = "$last" ] && continue; last=$now
+              \(read)
+              done
+              """]
+            // A watcher left behind (we crashed) ends itself at the next copy.
+            : ["wl-paste", "--watch", "sh", "-c", """
+              kill -0 "$GALAXY_PID" 2>/dev/null || { kill -KILL $PPID; exit; }
+              cat >/dev/null
+              \(read)
+              """]
         process.environment = ProcessInfo.processInfo.environment.merging(["GALAXY_PID": String(getpid())]) { $1 }
         let output = Pipe()
         process.standardOutput = output
