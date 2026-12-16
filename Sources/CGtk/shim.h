@@ -86,9 +86,16 @@ static inline gboolean gc_save_png(GtkWidget *widget, const char *path) {
 
 /* The desktop's light/dark preference (the settings portal, through GTK). */
 static inline int gc_prefers_dark(void) {
+#if GTK_CHECK_VERSION(4, 20, 0)
     GtkInterfaceColorScheme scheme = GTK_INTERFACE_COLOR_SCHEME_DEFAULT;
     g_object_get(gtk_settings_get_default(), "gtk-interface-color-scheme", &scheme, NULL);
     return scheme == GTK_INTERFACE_COLOR_SCHEME_DARK;
+#else
+    /* Before GTK 4.20 the portal's preference only shows through the theme's dark variant. */
+    gboolean dark = FALSE;
+    g_object_get(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", &dark, NULL);
+    return dark;
+#endif
 }
 
 /* GtkDrawingArea's draw function as a Swift callback. */

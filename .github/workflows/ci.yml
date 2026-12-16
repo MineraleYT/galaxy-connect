@@ -27,7 +27,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends libdbus-1-dev libgtk-4-dev pkg-config curl ca-certificates \
             meson ninja-build libwayland-dev wayland-protocols
-          scripts/install-gtk4-layer-shell.sh
+          scripts/install-gtk4-layer-shell.sh /usr
       - run: swift test
 
   app-macos:
