@@ -325,19 +325,22 @@ func confirm(_ title: String, _ message: String, _ action: String, _ perform: @e
 
 /// "Apri all'accesso": an XDG autostart entry starting this executable (the AppImage when run from one).
 enum Autostart {
-    private static let file = URL(fileURLWithPath: (ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"] ?? NSHomeDirectory() + "/.config")
-        + "/autostart/galaxy-connect.desktop")
+    private static let folder = (ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"] ?? NSHomeDirectory() + "/.config") + "/autostart/"
+    private static let file = URL(fileURLWithPath: folder + "\(appID).desktop")
+    /// The entry's name before it followed the app ID.
+    private static let legacy = URL(fileURLWithPath: folder + "galaxy-connect.desktop")
 
-    static var enabled: Bool { FileManager.default.fileExists(atPath: file.path) }
+    static var enabled: Bool { [file, legacy].contains { FileManager.default.fileExists(atPath: $0.path) } }
 
     static func set(_ on: Bool) {
+        try? FileManager.default.removeItem(at: legacy)
         if !on { try? FileManager.default.removeItem(at: file); return }
         let entry = """
         [Desktop Entry]
         Type=Application
         Name=Galaxy Connect
         Exec="\(executable)"
-        Icon=galaxy-connect
+        Icon=\(appID)
         X-GNOME-Autostart-enabled=true
 
         """

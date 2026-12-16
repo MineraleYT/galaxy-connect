@@ -14,6 +14,9 @@ Uso: galaxy-connect <comando>
   signout           elimina l'accesso salvato
 """
 
+/// The GTK app ID, also the name of the desktop entry and icon: desktops match windows and notifications by it.
+let appID = "io.github.mineraleyt.galaxyconnect"
+
 /// The executable that handles the ms-app:// sign-in callback: the AppImage when run from one.
 let executable = ProcessInfo.processInfo.environment["APPIMAGE"] ?? URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath().path
 
@@ -23,22 +26,35 @@ func samsungAccount() -> SamsungAccount {
 }
 
 /// Makes this executable the handler of Samsung's ms-app:// redirect, so the browser hands it back.
+/// The entry is <app ID>.desktop, hidden from menus, so notifications and windows find their name and
+/// icon even when the AppImage's own entry was installed under another name (AppImageLauncher).
 func registerCallbackHandler() throws {
-    let applications = URL(fileURLWithPath: NSHomeDirectory() + "/.local/share/applications")
+    let data = URL(fileURLWithPath: ProcessInfo.processInfo.environment["XDG_DATA_HOME"] ?? NSHomeDirectory() + "/.local/share")
+    let applications = data.appendingPathComponent("applications")
     try FileManager.default.createDirectory(at: applications, withIntermediateDirectories: true)
+    if let appDir = ProcessInfo.processInfo.environment["APPDIR"] {
+        let icons = data.appendingPathComponent("icons/hicolor/256x256/apps")
+        try? FileManager.default.createDirectory(at: icons, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: icons.appendingPathComponent("\(appID).png"))
+        try? FileManager.default.copyItem(atPath: appDir + "/usr/share/icons/hicolor/256x256/apps/\(appID).png",
+                                          toPath: icons.appendingPathComponent("\(appID).png").path)
+    }
     let entry = """
     [Desktop Entry]
     Type=Application
-    Name=Galaxy Connect (accesso Samsung)
+    Name=Galaxy Connect
     Exec="\(executable)" callback %u
+    Icon=\(appID)
+    StartupWMClass=\(appID)
     NoDisplay=true
     MimeType=x-scheme-handler/ms-app;
 
     """
-    try entry.write(to: applications.appendingPathComponent("galaxy-connect-signin.desktop"), atomically: true, encoding: .utf8)
+    try entry.write(to: applications.appendingPathComponent("\(appID).desktop"), atomically: true, encoding: .utf8)
+    try? FileManager.default.removeItem(at: applications.appendingPathComponent("galaxy-connect-signin.desktop")) // before the rename
     let mime = Process()
     mime.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    mime.arguments = ["xdg-mime", "default", "galaxy-connect-signin.desktop", "x-scheme-handler/ms-app"]
+    mime.arguments = ["xdg-mime", "default", "\(appID).desktop", "x-scheme-handler/ms-app"]
     try mime.run()
     mime.waitUntilExit()
 }

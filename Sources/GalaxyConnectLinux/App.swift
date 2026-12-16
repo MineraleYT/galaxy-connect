@@ -138,7 +138,11 @@ private func snapshot(_ window: MainWindow?, _ store: Store?, _ panel: TrayPanel
 enum App {
     static func run() -> Never {
         gc_attach_main_queue()
-        let app = gtk_application_new("io.github.mineraleyt.galaxyconnect", GApplicationFlags(rawValue: 0))!
+        // X11 window class: matches StartupWMClass in the desktop entries.
+        g_set_prgname(appID)
+        // The entry that gives notifications and the window their name and icon, kept pointing here.
+        do { try registerCallbackHandler() } catch { log("Voce del desktop non registrata: \(error)") }
+        let app = gtk_application_new(appID, GApplicationFlags(rawValue: 0))!
         var store: Store?
         var window: MainWindow?
         var tray: Tray?
