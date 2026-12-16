@@ -43,7 +43,7 @@ func registerCallbackHandler() throws {
     [Desktop Entry]
     Type=Application
     Name=Galaxy Connect
-    Exec="\(executable)" callback %u
+    Exec="\(executable)" %u
     Icon=\(appID)
     StartupWMClass=\(appID)
     NoDisplay=true
@@ -102,6 +102,9 @@ func command(_ arguments: [String]) async throws {
         print("Accesso riuscito. Dispositivi dell'account:")
         printDevices(profile)
         print("Ora avvia: galaxy-connect")
+    // The handler passes the address alone: AppImageLauncher 3 fails to start an AppImage given two or more arguments.
+    case let url? where url.hasPrefix("ms-app://") && arguments.count == 1:
+        try Files.write(Data(url.utf8), to: Files.callback)
     case "callback":
         guard arguments.count == 2, arguments[1].hasPrefix("ms-app://") else { throw GalaxyError.rejected(usage) }
         try Files.write(Data(arguments[1].utf8), to: Files.callback)
