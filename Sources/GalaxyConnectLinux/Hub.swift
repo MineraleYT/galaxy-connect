@@ -653,7 +653,7 @@ func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping (
         hbox(spacing: 10, [miniOrb(.laptop), icon("view-more-horizontal-symbolic", size: 14, "muted").align(v: GTK_ALIGN_CENTER),
                            miniOrb(tablet ? .tablet : .phone)]).align(h: GTK_ALIGN_CENTER),
         label(peer.name, "sheettitle").align(h: GTK_ALIGN_CENTER),
-        label([peer.model, status].compactMap { $0 }.joined(separator: " · "), "rowdetail").align(h: GTK_ALIGN_CENTER),
+        label([peer.model, status, linked ? store.battery.map { "Batteria \($0)%" } : nil].compactMap { $0 }.joined(separator: " · "), "rowdetail").align(h: GTK_ALIGN_CENTER),
     ])
     /// Without `action`, greyed out: not on Linux yet.
     func feature(_ symbol: String, _ title: String, _ detail: String, isOn: Bool = false, action: ((Bool) -> Void)? = nil) -> Widget {
