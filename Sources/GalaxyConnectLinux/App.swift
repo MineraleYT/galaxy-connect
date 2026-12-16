@@ -32,8 +32,8 @@ final class Link {
         get { phone.onHotspot }
         set { phone.onHotspot = newValue }
     }
-    /// The phone's battery percentage, from its status replies. Main queue.
-    var onBattery: ((Int) -> Void)? {
+    /// The phone's battery percentage, from its status replies; nil when Auto Hotspot is off. Main queue.
+    var onBattery: ((Int?) -> Void)? {
         get { phone.onBattery }
         set { phone.onBattery = newValue }
     }
