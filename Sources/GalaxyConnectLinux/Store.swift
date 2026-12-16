@@ -1,5 +1,6 @@
 import Foundation
 import GalaxyCore
+import CGtk
 
 /// Preferences saved between runs: the Mac's `Prefs`, for what exists on Linux.
 struct Settings: Codable, Equatable {
@@ -171,8 +172,12 @@ final class Store {
                 // The lock is taken once and held: the phone keeps one session per computer.
                 try Store.lock()
                 let link = try await Link(device: nil) { [weak self] linked in
-                    self?.linked = linked
-                    self?.changed()
+                    guard let self else { return }
+                    if linked != self.linked, settings.notifyConnections, let name = self.link?.target.name {
+                        notify(name, linked ? "Collegato a questo computer." : "Scollegato.")
+                    }
+                    self.linked = linked
+                    changed()
                 }
                 DispatchQueue.main.async { self.adopt(link) }
             } catch {
@@ -268,7 +273,19 @@ final class Store {
         if let last = clips.first, Self.same(last.content, copy) { return }
         clips.insert(ClipItem(content: copy, source: source), at: 0)
         clips = Array(clips.prefix(10))
+        if case .image = copy, let source, settings.notifyImages {
+            notify("Immagine da \(source)", "È negli appunti: incollala con Ctrl+V.")
+        }
         changed()
+    }
+
+    /// A desktop notification; GIO sends it through the desktop's notification service.
+    private func notify(_ title: String, _ body: String) {
+        guard let app = g_application_get_default() else { return }
+        let notification = g_notification_new(title)
+        g_notification_set_body(notification, body)
+        g_application_send_notification(app, nil, notification)
+        g_object_unref(raw(notification))
     }
 
     private static func same(_ a: Clipboard.Copy, _ b: Clipboard.Copy) -> Bool {
