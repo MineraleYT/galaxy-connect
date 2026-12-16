@@ -58,12 +58,13 @@ enum Keyring {
     private typealias Store = @convention(c) (OpaquePointer?, OpaquePointer?, UnsafePointer<CChar>?, UnsafePointer<CChar>?,
                                               UnsafePointer<CChar>?, OpaquePointer?, Errors?) -> gboolean
     private typealias Lookup = @convention(c) (OpaquePointer?, OpaquePointer?, OpaquePointer?, Errors?) -> UnsafeMutablePointer<CChar>?
+    private typealias Search = @convention(c) (OpaquePointer?, OpaquePointer?, OpaquePointer?, Int32, OpaquePointer?, Errors?) -> UnsafeMutablePointer<GList>?
     private typealias Clear = @convention(c) (OpaquePointer?, OpaquePointer?, OpaquePointer?, Errors?) -> gboolean
     private typealias Free = @convention(c) (UnsafeMutablePointer<CChar>?) -> Void
     private typealias NewSchema = @convention(c) (UnsafePointer<CChar>?, Int32, OpaquePointer?) -> OpaquePointer?
 
     private struct Library: @unchecked Sendable {
-        let store: Store, lookup: Lookup, clear: Clear, free: Free, schema: OpaquePointer, attributes: OpaquePointer
+        let store: Store, lookup: Lookup, search: Search, clear: Clear, free: Free, schema: OpaquePointer, attributes: OpaquePointer
     }
 
     private static let library: Library? = {
@@ -71,6 +72,7 @@ enum Keyring {
         func symbol<T>(_ name: String, _: T.Type) -> T? { dlsym(handle, name).map { unsafeBitCast($0, to: T.self) } }
         guard let store = symbol("secret_password_storev_sync", Store.self),
               let lookup = symbol("secret_password_lookupv_sync", Lookup.self),
+              let search = symbol("secret_service_search_sync", Search.self),
               let clear = symbol("secret_password_clearv_sync", Clear.self),
               let free = symbol("secret_password_free", Free.self),
               let newSchema = symbol("secret_schema_newv", NewSchema.self) else { return nil }
@@ -81,7 +83,7 @@ enum Keyring {
         // The one item's attributes, read-only and kept for the process's life like the schema.
         let attributes = g_hash_table_new(g_str_hash, g_str_equal)
         g_hash_table_insert(attributes, strdup("application"), strdup("galaxy-connect"))
-        return Library(store: store, lookup: lookup, clear: clear, free: free, schema: schema, attributes: attributes!)
+        return Library(store: store, lookup: lookup, search: search, clear: clear, free: free, schema: schema, attributes: attributes!)
     }()
 
     static func store(_ secret: String) throws {
@@ -91,7 +93,13 @@ enum Keyring {
 
     static func lookup() throws -> String? {
         let library = try loaded()
-        guard let secret = try call({ library.lookup(library.schema, library.attributes, nil, $0) }) else { return nil }
+        guard let secret = try call({ library.lookup(library.schema, library.attributes, nil, $0) }) else {
+            // A dismissed unlock prompt also gives NULL without an error: if a search that does not unlock
+            // (flags 0, no prompt) still finds the item, it is there but locked, a refusal and not "signed out".
+            guard let items = try call({ library.search(nil, library.schema, library.attributes, 0, nil, $0) }) else { return nil }
+            g_list_free_full(items) { g_object_unref($0) }
+            throw Failure.failed("Il portachiavi è bloccato: sbloccalo e riapri Galaxy Connect.")
+        }
         defer { library.free(secret) }
         return String(cString: secret)
     }
