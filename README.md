@@ -118,15 +118,16 @@ A Linux client is in progress: `galaxy-connect`, a GTK 4 app with a tray icon. I
 is in Italian only for now.
 
 **What works today:** Samsung sign-in, the device list, the connection to the phone over
-Bluetooth and then Wi-Fi, and the shared clipboard (text and images, both ways). The window
-has the Devices, General, Clipboard and About pages; the tray icon opens the same panel as
-the Mac's menu bar. Multi Control, calls, media control, Auto Hotspot, phone files, Camera
-share, Galaxy Buds and second screen are shown but turned off.
+Bluetooth and then Wi-Fi, the shared clipboard (text and images, both ways), Auto Hotspot
+through NetworkManager, what the phone plays as an MPRIS player (track and volume; play and
+pause need Multi Control), and notifications for connections, received images and low
+battery. The window has the Devices, General, Clipboard and About pages; the tray icon opens
+the same panel as the Mac's menu bar. Multi Control, calls, phone files, Camera share, Galaxy
+Buds and second screen are shown but turned off.
 
 ### Requirements
 
-- A Wayland session (GNOME, KDE Plasma, Sway, Hyprland…): the clipboard uses
-  `wl-clipboard` and has no X11 support yet.
+- The clipboard uses `wl-clipboard` on Wayland sessions and `xclip` on X11 sessions.
 - Bluetooth through BlueZ, with the adapter on.
 - GTK 4 (4.14 or later), D-Bus and [gtk4-layer-shell](https://github.com/wmww/gtk4-layer-shell)
   from your distribution. The AppImage carries the Swift runtime but not these.
@@ -168,8 +169,8 @@ Both open Samsung's login page in your browser. The app registers itself as the 
 Samsung's `ms-app://` redirect, so the browser hands the login back by itself; if it
 doesn't, copy the `ms-app://…` address and paste it in the terminal. Other commands:
 `devices`, `run [device]` (connect without the tray icon), `scan` and `signout`.
-The sign-in is kept in `~/.config/galaxy-connect`, readable only by you (not yet in the
-system keyring).
+The sign-in is kept in the desktop keyring (GNOME Keyring, KWallet) through libsecret;
+without a keyring it falls back to a file in `~/.config/galaxy-connect`, readable only by you.
 
 ## For developers
 
