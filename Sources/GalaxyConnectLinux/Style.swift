@@ -132,6 +132,7 @@ enum Style {
     .submenupanel { min-width: 240px; }
     popover.submenu contents { padding: 4px; border-radius: 8px; }
     .menulabel { font-size: 12px; font-weight: 500; color: var(--muted); padding: 6px 8px 4px 8px; }
+    .nowplaying { padding: 2px 8px 6px 8px; }
     .menuseparator { min-height: 1px; background: var(--border); margin: 4px 0; }
     button.menurow { min-height: 28px; padding: 0 8px; border-radius: 4px; background: none; border: none; box-shadow: none;
                      background-image: none; }

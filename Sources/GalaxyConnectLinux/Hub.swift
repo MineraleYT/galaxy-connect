@@ -655,9 +655,9 @@ func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping (
         label(peer.name, "sheettitle").align(h: GTK_ALIGN_CENTER),
         label([peer.model, status].compactMap { $0 }.joined(separator: " · "), "rowdetail").align(h: GTK_ALIGN_CENTER),
     ])
-    /// Without `action`, a feature not on Linux yet: switched off and dimmed.
-    func feature(_ symbol: String, _ title: String, _ detail: String, on: Bool = false, action: ((Bool) -> Void)? = nil) -> Widget {
-        let control = action.map { toggle(on, action: $0) } ?? gtk_switch_new()!.align(v: GTK_ALIGN_CENTER).sensitive(false)
+    /// Without `action`, greyed out: not on Linux yet.
+    func feature(_ symbol: String, _ title: String, _ detail: String, isOn: Bool = false, action: ((Bool) -> Void)? = nil) -> Widget {
+        let control = toggle(isOn) { action?($0) }.sensitive(action != nil)
         let row = hbox(spacing: 14, [
             icon(symbol, size: 15, "muted").size(width: 22),
             vbox(spacing: 2, [label(title, "rowtitle"), label(detail, "rowdetail", wrap: true)]).expand(h: true).align(v: GTK_ALIGN_CENTER),
@@ -685,13 +685,18 @@ func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping (
         } else {
             rows += [
                 feature("camera-web-symbolic", "Condivisione fotocamera", "Usa la fotocamera di \(peer.name) come webcam"),
-                feature("network-wireless-hotspot-symbolic", "Hotspot", hotspot.detail, on: hotspot.on) { on in
+                feature("network-wireless-hotspot-symbolic", "Hotspot", hotspot.detail, isOn: hotspot.on) { on in
                     on ? store.connectToHotspot() : store.disconnectHotspot()
                 },
-                feature("audio-x-generic-symbolic", "Controllo multimediale", "Vedi cosa suona su \(peer.name) e controllalo dal computer"),
             ]
+            let mediaOn = store.mediaOn(peer)
+            rows.append(feature("audio-x-generic-symbolic", "Controllo multimediale",
+                                mediaOn ? "Anche nell'area di notifica e nei controlli multimediali del desktop. Da qui cambi il volume; play, pausa e cambio brano arriveranno con Multi Control."
+                                        : "Vedi cosa suona su \(peer.name) e controllalo dal computer",
+                                isOn: mediaOn) { store.setMedia($0, for: peer) })
+            if mediaOn { rows.append(nowPlaying(store, peer).css("row")) }
         }
-        body = [vbox(rows).css("settingsgroup"), label(tablet ? "Queste funzioni non sono ancora disponibili su Linux." : "Le altre funzioni non sono ancora disponibili su Linux.", "note", wrap: true)]
+        body = [vbox(rows).css("settingsgroup"), label("Le funzioni in grigio non sono ancora disponibili su Linux.", "note", wrap: true)]
     } else {
         body = [vbox([vbox(spacing: 2, [label("Non raggiungibile", "rowtitle"),
                                         label("Accendi il Bluetooth sul dispositivo e tienilo vicino al computer: si collega da solo.", "rowdetail", wrap: true)])
