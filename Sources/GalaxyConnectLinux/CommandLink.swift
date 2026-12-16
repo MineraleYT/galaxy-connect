@@ -7,7 +7,8 @@ import GalaxyCore
 final class CommandLink {
     enum Role {
         case initiator(channel: String?, expectedPeer: BluetoothAddress?)
-        case responder
+        /// Our listener is one device's: another account device must not feed commands into its session.
+        case responder(expectedPeer: BluetoothAddress)
     }
 
     var onReady: (() -> Void)?
@@ -99,6 +100,7 @@ final class CommandLink {
     }
 
     private func becomeReady(_ result: Handshake.Result) {
+        if case .responder(let expected) = role, result.peer.address != expected { return close() }
         session = CommandSession(result: result, revision: profile.revision)
         reader.maximumFrame = ProtoWire.maximumMessage
         ready = true

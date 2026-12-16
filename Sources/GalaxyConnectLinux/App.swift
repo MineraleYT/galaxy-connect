@@ -18,31 +18,30 @@ func signIn() async throws -> AccountProfile {
     return profile
 }
 
-/// The link to the account's phone or tablet with the shared clipboard, until `stop()`.
+/// The links to every phone and tablet of the account at once, as on the Mac, with the shared
+/// clipboard, until `stop()`. One Bluetooth scan and one clipboard watcher serve them all.
 final class Link {
-    let target: AccountProfile.Peer
+    /// Phones first, then tablets.
+    let targets: [AccountProfile.Peer]
     /// Main queue. Off: copies are neither sent nor applied.
     var sharing = true
     /// Main queue. Off: only text is shared.
     var images = true
     /// Each copy shared, with the device it came from (nil: this computer). Main queue.
     var onShared: ((Clipboard.Copy, String?) -> Void)?
-    /// The phone's hotspot credentials, after `requestHotspot`. Main queue.
-    var onHotspot: ((AutoHotspot.Credentials) -> Void)? {
-        get { phone.onHotspot }
-        set { phone.onHotspot = newValue }
-    }
-    /// The phone's battery percentage, from its status replies; nil when Auto Hotspot is off. Main queue.
-    var onBattery: ((Int?) -> Void)? {
-        get { phone.onBattery }
-        set { phone.onBattery = newValue }
-    }
-    private let phone: Phone
+    /// A phone's hotspot credentials, after `requestHotspot`. Main queue.
+    var onHotspot: ((AccountProfile.Peer, AutoHotspot.Credentials) -> Void)?
+    /// A device's battery percentage, from its status replies; nil when Auto Hotspot is off. Main queue.
+    var onBattery: ((AccountProfile.Peer, Int?) -> Void)?
+    private let phones: [Phone]
     private let bluez: BlueZ
     private var watcher: Process?
+    /// The latest text a device put on the clipboard: it comes back through the watcher, and is
+    /// not sent on to the other devices (the Mac doesn't forward one device's copy to the others).
+    private var applied: String?
 
     /// `device` narrows the choice by name. `onLinked` runs on the main queue.
-    init(device: String?, onLinked: @escaping (Bool) -> Void = { _ in }) async throws {
+    init(device: String?, onLinked: @escaping (AccountProfile.Peer, Bool) -> Void = { _, _ in }) async throws {
         guard var profile = Files.loadProfile() else { throw GalaxyError.rejected("Prima accedi con l'account Samsung.") }
         bluez = try BlueZ()
         // Keys expire: renew them and the device list, as the Mac app does at launch.
@@ -56,47 +55,58 @@ final class Link {
         // Only phones and tablets run the continuity service; computers and monitors in the account don't.
         let kind = { (peer: AccountProfile.Peer) in ["phone", "tablet", "tab"].firstIndex(of: peer.deviceType?.lowercased() ?? "") }
         let peers = profile.peers.filter { kind($0) != nil && device.map($0.name.localizedCaseInsensitiveContains) != false }
-        guard let target = peers.min(by: { kind($0)! < kind($1)! }) else { throw GalaxyError.rejected("Nessun telefono o tablet nell'account con questo nome.") }
-        self.target = target
-        phone = try Phone(profile: profile, target: target)
+        guard !peers.isEmpty else { throw GalaxyError.rejected("Nessun telefono o tablet nell'account con questo nome.") }
+        targets = peers.filter { kind($0) == 0 } + peers.filter { kind($0) != 0 }
+        phones = try targets.map { try Phone(profile: profile, target: $0) }
         for stale in bluez.linked where Advertisement.decode(stale.data, fingerprint: profile.accountFingerprint ?? Data()) != nil {
             bluez.disconnect(stale.address)
         }
-        phone.onUnlinked = bluez.disconnect
-        phone.onLinked = onLinked
-        phone.onClip = { [unowned self] text in
-            guard sharing else { return }
-            Clipboard.set(text)
-            onShared?(.text(text), target.name)
-        }
-        phone.onImage = { [unowned self] data, name in
-            guard sharing, images else { return }
-            Clipboard.set(image: data, name: name)
-            onShared?(.image(data, name: name), target.name)
+        for phone in phones {
+            let target = phone.target
+            phone.onUnlinked = bluez.disconnect
+            phone.onLinked = { onLinked(target, $0) }
+            phone.onHotspot = { [unowned self] in onHotspot?(target, $0) }
+            phone.onBattery = { [unowned self] in onBattery?(target, $0) }
+            phone.onClip = { [unowned self] text in
+                guard sharing else { return }
+                applied = text
+                Clipboard.set(text)
+                onShared?(.text(text), target.name)
+            }
+            // Images coming back are skipped by the watcher itself.
+            phone.onImage = { [unowned self] data, name in
+                guard sharing, images else { return }
+                Clipboard.set(image: data, name: name)
+                onShared?(.image(data, name: name), target.name)
+            }
         }
         watcher = Clipboard.watch { [unowned self] copy in
             guard sharing else { return }
             switch copy {
-            case .text(let text): phone.copied(text)
+            case .text(let text):
+                if text == applied { applied = nil; return }
+                phones.forEach { $0.copied(text) }
             case .image(let data, let name):
                 guard images else { return }
-                phone.copied(image: data, name: name)
+                phones.forEach { $0.copied(image: data, name: name) }
             }
             onShared?(copy, nil)
         }
-        try bluez.scan { [phone] sighting in DispatchQueue.main.async { phone.sighted(sighting) } }
-        log("Cerco \(target.name)…")
+        try bluez.scan { [phones] sighting in DispatchQueue.main.async { phones.forEach { $0.sighted(sighting) } } }
+        log("Cerco \(targets.map(\.name).joined(separator: ", "))…")
     }
 
-    /// Main queue. False when the phone is not linked.
-    func requestHotspot() -> Bool { phone.requestHotspot() }
+    /// Main queue. False when that phone is not linked.
+    func requestHotspot(from peer: AccountProfile.Peer) -> Bool {
+        phones.first { $0.target.address == peer.address }?.requestHotspot() ?? false
+    }
 
-    /// Closes the link so the next run finds the phone free. Main queue.
+    /// Closes the links so the next run finds the devices free. Main queue.
     func stop() {
         // SIGKILL: the watcher inherits a blocked SIGTERM from the thread that spawned it.
         if let watcher { kill(watcher.processIdentifier, SIGKILL) }
         watcher = nil
-        phone.stop()
+        phones.forEach { $0.stop() }
     }
 }
 
@@ -168,9 +178,10 @@ enum App {
                 icon.onActivate = { x, y in popup.toggle(x: x, y: y) }
                 panel = popup
                 model.observe {
-                    icon.connected = model.linkedDevice != nil
-                    icon.tooltip = model.linkedDevice.map { "Collegato a \($0.name)" } ?? "Nessun dispositivo collegato"
-                    icon.playerName = model.linkedDevice?.name ?? "Galaxy Connect"
+                    let linked = model.linkedDevices.map(\.name)
+                    icon.connected = !linked.isEmpty
+                    icon.tooltip = linked.isEmpty ? "Nessun dispositivo collegato" : "Collegato a \(linked.joined(separator: ", "))"
+                    icon.playerName = model.mediaPeer?.name ?? "Galaxy Connect"
                     icon.player = model.media.map(\.nowPlaying).flatMap { $0.isEmpty ? nil : $0 }
                 }
                 tray = icon
