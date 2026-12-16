@@ -157,8 +157,15 @@ final class Hub {
         gtk_label_set_wrap(cast(title), 1)
         gtk_label_set_xalign(cast(title), 0.5)
         gtk_label_set_justify(cast(title), GTK_JUSTIFY_CENTER)
-        let status = reachable(peer) ? nil : label("Non raggiungibile", "traystatus")
-        status.map { gtk_label_set_xalign(cast($0), 0.5) }
+        // As on the Mac: why it can't be dragged in, else the battery, else the Auto Hotspot hint.
+        let status: Widget? = if !reachable(peer) {
+            label("Non raggiungibile", "traystatus").align(h: GTK_ALIGN_CENTER)
+        } else if let battery = store.battery {
+            hbox(spacing: 4, [batteryGlyph(battery).align(v: GTK_ALIGN_CENTER), label("\(battery)%", "traystatus")])
+                .align(h: GTK_ALIGN_CENTER).tooltip("Batteria \(battery)%")
+        } else if store.batteryNeedsAutoHotspot, !tablet {
+            icon("dialog-information-symbolic", size: 11, "traystatus").align(h: GTK_ALIGN_CENTER).tooltip(autoHotspotHint)
+        } else { nil }
         let item = vbox(spacing: 8, [circle, vbox(spacing: 3, [title, status]).size(width: 96)]).css("trayitem")
         gtk_widget_set_opacity(item, reachable(peer) ? 1 : 0.45)
         item.tooltip(reachable(peer) ? "Trascinalo sul cerchio per collegarlo" : "Non raggiungibile: accendi il Bluetooth sul dispositivo")
@@ -630,6 +637,23 @@ func hubInfoButton() -> Widget {
     return button.css("hubinfo").tooltip("Come funziona").align(v: GTK_ALIGN_CENTER)
 }
 
+let autoHotspotHint = "Per vedere la batteria attiva \"Hotspot automatico\" sul telefono: Impostazioni > Connessioni > Hotspot mobile e tethering > Hotspot mobile. La modalità aereo lo disattiva."
+
+/// The Mac's battery symbol: an outline filled to `percent`, red at 20% or less.
+func batteryGlyph(_ percent: Int) -> Widget {
+    drawing(width: 20, height: 10) { cr, _, _ in
+        cairo_set_line_width(cr, 1)
+        cairo_rectangle(cr, 0.5, 0.5, 16, 9)
+        cairo_set_source_rgba(cr, 1, 1, 1, 0.45)
+        cairo_stroke(cr)
+        cairo_rectangle(cr, 17.5, 3, 1.5, 4) // the nub
+        cairo_fill(cr)
+        if percent <= 20 { cairo_set_source_rgb(cr, 1, 0.42, 0.4) } else { cairo_set_source_rgba(cr, 1, 1, 1, 0.85) }
+        cairo_rectangle(cr, 2, 2, 13 * Double(min(max(percent, 0), 100)) / 100, 6)
+        cairo_fill(cr)
+    }
+}
+
 /// A device's panel (the Mac's DeviceSheet): the computer and the device, then every feature
 /// for it. Only the hotspot runs on Linux yet: the others are shown switched off.
 func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping () -> Void) -> Widget {
@@ -651,7 +675,7 @@ func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping (
     let status = linked ? "Connesso" : (store.link?.target.address == peer.address ? "Cerco…" : "Non connesso")
     // Wi-Fi-only tablets never answer the status request, whatever their settings.
     let batteryHint = linked && !tablet && store.battery == nil && store.batteryNeedsAutoHotspot
-        ? label("Per vedere la batteria attiva \"Hotspot automatico\" sul telefono: Impostazioni > Connessioni > Hotspot mobile e tethering > Hotspot mobile. La modalità aereo lo disattiva.", "rowdetail", wrap: true)
+        ? label(autoHotspotHint, "rowdetail", wrap: true)
         : nil
     batteryHint.map { gtk_label_set_xalign(cast($0), 0.5); gtk_label_set_justify(cast($0), GTK_JUSTIFY_CENTER) }
     let header = vbox(spacing: 10, [
