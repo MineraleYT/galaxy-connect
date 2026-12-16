@@ -110,9 +110,10 @@ public actor SamsungAccount {
     }
 
     /// Refreshes tokens if needed and downloads the current key and device list.
-    public func refresh(bluetoothAddress: BluetoothAddress, status: Status = { _ in }) async throws -> AccountProfile {
+    /// `rename`: also re-registers this computer when its name on the account differs from `deviceName`.
+    public func refresh(bluetoothAddress: BluetoothAddress, rename: Bool = false, status: Status = { _ in }) async throws -> AccountProfile {
         guard let saved = try store.load() else { throw GalaxyError.rejected("Accedi con Samsung.") }
-        return try await enroll(saved, bluetoothAddress: bluetoothAddress, status: status)
+        return try await enroll(saved, bluetoothAddress: bluetoothAddress, rename: rename, status: status)
     }
 
     // MARK: 1. Account login

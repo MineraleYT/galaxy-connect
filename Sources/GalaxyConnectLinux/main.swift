@@ -22,7 +22,8 @@ let executable = ProcessInfo.processInfo.environment["APPIMAGE"] ?? URL(fileURLW
 
 func samsungAccount() -> SamsungAccount {
     SamsungAccount(http: URLSessionHTTPClient(), store: KeyringCredentialStore(),
-                   deviceName: { "Galaxy Connect (\(Settings.load().deviceName.isEmpty ? ProcessInfo.processInfo.hostName : Settings.load().deviceName))" })
+                   // Just the computer's name, as the Mac registers itself (`MacName.current`).
+                   deviceName: { Settings.load().deviceName.isEmpty ? ProcessInfo.processInfo.hostName : Settings.load().deviceName })
 }
 
 /// Makes this executable the handler of Samsung's ms-app:// redirect, so the browser hands it back.

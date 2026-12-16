@@ -120,7 +120,7 @@ struct Pages {
 
         out.append(section("Questo computer", [group([
             row("Nome del dispositivo",
-                detail: "Come appare sui tuoi telefoni e tablet. Se lo lasci vuoto si usa il nome del computer. Nell'elenco dispositivi dell'account Samsung si aggiorna al prossimo accesso.",
+                detail: "Come appare sui tuoi telefoni e tablet. Se lo lasci vuoto si usa il nome del computer. Nell'elenco dispositivi dell'account Samsung si aggiorna al prossimo avvio.",
                 entry(store.settings.deviceName, placeholder: ProcessInfo.processInfo.hostName) { name in
                     store.update { $0.deviceName = name.trimmingCharacters(in: .whitespacesAndNewlines) }
                 }),
