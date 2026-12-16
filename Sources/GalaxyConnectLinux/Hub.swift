@@ -631,7 +631,7 @@ func hubInfoButton() -> Widget {
 }
 
 /// A device's panel (the Mac's DeviceSheet): the computer and the device, then every feature
-/// for it. None of them runs on Linux yet, so they are shown switched off.
+/// for it. Only the hotspot runs on Linux yet: the others are shown switched off.
 func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping () -> Void) -> Widget {
     let tablet = ["tablet", "tab"].contains(peer.deviceType?.lowercased() ?? "")
     let linked = store.linkedDevice?.address == peer.address
@@ -655,16 +655,24 @@ func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping (
         label(peer.name, "sheettitle").align(h: GTK_ALIGN_CENTER),
         label([peer.model, status].compactMap { $0 }.joined(separator: " · "), "rowdetail").align(h: GTK_ALIGN_CENTER),
     ])
-    func feature(_ symbol: String, _ title: String, _ detail: String) -> Widget {
-        let toggle = gtk_switch_new()!.align(v: GTK_ALIGN_CENTER).sensitive(false)
+    /// Without `action`, a feature not on Linux yet: switched off and dimmed.
+    func feature(_ symbol: String, _ title: String, _ detail: String, on: Bool = false, action: ((Bool) -> Void)? = nil) -> Widget {
+        let control = action.map { toggle(on, action: $0) } ?? gtk_switch_new()!.align(v: GTK_ALIGN_CENTER).sensitive(false)
         let row = hbox(spacing: 14, [
             icon(symbol, size: 15, "muted").size(width: 22),
             vbox(spacing: 2, [label(title, "rowtitle"), label(detail, "rowdetail", wrap: true)]).expand(h: true).align(v: GTK_ALIGN_CENTER),
             vbox().css("featurerule").size(width: 1, height: 26).align(v: GTK_ALIGN_CENTER),
-            toggle,
+            control,
         ]).css("row")
-        gtk_widget_set_opacity(row, 0.55)
+        if action == nil { gtk_widget_set_opacity(row, 0.55) }
         return row
+    }
+    let hotspot: (detail: String, on: Bool) = switch store.hotspot {
+    case .idle: ("Usa la connessione di \(peer.name), senza password", false)
+    case .requesting: ("Chiedo a \(peer.name) di accendere l'hotspot…", true)
+    case .joining(let ssid): ("Collegamento a \(ssid)…", true)
+    case .joined(let ssid, _): ("Collegato a \(ssid)", true)
+    case .failed(let reason): (reason, false)
     }
     let body: [Widget?]
     if linked {
@@ -677,11 +685,13 @@ func deviceSheet(_ store: Store, _ peer: AccountProfile.Peer, close: @escaping (
         } else {
             rows += [
                 feature("camera-web-symbolic", "Condivisione fotocamera", "Usa la fotocamera di \(peer.name) come webcam"),
-                feature("network-wireless-hotspot-symbolic", "Hotspot", "Usa la connessione di \(peer.name), senza password"),
+                feature("network-wireless-hotspot-symbolic", "Hotspot", hotspot.detail, on: hotspot.on) { on in
+                    on ? store.connectToHotspot() : store.disconnectHotspot()
+                },
                 feature("audio-x-generic-symbolic", "Controllo multimediale", "Vedi cosa suona su \(peer.name) e controllalo dal computer"),
             ]
         }
-        body = [vbox(rows).css("settingsgroup"), label("Queste funzioni non sono ancora disponibili su Linux.", "note", wrap: true)]
+        body = [vbox(rows).css("settingsgroup"), label(tablet ? "Queste funzioni non sono ancora disponibili su Linux." : "Le altre funzioni non sono ancora disponibili su Linux.", "note", wrap: true)]
     } else {
         body = [vbox([vbox(spacing: 2, [label("Non raggiungibile", "rowtitle"),
                                         label("Accendi il Bluetooth sul dispositivo e tienilo vicino al computer: si collega da solo.", "rowdetail", wrap: true)])

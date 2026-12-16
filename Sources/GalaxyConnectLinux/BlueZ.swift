@@ -129,16 +129,16 @@ final class BlueZ {
 
     // MARK: libdbus
 
-    private static func type(_ code: Character) -> Int32 { Int32(code.asciiValue!) }
+    static func type(_ code: Character) -> Int32 { Int32(code.asciiValue!) }
 
-    private static func failure(_ error: inout DBusError, _ what: String) -> Error {
+    static func failure(_ error: inout DBusError, _ what: String) -> Error {
         defer { dbus_error_free(&error) }
         return GalaxyError.rejected("\(what): \(error.message.map { String(cString: $0) } ?? "errore sconosciuto")")
     }
 
-    private static func call(_ connection: OpaquePointer, _ path: String, _ interface: String, _ method: String,
-                             _ build: ((inout DBusMessageIter) -> Void)? = nil) throws -> [Any] {
-        guard let message = dbus_message_new_method_call("org.bluez", path, interface, method) else { throw GalaxyError.rejected("D-Bus: memoria esaurita") }
+    static func call(_ connection: OpaquePointer, _ path: String, _ interface: String, _ method: String, on service: String = "org.bluez",
+                     _ build: ((inout DBusMessageIter) -> Void)? = nil) throws -> [Any] {
+        guard let message = dbus_message_new_method_call(service, path, interface, method) else { throw GalaxyError.rejected("D-Bus: memoria esaurita") }
         defer { dbus_message_unref(message) }
         if let build {
             var it = DBusMessageIter()
@@ -148,20 +148,20 @@ final class BlueZ {
         var error = DBusError()
         dbus_error_init(&error)
         guard let reply = dbus_connection_send_with_reply_and_block(connection, message, 10_000, &error) else {
-            throw failure(&error, "BlueZ \(method)")
+            throw failure(&error, "\(service == "org.bluez" ? "BlueZ" : "D-Bus") \(method)")
         }
         defer { dbus_message_unref(reply) }
         return arguments(reply)
     }
 
-    private static func append(_ it: inout DBusMessageIter, _ text: String) {
+    static func append(_ it: inout DBusMessageIter, _ text: String) {
         text.withCString { pointer in
             var value: UnsafePointer<CChar>? = pointer
             dbus_message_iter_append_basic(&it, type("s"), &value)
         }
     }
 
-    private static func entry(_ dict: inout DBusMessageIter, _ key: String, _ signature: String, _ value: (inout DBusMessageIter) -> Void) {
+    static func entry(_ dict: inout DBusMessageIter, _ key: String, _ signature: String, _ value: (inout DBusMessageIter) -> Void) {
         var entry = DBusMessageIter()
         var variant = DBusMessageIter()
         dbus_message_iter_open_container(&dict, type("e"), nil, &entry)
