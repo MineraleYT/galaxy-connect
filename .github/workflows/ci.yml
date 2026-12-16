@@ -21,8 +21,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The Linux client builds with the tests: it needs D-Bus for Bluetooth.
-      - run: apt-get update && apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+      # The Linux client builds with the tests: D-Bus for Bluetooth, GTK 4 for its window, and
+      # gtk4-layer-shell for its tray panel (not packaged by Ubuntu 24.04: built from source).
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libdbus-1-dev libgtk-4-dev pkg-config curl ca-certificates \
+            meson ninja-build libwayland-dev wayland-protocols
+          scripts/install-gtk4-layer-shell.sh
       - run: swift test
 
   app-macos:
