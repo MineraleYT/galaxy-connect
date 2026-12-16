@@ -18,7 +18,7 @@ Uso: galaxy-connect <comando>
 let executable = ProcessInfo.processInfo.environment["APPIMAGE"] ?? URL(fileURLWithPath: "/proc/self/exe").resolvingSymlinksInPath().path
 
 func samsungAccount() -> SamsungAccount {
-    SamsungAccount(http: URLSessionHTTPClient(), store: FileCredentialStore(),
+    SamsungAccount(http: URLSessionHTTPClient(), store: KeyringCredentialStore(),
                    deviceName: { "Galaxy Connect (\(Settings.load().deviceName.isEmpty ? ProcessInfo.processInfo.hostName : Settings.load().deviceName))" })
 }
 
@@ -105,7 +105,7 @@ func command(_ arguments: [String]) async throws {
         try await Task.sleep(for: .seconds(15))
         counts.withLock { print("Pubblicità Samsung: \(samsung); del tuo account: \(fingerprint == nil ? "? (non hai ancora fatto l'accesso)" : String(account))") }
     case "signout":
-        try FileCredentialStore().delete()
+        try KeyringCredentialStore().delete()
         try Files.remove(Files.profile)
         print("Accesso eliminato.")
     case "run":

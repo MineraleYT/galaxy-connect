@@ -112,7 +112,7 @@ final class Store {
 
     private func loadAccount() {
         do {
-            let credentials = try FileCredentialStore().load()
+            let credentials = try KeyringCredentialStore().load()
             if let credentials, let profile = Files.loadProfile() {
                 account = .signedIn(login: credentials.loginID)
                 devices = profile.peers.filter { ["phone", "tablet", "tab"].contains($0.deviceType?.lowercased() ?? "") }
@@ -161,7 +161,7 @@ final class Store {
         link?.stop()
         link = nil
         linked = false
-        try? FileCredentialStore().delete()
+        try? KeyringCredentialStore().delete()
         try? Files.remove(Files.profile)
         loadAccount()
         changed()
