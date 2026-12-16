@@ -9,8 +9,8 @@ func log(_ text: String) {
     FileHandle.standardError.write(Data("[\(time)] \(text)\n".utf8))
 }
 
-/// Account files in ~/.config/galaxy-connect, readable only by the user.
-/// shortcut: plain files, not the Secret Service keyring (libsecret); move there for the desktop app.
+/// Account files in ~/.config/galaxy-connect, readable only by the user. The credentials live in
+/// the keyring (KeyringCredentialStore); their file is the fallback without one.
 enum Files {
     static let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]
         ?? NSHomeDirectory() + "/.config").appendingPathComponent("galaxy-connect")
@@ -38,15 +38,6 @@ enum Files {
     static func loadProfile() -> AccountProfile? {
         (try? Data(contentsOf: profile)).flatMap { try? JSONDecoder().decode(AccountProfile.self, from: $0) }
     }
-}
-
-struct FileCredentialStore: CredentialStore {
-    func load() throws -> SamsungCredentials? {
-        guard let data = try? Data(contentsOf: Files.credentials) else { return nil }
-        return try JSONDecoder().decode(SamsungCredentials.self, from: data)
-    }
-    func save(_ credentials: SamsungCredentials) throws { try Files.write(try JSONEncoder().encode(credentials), to: Files.credentials) }
-    func delete() throws { try Files.remove(Files.credentials) }
 }
 
 /// The Wayland clipboard through wl-clipboard.
