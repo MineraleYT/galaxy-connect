@@ -64,10 +64,15 @@ enum Clipboard {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = x11
-            ? ["xclip", "-selection", "clipboard"] + (type.map { ["-target", $0] } ?? [])
+            // In the foreground (-quiet), so the watcher knows that a running child xclip owns the clipboard.
+            ? ["xclip", "-quiet", "-selection", "clipboard"] + (type.map { ["-target", $0] } ?? [])
             : ["wl-copy"] + (type.map { ["--type", $0] } ?? [])
         let input = Pipe()
         process.standardInput = input
+        if x11 {  // -quiet narrates each paste on stderr.
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+        }
         do {
             try process.run()
             input.fileHandleForWriting.write(data)
@@ -118,14 +123,17 @@ enum Clipboard {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = x11
             // xclip cannot watch: every 0.5 s, compare the owner's TARGETS and TIMESTAMP, which change with each copy.
-            // Owners without TIMESTAMP (xclip, which answers any target with its whole data) are compared by their text.
-            // shortcut: two images copied in a row by such an owner look the same; use clipnotify if that matters.
+            // Owners without TIMESTAMP (xclip, which answers any target with its whole data) are compared by their text,
+            // or by their image unless the owner is our own xclip, which would mean re-reading the phone's image forever.
+            // shortcut: another owner of an image without TIMESTAMP is re-read every 0.5 s; use XFixes events if that costs.
             ? ["sh", "-c", """
               command -v xclip >/dev/null || { echo "xclip non disponibile: gli appunti vanno solo dal telefono al computer." >&2; exit 1; }
               while sleep 0.5; do
               kill -0 "$GALAXY_PID" 2>/dev/null || exit
               now=$(t=$(\(list) 2>/dev/null); echo "$t"; case "$t" in
-              *TIMESTAMP*) \(get) TIMESTAMP;; *UTF8_STRING*) \(get) UTF8_STRING;; esac 2>/dev/null | cksum)
+              *TIMESTAMP*) \(get) TIMESTAMP;; *UTF8_STRING*) \(get) UTF8_STRING;;
+              *image/png*) pgrep -xP "$GALAXY_PID" xclip >/dev/null || \(get) image/png;;
+              *image/jpeg*) pgrep -xP "$GALAXY_PID" xclip >/dev/null || \(get) image/jpeg;; esac 2>/dev/null | cksum)
               [ "$now" = "$last" ] && continue; last=$now
               \(read)
               done
