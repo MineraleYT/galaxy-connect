@@ -114,12 +114,18 @@ func exitOnSignals(_ link: @escaping () -> Link?) -> [DispatchSourceSignal] {
 }
 
 /// Debugging: GALAXY_SNAPSHOT=file.png [GALAXY_PAGE=general] saves the window as a picture and quits.
+/// GALAXY_ONBOARDING=welcome|account|demo shows the onboarding at that step.
 /// GALAXY_PANEL=1 saves the tray panel instead, opened as if the icon at the bottom right were clicked.
 private func snapshot(_ window: MainWindow?, _ store: Store?, _ panel: TrayPanel?) {
     guard let path = ProcessInfo.processInfo.environment["GALAXY_SNAPSHOT"], let window, let store else { return }
     if let name = ProcessInfo.processInfo.environment["GALAXY_PAGE"],
        let page = Page.allCases.first(where: { "\($0)" == name }) { store.page = page }
     window.present()
+    if let name = ProcessInfo.processInfo.environment["GALAXY_ONBOARDING"],
+       let step = Onboarding.Step.allCases.first(where: { "\($0)" == name }) {
+        store.showOnboarding()
+        window.onboarding?.go(to: step)
+    }
     if ProcessInfo.processInfo.environment["GALAXY_SHEET"] != nil { window.show(.devices, device: store.devices.first) }
     if ProcessInfo.processInfo.environment["GALAXY_PANEL"] != nil {
         // Alone, as after a click on the icon: the main window taking focus would close it.
@@ -172,7 +178,7 @@ enum App {
         // At launch, and when Galaxy Connect is opened again while running.
         on(app, "activate") {
             defer { launched = true }
-            guard let store, launched || store.settings.openWindowAtLaunch || tray == nil else { return }
+            guard let store, launched || store.settings.openWindowAtLaunch || store.onboarding || tray == nil else { return }
             window?.present()
             snapshot(window, store, panel)
         }
