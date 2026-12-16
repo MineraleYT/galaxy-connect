@@ -13,6 +13,8 @@ final class Phone {
     }
     /// Called with true when the encrypted session is up, false when the link ends.
     var onLinked: ((Bool) -> Void)?
+    /// The phone's answer to `requestHotspot`: its hotspot's name and password, or why it failed.
+    var onHotspot: ((AutoHotspot.Credentials) -> Void)?
     /// Called with the device's address when a link to it ends, to drop what bluetoothd keeps.
     var onUnlinked: ((BluetoothAddress) -> Void)?
 
@@ -208,9 +210,22 @@ final class Phone {
             reply?(accepted)
             return
         }
-        // Battery status, photos and scans: not on Linux yet.
-        if AutoHotspot.parse(handler: packet.handler, command: command) != nil || packet.handler == RemoteMedia.handler { return }
+        if let reply = AutoHotspot.parse(handler: packet.handler, command: command) {
+            // Status replies carry the battery: not shown on Linux yet.
+            if case .credentials(let credentials) = reply { onHotspot?(credentials) }
+            return
+        }
+        // Media, photos and scans: not on Linux yet.
+        if packet.handler == RemoteMedia.handler { return }
         perform(try engine.handle(handler: packet.handler, command: command, context: packet.extendedContext), via: route)
+    }
+
+    /// Asks the phone to turn on its hotspot; the answer arrives through `onHotspot`.
+    /// False when there is no session to ask on.
+    func requestHotspot() -> Bool {
+        guard session != nil else { return false }
+        send(.sdkClient, AutoHotspot.activationRequest())
+        return true
     }
 
     /// Text copied on this computer.

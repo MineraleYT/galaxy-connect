@@ -27,6 +27,11 @@ final class Link {
     var images = true
     /// Each copy shared, with the device it came from (nil: this computer). Main queue.
     var onShared: ((Clipboard.Copy, String?) -> Void)?
+    /// The phone's hotspot credentials, after `requestHotspot`. Main queue.
+    var onHotspot: ((AutoHotspot.Credentials) -> Void)? {
+        get { phone.onHotspot }
+        set { phone.onHotspot = newValue }
+    }
     private let phone: Phone
     private let bluez: BlueZ
     private var watcher: Process?
@@ -77,6 +82,9 @@ final class Link {
         try bluez.scan { [phone] sighting in DispatchQueue.main.async { phone.sighted(sighting) } }
         log("Cerco \(target.name)…")
     }
+
+    /// Main queue. False when the phone is not linked.
+    func requestHotspot() -> Bool { phone.requestHotspot() }
 
     /// Closes the link so the next run finds the phone free. Main queue.
     func stop() {

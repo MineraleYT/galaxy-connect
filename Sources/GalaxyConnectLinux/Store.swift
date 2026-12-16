@@ -86,6 +86,14 @@ final class Store {
     /// Why there is no link (no Bluetooth, another instance…), shown on the Devices page.
     private(set) var linkError: String?
     private(set) var clips: [ClipItem] = []
+    enum Hotspot: Equatable {
+        case idle, requesting, joining(ssid: String), failed(String)
+        /// `active` is NetworkManager's active connection, for leaving it.
+        case joined(ssid: String, active: String)
+    }
+    private(set) var hotspot = Hotspot.idle
+    /// Bumped by every hotspot action: only the newest may write `hotspot`.
+    private var hotspotGeneration = 0
     var page = Page.devices { didSet { changed() } }
     private var signInTask: Task<Void, Never>?
 
@@ -188,6 +196,7 @@ final class Store {
         link.sharing = settings.clipboard
         link.images = settings.clipboardImages
         link.onShared = { [weak self] copy, source in self?.record(copy, source: source) }
+        link.onHotspot = { [weak self] credentials in self?.joinHotspot(credentials) }
         // The profile was refreshed on connect: its device list may have changed.
         loadAccount()
         changed()
@@ -197,6 +206,60 @@ final class Store {
     func stop() { link?.stop() }
 
     var linkedDevice: AccountProfile.Peer? { linked ? link?.target : nil }
+
+    // MARK: Hotspot
+
+    /// Asks the linked phone to turn its hotspot on; its credentials then arrive through `onHotspot`.
+    func connectToHotspot() {
+        guard hotspot != .requesting else { return }
+        hotspotGeneration += 1
+        let mine = hotspotGeneration
+        guard link?.requestHotspot() == true else { return setHotspot(.failed("Il telefono non è collegato.")) }
+        setHotspot(.requesting)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+            guard self.hotspotGeneration == mine, self.hotspot == .requesting else { return }
+            self.setHotspot(.failed("Il telefono non ha risposto. Controlla che l'hotspot automatico sia attivo."))
+        }
+    }
+
+    /// Leaves the phone's network. The phone turns its hotspot off by itself once nothing uses it.
+    func disconnectHotspot() {
+        hotspotGeneration += 1
+        if case .joined(_, let active) = hotspot { DispatchQueue.global().async { NetworkManager.leave(active) } }
+        setHotspot(.idle)
+    }
+
+    private func joinHotspot(_ credentials: AutoHotspot.Credentials) {
+        hotspotGeneration += 1
+        let mine = hotspotGeneration
+        guard credentials.usable, let ssid = credentials.ssid, let password = credentials.password else {
+            return setHotspot(.failed(credentials.mhsfailed_reason == -6
+                ? "Attiva \"Hotspot automatico\" sul telefono: Impostazioni > Connessioni > Hotspot mobile e tethering."
+                : "Il telefono non ha attivato l'hotspot."))
+        }
+        setHotspot(.joining(ssid: ssid))
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try NetworkManager.join(ssid: ssid, password: password) }
+            DispatchQueue.main.async {
+                guard self.hotspotGeneration == mine else {
+                    // Switched off while joining: don't stay on the phone's network.
+                    if case .success(let active) = result, self.hotspot == .idle { DispatchQueue.global().async { NetworkManager.leave(active) } }
+                    return
+                }
+                switch result {
+                case .success(let active): self.setHotspot(.joined(ssid: ssid, active: active))
+                case .failure(let error):
+                    log("Hotspot: \(error)")
+                    self.setHotspot(.failed(String(describing: error)))
+                }
+            }
+        }
+    }
+
+    private func setHotspot(_ state: Hotspot) {
+        hotspot = state
+        changed()
+    }
 
     // MARK: Clipboard
 

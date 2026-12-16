@@ -169,7 +169,7 @@ final class TrayPanel {
         return item
     }
 
-    /// The Mac's device menu. What doesn't run on Linux yet is shown greyed out.
+    /// The Mac's device menu. What doesn't run on Linux yet (all but the hotspot) is shown greyed out.
     private func deviceMenu(_ peer: AccountProfile.Peer, tablet: Bool, reachable: Bool, close: @escaping () -> Void) -> Widget {
         var rows: [Widget] = []
         if reachable {
@@ -181,7 +181,15 @@ final class TrayPanel {
                 rows.append(menuRow("Secondo schermo: collega il cavo USB", icon: "video-display-symbolic", enabled: false) {})
             } else {
                 rows.append(menuRow("Condividi fotocamera", icon: "camera-web-symbolic", enabled: false) {})
-                rows.append(menuRow("Usa hotspot", icon: "network-wireless-hotspot-symbolic", enabled: false) {})
+                // As on the Mac: while a request or join is under way, picking it again would only restart it.
+                switch store.hotspot {
+                case .joined:
+                    rows.append(menuRow("Scollega dall'hotspot", icon: "network-wireless-hotspot-symbolic") { [weak self] in close(); self?.store.disconnectHotspot() })
+                case .requesting, .joining:
+                    rows.append(menuRow("Collegamento all'hotspot…", icon: "network-wireless-hotspot-symbolic", enabled: false) {})
+                case .idle, .failed:
+                    rows.append(menuRow("Usa hotspot", icon: "network-wireless-hotspot-symbolic") { [weak self] in close(); self?.store.connectToHotspot() })
+                }
             }
         } else {
             rows.append(menuRow("Non raggiungibile", icon: "network-wireless-offline-symbolic", enabled: false) {})
