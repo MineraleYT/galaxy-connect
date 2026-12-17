@@ -21,6 +21,8 @@ final class FindController: NSObject, CLLocationManagerDelegate {
 
     private(set) var state: State = .off { didSet { if state != oldValue { onChange?(state) } } }
     var onChange: ((State) -> Void)?
+    /// Called when the Location permission changes, e.g. answered in the prompt or in System Settings.
+    var onLocationChange: (() -> Void)?
 
     static let idleInterval: Duration = .seconds(10)
     static let busyInterval: Duration = .seconds(2)
@@ -30,9 +32,14 @@ final class FindController: NSObject, CLLocationManagerDelegate {
 
     private let account: SamsungAccount
     private var loop: Task<Void, Never>?
+    /// Counts the loops: a stopped loop that is still finishing must not write `state`.
+    private var loopID: UInt64 = 0
+    /// The last removal from Samsung Find, which a new loop waits for before it registers again.
+    private var removal: Task<Void, Never>?
     private var location: CLLocationManager?
-    private let permission = PendingAnswer()
     private var fixWaiters: [CheckedContinuation<CLLocation?, Never>] = []
+    /// Counts the location requests: a timeout only ends the request it was started for.
+    private var fixRequest: UInt64 = 0
     private var ringing: Task<Void, Never>?
     /// Counts the rings: a ring that ends clears `ringing` only if no newer ring has started since.
     private var ringID: UInt64 = 0
@@ -46,16 +53,28 @@ final class FindController: NSObject, CLLocationManagerDelegate {
     func start() {
         guard loop == nil else { return }
         state = .starting
-        loop = Task { [weak self] in await self?.run() }
+        loopID &+= 1
+        let id = loopID
+        let removal = removal
+        loop = Task { [weak self] in
+            // Turned off and on again: the removal must not land after the registration below.
+            await removal?.value
+            await self?.run(id)
+        }
     }
 
     /// Whether the location request can be answered (Location allowed in System Settings).
-    var locationAllowed: Bool { location.map { $0.authorizationStatus == .authorizedAlways } ?? true }
+    /// Not yet decided counts as allowed: the prompt is showing.
+    var locationAllowed: Bool {
+        guard let status = location?.authorizationStatus else { return true }
+        return status == .authorizedAlways || status == .notDetermined
+    }
 
     /// Stops answering; this Mac stays listed in Samsung Find.
     func stop() {
         loop?.cancel()
         loop = nil
+        loopID &+= 1
         stopRinging()
         state = .off
     }
@@ -65,18 +84,22 @@ final class FindController: NSObject, CLLocationManagerDelegate {
     func stopAndRemove(credentials: SamsungCredentials? = nil) {
         stop()
         let account = account
-        Task {
+        let previous = removal
+        removal = Task {
+            await previous?.value
             do { try await account.unregisterFromFind(credentials: credentials) } catch {
                 Log.account.error("Removing this Mac from Samsung Find failed: \(LoggableError.describe(error), privacy: .public)")
             }
         }
     }
 
-    private func run() async {
-        await askLocationPermission()
+    private func run(_ id: UInt64) async {
+        askLocationPermission()
         var registered = false
         var busyUntil = Date.distantPast
-        while !Task.isCancelled {
+        // Stopped, or a newer loop runs: this one no longer reports.
+        var current: Bool { !Task.isCancelled && loopID == id }
+        while current {
             do {
                 if !registered {
                     try await account.registerForFind(appVersion: Self.appVersion)
@@ -84,15 +107,17 @@ final class FindController: NSObject, CLLocationManagerDelegate {
                 }
                 let operations = try await account.pendingFindOperations()
                 if !operations.isEmpty { busyUntil = Date().addingTimeInterval(Self.busyWindow) }
-                for operation in operations where !Task.isCancelled {
+                for operation in operations where current {
                     try await account.answerFind(operation, with: await reply(to: operation))
                 }
+                guard current else { return }
                 state = .active
-            } catch is CancellationError {
-                return
             } catch {
+                // Stopping cancels the request in flight, which may fail with a network error
+                // rather than CancellationError: not a failure to show.
+                guard current, !(error is CancellationError) else { return }
                 Log.account.error("Samsung Find: \(LoggableError.describe(error), privacy: .public)")
-                state = .failed(String(describing: error))
+                state = .failed(Self.message(for: error))
                 try? await Task.sleep(for: .seconds(30))
                 continue
             }
@@ -117,6 +142,16 @@ final class FindController: NSObject, CLLocationManagerDelegate {
             return .done
         case .other:
             return .failed
+        }
+    }
+
+    /// The reason shown under "Samsung Find non risponde". Samsung's and our own errors carry a
+    /// readable text; anything else (the network) uses the system's localized description.
+    static func message(for error: Error) -> String {
+        switch error {
+        case let error as GalaxyError: error.description
+        case let error as SamsungHTTPError: error.description
+        default: error.localizedDescription
         }
     }
 
@@ -177,11 +212,12 @@ final class FindController: NSObject, CLLocationManagerDelegate {
         return manager
     }
 
-    /// Shown when the switch is turned on, not later while nobody is looking at the Mac.
-    private func askLocationPermission() async {
+    /// Shown when the switch is turned on, not later while nobody is looking at the Mac. Not
+    /// waited for: the Mac registers and reports its battery even if the prompt stays unanswered.
+    private func askLocationPermission() {
         let manager = manager()
         guard manager.authorizationStatus == .notDetermined else { return }
-        try? await permission.wait { manager.requestWhenInUseAuthorization() }
+        manager.requestWhenInUseAuthorization()
     }
 
     private func currentLocation() async -> CLLocation? {
@@ -191,10 +227,14 @@ final class FindController: NSObject, CLLocationManagerDelegate {
         return await withCheckedContinuation { continuation in
             fixWaiters.append(continuation)
             guard fixWaiters.count == 1 else { return }
+            fixRequest &+= 1
+            let request = fixRequest
             manager.requestLocation()
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(15))
-                self?.finishFix(nil)
+                // An earlier request's timeout must not end a newer one early.
+                guard let self, self.fixRequest == request else { return }
+                self.finishFix(nil)
             }
         }
     }
@@ -215,10 +255,6 @@ final class FindController: NSObject, CLLocationManagerDelegate {
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        let status = manager.authorizationStatus
-        MainActor.assumeIsolated {
-            guard status != .notDetermined else { return }
-            permission.answer(.success(()))
-        }
+        MainActor.assumeIsolated { onLocationChange?() }
     }
 }

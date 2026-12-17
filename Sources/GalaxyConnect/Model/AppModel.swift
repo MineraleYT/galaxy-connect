@@ -265,10 +265,15 @@ final class AppModel {
         }
     }
     private(set) var findState: FindController.State = .off
-    var findLocationAllowed: Bool { findController.locationAllowed }
+    /// Kept up to date by the controller, so the page follows an answer given in System Settings.
+    private(set) var findLocationAllowed = true
     @ObservationIgnored private lazy var findController: FindController = {
         let controller = FindController(account: samsung)
         controller.onChange = { [weak self] in self?.findState = $0 }
+        controller.onLocationChange = { [weak self, weak controller] in
+            guard let self, let controller else { return }
+            self.findLocationAllowed = controller.locationAllowed
+        }
         return controller
     }()
 
