@@ -390,3 +390,184 @@ nothing on the Mac's side alone can change them. What the encryption does
 In practice: on a network you don't trust (public Wi-Fi), Multi Control
 typing and commands sent over Wi-Fi are not confidential or tamper-proof in
 the way TLS would be.
+
+### Samsung Find on PC (Windows app `9MWD59CZJ1RN`, 1.80.13.0)
+
+Not implemented. Studied from the Store package (`SAMSUNGELECTRONICSCO.LTD.SamsungFind_3c1yjt4zspk6g`),
+by strings only: the client is UWP .NET Native (`SamsungFindClient.dll`, ~86 MB of
+native code, no IL), so request bodies are not readable yet.
+
+- **Separate service.** The Mac's Continuity certificate (`play.samsungcloud.com`)
+  does not make it appear in Samsung Find. Find has its own backend, the "FMM"
+  servers on `samsungdive.com` (`.cn` in China), each with `us.`, `eu-` and
+  `stg-` variants:
+  - `up` (registration): `/v1/sup/fmx/device`, `/v1/sup/fmx/device/model/support`,
+    `/v1/sup/fmx/device/nickname`. Device type `NOTE_PC`.
+  - `mg` (push): `/v2/smg/device/push/register`, `/v2/smg/device/push/deliveryreport`.
+    Device type `notepc`.
+  - `dm` (remote operations: ring, lock, location): `/v2/sdm/device/operation`,
+    `/v2/sdm/device/result/{operation}`.
+  - `kms` (offline finding and E2EE keys): `/v1/kms/device/find/on|off|config`,
+    `/v1/kms/device/e2ee/{OnOff}`, `/v1/kms/device/e2ee/key`.
+  - `api.samsungfind.com` (AWS API Gateway; the app's device list, location
+    reports, lost mode): `/devices`, `/devices/{id}/location-report`,
+    `/devices/{id}/operation/{type}`. Headers `x-sec-sa-authtoken`,
+    `x-sec-sa-userid`, `x-sec-sa-countrycode`, `x-sec-sa-authserverurl`,
+    `x-sec-find-client-type`.
+  - Samsung account client id `2a6tmruo33` (staging `938bo0lzaq`), not our
+    `boz0m1awhe`.
+- **Model gate.** The client has `IsOfflineFindingSupportedModel`,
+  `IsFindingEnabledInBios`, `SupportedModelListData` (from `model/support`) and
+  reads SMBIOS (`smbios` capability, `SystemProductName`). Without credentials,
+  `up.samsungdive.com/v1/sup/fmx/device/model/support` answers 400 "Essential
+  parameter is missing" whatever query is given, so the required parameter is
+  probably a header.
+- **Offline finding needs PC firmware.** Advertising while the PC sleeps or is
+  off goes through the Bluetooth firmware: custom capabilities
+  `Intel.iBTAdvertiser` and Qualcomm `BleAddOn`, with `ModeS0ix`/`ModeS4`/`ModeS5`
+  parameters, plus a Windows service that keeps Bluetooth powered through ACPI
+  (`BtPowerControl.cpp`). macOS can only advertise while the Mac is awake, so at
+  most online finding (location, ring, lock while the app runs) could be done.
+- **Android app (`com.samsung.android.fmm` 7.3.22.30, decompiled with jadx).**
+  Same servers (`up`, `dm`, `mg` on `samsungdive.com`, built in `k8/e`). Every
+  request to them (`o8/m`) carries headers `x-osp-usrId`, `x-osp-appId: dlw5n54c92`
+  and `fmm-token: SAK`, and a body `{"data": <json>, "signature": ..., "certs": ...}`:
+  the JSON signed SHA256withRSA by an attested key (`common/security/a`). The key is
+  either **SAK** (Samsung Attestation Key, made in the phone's hardware keystore
+  and certified by Samsung's root) or **Maze**: a BKS keystore whose bytes and
+  password come obfuscated from the native `libfmm_ct.so` (`maze/FmmFontJNI`),
+  the same for every install. Answers are checked against the bundled
+  `res/raw/dmservercert`. A Mac has no SAK; using the Maze key would mean
+  extracting a secret Samsung hides in its app, so this path stops here.
+- **Windows client authentication (from its metadata).** No attestation: the
+  `FmmHeaderKey` constants are `Authorization` (`Bearer <Samsung account access
+  token>`), `appId`, `userId`, `serverUrl` and `modelId`. The API interfaces are
+  Refit (`IFmmUpApis`, `IFmmDmApis`, `IFmmKmsApis`, `IFmmMgApis`). Request bodies
+  include `AddDeviceBodyParam` and `UpdateDeviceNameBodyParam` (fields
+  `ModelNumber`, `OperationList`, `NickName`, `SwVersion`), `RegisterDeviceBodyParam`
+  (push, answered with `DmUrl`, `DsUrl`, `OspUrl`, `MgdrUrl`) and
+  `GetSupportFeatureResponse` (`FmmSupport`, `OfflineFinding`). The app also has a
+  hidden test page with `FmmAddDevice_Click`, `FmmRegisterDevice_Click` and
+  similar buttons. Tested without an account: `GET up.samsungdive.com/v1/sup/fmx/device/model/support`
+  needs `Authorization`, `appId` and `userId` (without any of them: 400 "Essential
+  parameter is missing"); with a fake token it gets to validation and fails with 500.
+- **Tested with a real account.** The server takes only tokens issued to the Find
+  client: our Continuity token (`boz0m1awhe`) gets 401 "Invalid user ". The same
+  `/auth/oauth2/v2/authorize` flow we use for Continuity (master token, PKCE,
+  `offline.access`) with `client_id=2a6tmruo33` issues one without any prompt.
+  With it, `GET /v1/sup/fmx/device/model/support` with headers `Authorization`,
+  `appId: 2a6tmruo33`, `userId`, `serverUrl` (the full auth server URL) and
+  `modelId` answers `{"fmmSupport":"Y","offlineFind":"Y"}` for `NP960XJG`
+  (Galaxy Book6 Pro) and `{"fmmSupport":"N","offlineFind":"N"}` for `Mac`. The
+  server gates on the model: a Mac would have to register under a Galaxy Book
+  model code.
+- **Registration test.** `POST mg.samsungdive.com/v2/smg/device/push/register`
+  names each missing field. It accepts `{"registrationId", "deviceId"` (the Samsung
+  account physical address the token was issued for), `"pushType": "WNS"`,
+  `"clientType": "DMW"`} (Android uses `DMD` for FCM and `DMA` for SPP; others are
+  "invalid"; 1 character or 6 is "length not suitable"). Optional fields, from
+  the Android `PushRegisterVO`: `modelName`, `dvcNickName` (Base64), `dvcBrandName`,
+  `clientVersion`, `deviceType`, `isUpdate`, … It answers `BIZ-0010` "device info
+  is added" (then `BIZ-0011` "updated") with the per-region URLs (`dmUrl`, `mgUrl`,
+  `upUrl`, `kmsUrl`, `locUrl`, …). `POST up.samsungdive.com/v1/sup/fmx/device`
+  with `modelNumber`, `nickName` (Base64), `operationList`, `swVersion` still
+  answers 400 "Essential parameter is missing" without naming it. On Android the
+  same `up` endpoint registers wearables under a phone (`parentDevice`,
+  `physicalAddress`, `uid`, …), so for a PC it may not be the main registration.
+  `POST dm.samsungdive.com/v2/sdm/device/operation` with an empty body says
+  `[no userId]`, so the PC probably polls it for pending operations.
+- **Device add, from the disassembly** (`scripts`: xrefs to frozen UTF-16 string
+  objects in `.data`, function bounds from `.pdata`, capstone). `FmmDeviceRepository.AddDevice`
+  passes the settings `DEVICE_ID` and `MODEL_NAME`, the host name, the package
+  version (`{0}.{1}.{2}.{3}`) and the Bluetooth address to `FmmDataSource.AddDevice`,
+  which fills a 7-field body: a constant `"PC"`, device id, model, `["LOCATION"]`
+  (set by its constructor), Base64 host name, version, Bluetooth address. Headers
+  (`FmmDataSource` 0x4d2cfb0): only `Authorization`, `appId: 2a6tmruo33`, `userId`,
+  `serverUrl`. The JSON names are not in the binary as such; a body with every
+  candidate name (`clientType`/`deviceType`/`type`/`dvcType` = `PC`,
+  `deviceId`/`dvcId`/`physicalAddress`/`dvcePhslAddr` = the account device id,
+  `modelNumber`/`modelName` = `NP960XJG`, `operationList`, `nickName`, `swVersion`,
+  `btAddress`/`bluetoothAddress`) answers `{"message":"OK","activeMode":0,"regionCode":0,"result":false}`,
+  and **the Mac then appears in Samsung Find** on the phone and tablet, as a
+  laptop with its name and "can't get location". Which names the server really
+  reads is still to narrow down.
+- **Answering commands (works).** Same headers on `dm.samsungdive.com`:
+  - `POST /v2/sdm/device/operation` `{"userId", "deviceId", "deviceType": "notepc"}`
+    (`FmmDataSource.GetOperations`) lists the pending ones, e.g.
+    `{"sessionId":"30B1","requestId":"…","operation":"GetMyLocation","oprnStatusCode":"4000","data":{"requesterId":…,"region":"EU"}}`
+    and `OnlineBeaconing` (`data` a JSON string with `advtInterval`, `interval`,
+    `findingId`: the BLE beacon behind "Search nearby"). Every refresh in the app
+    queues a new `GetMyLocation`. Without a push channel the Mac has to poll.
+  - `POST /v2/sdm/device/result/GetMyLocation` `{"userId", "deviceId", "operations":
+    [{"sessionId", "requestId", "operation", "oprnStatusCode": "2800", "oprnResultCode": "1200",
+    "data": {"latitude", "longitude", "horizontalUncertainty", "verticalUncertainty",
+    "gpsUtcDt": "yyyyMMddHHmmss" UTC, "locationType": "basic"}}]}` answers `{}` and
+    the Mac's position and "now" show in Samsung Find right after. Failure codes
+    (`ReportOperationResult`): `2900`/`1505`. The location format is Android's
+    (`w5/b.P`).
+  - The device page offers only "Navigate", "Search nearby" and a battery row
+    (no data). Registering with `operationList: ["LOCATION","RING"]` adds no Ring
+    button: Samsung Find shows no ring for PCs.
+- **Battery (works).** The battery row is not filled from `GetMyLocation`: a
+  `battery` field there is ignored. Opening the device page queues a
+  `ConnectionCheck` (no `data`) next to the `GetMyLocation`. It expires within
+  seconds, so the Mac must poll fast while someone looks at the page. Answering
+  `POST /v2/sdm/device/result/ConnectionCheck` with the same envelope and
+  `"data": {"status": 0, "isConnected": true, "type": "mobile", "battery": "90",
+  "remoteControl": "N"}` (Android `h9/b.i`; battery as a percent string) shows
+  "Battery 90% · now" on the tablet. The Windows client never sends the battery:
+  it reads `Windows.Devices.Power.Battery` only for its own UI.
+- **Search nearby (not possible with CoreBluetooth).** "Search nearby" in the
+  app (`FinderActivity`) calls `api.samsungfind.com /devices/<id>/operation/BEACON`,
+  which queues `OnlineBeaconing` for the device with `data` as a JSON string
+  `{"advtInterval":"200","interval":"1800000","findingId":<base64, 12 bytes>}`.
+  The tablet's FMM then scans for the `findingId` for 5 minutes. The device
+  answers like Android `h9/j` + `FmeSupportFindingService.f`: a connectable BLE
+  advertisement with service UUID `0xFD69` and 14 bytes of service data
+  `[0x01 (version 0, advtType 1 = online), findingId (12), flags]`. The flags
+  byte is `region << 4` (KMS region: 5 EU, 4 US) `| e2e << 3 | uwb << 2 | mcf << 1`.
+  The seeker parser (`fmm.common.util.i.N`) also knows advtType 4/5/6
+  ("Window"), which adds the PC's Bluetooth address at bytes 14-19; the
+  Windows client sends these through the Intel/Qualcomm vendor drivers
+  (`BluetoothCustomAdvertiserIntel/Qualcomm`), not through the WinRT publisher.
+  On the Mac, `CBPeripheralManager.startAdvertising` accepts
+  `CBAdvertisementDataServiceDataKey` (with string keys; `CBUUID` keys crash)
+  and reports success, but `bluetoothd` debug logs show
+  `Advertising Data:''(0)--><private>(4)`: only the 16-bit UUID list goes on
+  air, the service data is dropped. The tablet never matched the beacon. Raw
+  advertising data needs private Apple entitlements, so a Mac cannot answer
+  Search nearby without external BLE hardware.
+  Other Mac routes tried, none of them puts the beacon on air:
+  - The private `IOBluetoothHostController` HCI methods
+    (`BluetoothHCILESetAdvertisingParameters:…`, `BluetoothHCILESetAdvertisingData:advertsingData:`,
+    `BluetoothHCILESetAdvertiseEnable:`) all return 0, but `bluetoothd` logs
+    nothing and the tablet still finds nothing in a real search.
+  - `-[CBPeripheralManager startAdvertisingForUsecase:withOptions:]` goes
+    through `bluetoothd` use cases, which are limited to Apple formats (Find My,
+    Proximity) and an allow-list of hashed Apple bundle ids.
+  - `bluetoothd` has the restricted entitlements `com.apple.bluetooth.internal`
+    and `com.apple.bluetooth.system`, which third-party apps cannot get.
+  The `findingId` stays the same between searches (same value in two searches
+  20 minutes apart). What remains: an external BLE dongle (nRF52840 or ESP32
+  over USB serial) that advertises the beacon, or reacting to `OnlineBeaconing`
+  on the Mac itself (sound plus notification) as a stand-in for Ring.
+  Second round on the Mac (`bluetoothd` debug stream, `log stream --level debug`):
+  - The HCI methods of `IOBluetoothHostController` are stubs. Read-only
+    commands (`BluetoothHCILERand:`, `BluetoothHCILEReadLocalSupportedFeatures:`)
+    also return 0 with all-zero output.
+  - The undocumented key `kCBAdvDataNonAppleMfgData` (an `NSData` that starts
+    with the company id) is honored: `bluetoothd` logs "non-apple manufacturer
+    data [ … ]" and adds a `0xFF` AD element to its non-connectable instance
+    (24 → 44 bytes). The Samsung parser only reads `0x16` service data, so this
+    cannot carry the beacon.
+  - These are dropped without an error: `kCBAdvDataServiceData` as
+    dictionary/`NSData`/array, `kCBAdvDataRawBytesData`,
+    `kCBAdvDataRawBytesDataAdvInd`, `kCBAdvDataManufacturerData`,
+    `kCBAdvDataAppleMfgData`. `kCBAdvDataSolicitedServiceUUIDs` fails with
+    error 3.
+  - The Find app (2.0.01.12) has only two nearby scanners,
+    `NearbyScannerFmeGatt` (FMM monitoring, BLE `0x16`) and
+    `NearbyScannerTagImpl` (SmartTag), so no other channel exists.
+  An external controller remains possible without custom firmware: a generic
+  USB Bluetooth dongle has no macOS driver on Apple silicon, so it can be opened
+  with libusb and driven with raw HCI (as Google Bumble does).

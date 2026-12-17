@@ -69,7 +69,8 @@ import Testing
     @Test func reliableProvisionalIsNotAttempted() async throws {
         let (server, registrar) = try await setUp()
         server.inject(try invite("b", require100rel: true))
-        await waitFor { !registrar.ringingCalls.isEmpty }
+        // The 100 is written after the call is listed: wait for both, then check no 180 follows.
+        await waitFor { !registrar.ringingCalls.isEmpty && !self.answers(server, "INVITE").isEmpty }
         try await Task.sleep(nanoseconds: 50_000_000)
         #expect(answers(server, "INVITE").map(\.status) == [100])
         await registrar.stop()
