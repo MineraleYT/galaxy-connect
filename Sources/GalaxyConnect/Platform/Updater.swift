@@ -128,6 +128,8 @@ final class Updater {
         }
         let previous = status
         if !quietly { status = .checking }
+        // An automatic check may still be running: only the newest check reports.
+        checkTask?.cancel()
         checkTask = Task {
             do {
                 var request = URLRequest(url: UpdateFeed.releasesAPI, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
@@ -140,6 +142,8 @@ final class Updater {
                                       ? String(localized: "GitHub ha limitato le richieste: riprova tra un po'.")
                                       : String(localized: "GitHub ha risposto con l'errore \(code)."))
                 }
+                // Cancelled by a newer check or by install(): the status is no longer ours.
+                guard !Task.isCancelled else { return }
                 let offer = try UpdateFeed.newest(in: data, newerThan: currentVersion, betas: receiveBetas)
                 lastCheck = Date()
                 if let offer {
@@ -151,6 +155,7 @@ final class Updater {
                     status = .upToDate
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 let message = (error as? UpdateError)?.message ?? error.localizedDescription
                 Self.log.error("Update check failed: \(message, privacy: .public)")
                 // An automatic check that fails keeps what was shown before.
@@ -176,6 +181,10 @@ final class Updater {
 
     func install() {
         guard case .available(let offer) = status, let download = offer.download, canInstall else { return }
+        // An automatic check that finished now would put the status back to .available while
+        // this downloads, and a second click would start another install over the same bundle.
+        checkTask?.cancel()
+        checkTask = nil
         status = .downloading(offer, progress: 0)
         installTask = Task {
             let work = FileManager.default.temporaryDirectory.appendingPathComponent("galaxy-update-\(UUID().uuidString)")

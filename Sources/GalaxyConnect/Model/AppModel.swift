@@ -1151,7 +1151,12 @@ final class AppModel {
     }
 
     private func joinHotspot(_ credentials: AutoHotspot.Credentials, from id: String) {
-        hotspotDeviceID = id
+        // Only the answer we are waiting for: after the timeout the user was already told it
+        // failed, after "Scollega" they left on purpose, and another phone was not asked.
+        guard hotspot == .requesting, id == hotspotDeviceID else {
+            Log.hotspot.info("Hotspot credentials nobody asked for (late or from another phone): ignored")
+            return
+        }
         guard credentials.usable, let ssid = credentials.ssid else {
             hotspotTask.cancel()
             hotspot = .failed(HotspotJoiner.failureText(credentials.mhsfailed_reason))
