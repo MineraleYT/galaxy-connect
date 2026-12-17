@@ -607,8 +607,10 @@ final class AppModel {
 
     // MARK: Second screen
 
-    /// Asks the connected tablet to start Second screen over USB, then streams to it.
-    /// (Wi-Fi needs Wi-Fi Direct, which macOS does not offer to apps.)
+    /// Asks the connected tablet to start Second screen and streams to it: over
+    /// USB by default, or over the network with `experimental.secondScreen.wifi`
+    /// (no Wi-Fi Direct: the tablet's bridge app starts its player, adb as a
+    /// fallback).
     func requestSecondScreen() {
         secondScreenRestarted = false
         askForSecondScreen()
@@ -638,6 +640,14 @@ final class AppModel {
             secondScreen = .failed(String(localized: "Il tablet non è collegato."))
             return
         }
+        if SecondScreenController.prefersWiFi {
+            // Without Wi-Fi Direct there is nothing to ask the tablet: its app
+            // cannot find a source on the LAN. The controller starts the player
+            // (bridge app, else adb) and waits for it to connect back.
+            Log.link.info("Second screen start requested over Wi-Fi (experimental)")
+            secondScreenController.start(tabletIP: connection.peerIP)
+            return
+        }
         guard usbCableAttached else {
             secondScreen = .failed(String(localized: "Collega il tablet al Mac con un cavo USB."))
             return
@@ -650,8 +660,20 @@ final class AppModel {
 
     func stopSecondScreen() {
         secondScreenController.stop()
-        connection(kind: .tablet)?.0.requestSecondScreen(start: false, usb: true)
+        if !SecondScreenController.prefersWiFi {
+            connection(kind: .tablet)?.0.requestSecondScreen(start: false, usb: true)
+        }
     }
+
+#if DEBUG
+    /// Debug hook: runs the experimental Wi-Fi path without the MCF
+    /// connection or the account, for testing from the command line.
+    func startSecondScreenWiFi(tabletIP: String) {
+        stopSecondScreen()
+        secondScreen = .starting(String(localized: "Aspetto il tablet…"))
+        secondScreenController.start(tabletIP: tabletIP)
+    }
+#endif
 
     // MARK: Buds
 

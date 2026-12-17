@@ -5,3 +5,7 @@ dist/
 xcuserdata/
 .DS_Store
 tools/udprelay/udprelay-arm64
+
+# Second screen bridge build products
+tools/SecondScreenBridge/.android-sdk/
+tools/SecondScreenBridge/build/

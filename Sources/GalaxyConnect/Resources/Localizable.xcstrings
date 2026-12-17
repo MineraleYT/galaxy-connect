@@ -2121,6 +2121,16 @@
         }
       }
     },
+    "Galaxy Connect Bridge sul tablet non ha avviato lo schermo: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect Bridge on the tablet didn't start the screen: %@"
+          }
+        }
+      }
+    },
     "Galaxy Connect non ha il permesso di usare il microfono." : {
       "localizations" : {
         "en" : {
@@ -2387,6 +2397,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The tablet didn't open the video port over the USB cable."
+          }
+        }
+      }
+    },
+    "Il tablet non si è collegato. Wireless debugging attivo?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The tablet didn't connect. Is wireless debugging on?"
+          }
+        }
+      }
+    },
+    "Il tablet non si è collegato. È sulla stessa rete Wi‑Fi?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The tablet didn't connect. Is it on the same Wi‑Fi network?"
           }
         }
       }
@@ -3741,6 +3771,16 @@
         }
       }
     },
+    "Per il secondo schermo senza cavo serve l'app Galaxy Connect Bridge sul tablet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Second screen feature without a cable needs the Galaxy Connect Bridge app on the tablet."
+          }
+        }
+      }
+    },
     "Per usarla come webcam installa OBS (gratuito) e avvia una volta la sua fotocamera virtuale." : {
       "localizations" : {
         "en" : {
@@ -3777,6 +3817,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pop-up"
+          }
+        }
+      }
+    },
+    "Porta RTSP non disponibile: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RTSP port unavailable: %@"
           }
         }
       }
@@ -3947,6 +3997,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This Mac"
+          }
+        }
+      }
+    },
+    "Questo Mac non ha un indirizzo sulla rete del tablet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac has no address on the tablet's network."
           }
         }
       }
@@ -4671,6 +4731,16 @@
         }
       }
     },
+    "Tocca la notifica sul tablet, poi Avvia." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap the notification on the tablet, then Avvia."
+          }
+        }
+      }
+    },
     "Togli dalla cronologia" : {
       "localizations" : {
         "en" : {
@@ -4801,6 +4871,16 @@
         }
       }
     },
+    "Usa %@ come schermo del Mac, senza cavo (sperimentale)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use %@ as a display for the Mac, without a cable (experimental)"
+          }
+        }
+      }
+    },
     "Usa hotspot" : {
       "localizations" : {
         "en" : {
@@ -4917,6 +4997,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Webcam installed: turn on Camera share."
+          }
+        }
+      }
+    },
+    "adb non è riuscito ad avviare il secondo schermo sul tablet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "adb could not start Second screen on the tablet."
           }
         }
       }

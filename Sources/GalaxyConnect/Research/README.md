@@ -37,6 +37,8 @@ DistributedNotificationCenter.default().postNotificationName(
 | Hook | Object | Does |
 |---|---|---|
 | `secondScreen`, `secondScreenStop` | – | Second screen on the tablet |
+| `secondScreenWiFi` | tablet IP | Experimental Wi-Fi second screen: no MCF connection or account, the tablet's bridge app (or adb as a fallback) starts the player |
+| `keychainHandover` | – | Leaves this build's Keychain items in the handoff file, as the updater does before a restart |
 | `camera`, `cameraStop` | `tablet` or none | Camera share |
 | `dumpResources` | – | Saves every device's resource tree now |
 | `storage`, `storageStop` | `phone`, `tablet` or none | Phone files in Finder |
@@ -358,6 +360,58 @@ UDP 19000/19001 (RTP/RTCP), 50001/50002 (hardware cursor).
   (16.5 ms without), whatever the content; speed-over-quality changed nothing.
 - `experimental.secondScreen.stats` logs per-stage timings every 2 s
   (capture, encode, USB send, frame sizes, frame interval).
+
+### Wi-Fi without Wi-Fi Direct (experimental)
+
+The tablet's own app picks its transport from the MCF message's `USB` flag:
+`USB: 1` starts Samsung's USB channel (`InfrastructureServer` on the tablet's
+`127.0.0.1:7250`); `USB: 0` puts the sink in Wi-Fi Direct listen mode. On
+macOS that second path cannot be used: there is no public (or known private)
+P2P API, and the tablet app has no LAN discovery of its own.
+
+The video path itself does not need P2P at all. `SecondScreenPlayer` takes any
+`wfd://<host>:<port>` and runs the normal WFD source session over the LAN:
+
+```
+am start -n com.samsung.android.secondscreen/.player.SecondScreenPlayer \
+  --es uri wfd://192.168.10.211:7236 --ez ScreenSharing true \
+  --ez pre_wifi_enable_status true --ez isSamsungDevice false
+```
+
+Within a second the tablet opens TCP to the source's 7236 and speaks first
+(`OPTIONS *`, M1 inverted exactly as over USB). M1–M7, `SETUP`/`PLAY`, RTP to
+`19000` and UIBC back to `7239` are byte-for-byte the USB session. Verified on
+a Tab S9 (SM-X710, One UI 9) with `SecondScreenPlayer` started by adb: live
+2560x1600 desktop, 601 frames in ~40 s, touch channel connected.
+
+Launchers, in order of how little they need:
+
+- **Bridge APK** (default, no adb at runtime): `SecondScreenPlayer` is exported
+  with no permission, so a tiny sideloaded app (`tools/SecondScreenBridge`) that
+  listens on the LAN and calls `startActivity` with the URI replaces adb. The
+  Mac sends one line to port 7241; the helper uses the **connection's peer
+  address** as the URI host, so only the machine that is really talking to the
+  tablet can point the player at itself, and it accepts private addresses only.
+  Android blocks background activity starts, so the helper keeps a 1×1 invisible
+  overlay when "display over other apps" is granted (zero taps); without it, it
+  posts a notification whose PendingIntent the system is allowed to send (tap
+  it, then **Avvia**). Both were verified on the Tab S9 from the home screen.
+  `SecondScreenActivity` itself is protected by
+  `com.samsung.android.secondscreen.START_SECOND_SCREEN_ACTIVITY` and
+  `McfReceiver` by the signature permission
+  `com.samsung.android.mcfds.permission.START_SERVICE`, so neither can be driven
+  remotely from a Mac; the MCF message also has no field for a URI.
+- **adb** (fallback): when the bridge is not reachable, wireless debugging on,
+  adb resolves the serial, starts the player with the Mac's address and
+  force-stops it on stop.
+
+**Implementation.** `experimental.secondScreen.wifi` = YES makes
+`SecondScreenController` bind RTSP/UIBC to `0.0.0.0`, accept only the tablet's
+IP, set the video target to `.udp(host: tablet)` and start the tablet's player
+through `SecondScreenBridge` (TCP 7241), falling back to `ADBBridge`. Stop needs
+no force-stop on the bridge path: closing RTSP makes the player exit by itself.
+Debug hook for testing without the account or cable:
+`post secondScreenWiFi 192.168.10.180`.
 
 ### Security limits of Samsung's protocol
 
