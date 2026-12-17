@@ -1151,7 +1151,12 @@ final class AppModel {
     }
 
     private func joinHotspot(_ credentials: AutoHotspot.Credentials, from id: String) {
-        hotspotDeviceID = id
+        // Only the answer we are waiting for: after the timeout the user was already told it
+        // failed, after "Scollega" they left on purpose, and another phone was not asked.
+        guard hotspot == .requesting, id == hotspotDeviceID else {
+            Log.hotspot.info("Hotspot credentials nobody asked for (late or from another phone): ignored")
+            return
+        }
         guard credentials.usable, let ssid = credentials.ssid else {
             hotspotTask.cancel()
             hotspot = .failed(HotspotJoiner.failureText(credentials.mhsfailed_reason))
@@ -1181,6 +1186,22 @@ final class AppModel {
         let changed = devices[index].connected != connected
         devices[index].connected = connected
         if changed, phoneMediaDevices.contains(id) { applyPhoneMedia() }
+        if changed, !connected { hotspotLinkLost(id) }
+    }
+
+    /// The phone asked for its hotspot dropped its link: the answer can no longer come, and an
+    /// error is about a link that is gone. Joining or joined stays: the Wi-Fi connection does not
+    /// depend on the Bluetooth link.
+    private func hotspotLinkLost(_ id: String) {
+        guard id == hotspotDeviceID else { return }
+        switch hotspot {
+        case .requesting, .failed:
+            hotspotTask.cancel()
+            hotspot = .idle
+            hotspotDeviceID = nil
+        case .idle, .joining, .joined:
+            break
+        }
     }
 
     // MARK: Demo
