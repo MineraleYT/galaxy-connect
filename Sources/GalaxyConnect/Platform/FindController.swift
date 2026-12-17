@@ -34,6 +34,8 @@ final class FindController: NSObject, CLLocationManagerDelegate {
     private let permission = PendingAnswer()
     private var fixWaiters: [CheckedContinuation<CLLocation?, Never>] = []
     private var ringing: Task<Void, Never>?
+    /// Counts the rings: a ring that ends clears `ringing` only if no newer ring has started since.
+    private var ringID: UInt64 = 0
 
     init(account: SamsungAccount) {
         self.account = account
@@ -124,13 +126,17 @@ final class FindController: NSObject, CLLocationManagerDelegate {
         guard ringing == nil else { return }
         Notifier.post(title: String(localized: "Samsung Find sta cercando questo Mac"),
                       body: String(localized: "Il suono si ferma da solo dopo 30 secondi."))
+        ringID &+= 1
+        let id = ringID
         ringing = Task { [weak self] in
             let end = Date().addingTimeInterval(Self.ringDuration)
             while Date() < end, !Task.isCancelled {
                 NSSound(named: "Sosumi")?.play()
                 try? await Task.sleep(for: .milliseconds(1500))
             }
-            self?.ringing = nil
+            // A stopped ring still gets here, maybe after a new one started: that one stays stoppable.
+            guard let self, self.ringID == id else { return }
+            self.ringing = nil
         }
     }
 
