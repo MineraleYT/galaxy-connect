@@ -240,6 +240,7 @@ struct GeneralPage: View {
                 ThemeSwitcher.applySaved()
                 AppDelegate.applyDockPreference()
                 model.defaultDeviceID = nil
+                model.findEnabled = false
                 for device in model.devices where model.phoneMediaOn(device) { model.setPhoneMedia(false, for: device) }
             }
         } message: {
@@ -411,6 +412,54 @@ private struct ClipHistoryRow: View {
             ? String(localized: "adesso")
             : clip.receivedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
         return "\(source) · \(when)"
+    }
+}
+
+struct FindPage: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        SettingsSection(title: "Samsung Find") {
+            SettingsGroup {
+                SettingsToggleRow("Trova questo Mac",
+                                  detail: "Il Mac compare in Samsung Find sui tuoi telefoni e tablet Galaxy, con posizione e batteria.",
+                                  isOn: Binding(get: { model.findEnabled }, set: { model.findEnabled = $0 }),
+                                  disabled: !model.isSignedIn)
+                if model.findEnabled, let status {
+                    SettingsRow(title: status.title, detail: status.detail) {
+                        if model.findState == .starting { ProgressView().controlSize(.small) }
+                    }
+                }
+            }
+            if !model.isSignedIn {
+                Text("Accedi con Samsung in Generale per usare Samsung Find.")
+                    .font(.rowDetail).foregroundStyle(Theme.mutedForeground).padding(.horizontal, 12)
+            }
+        }
+        SettingsSection(title: "Come funziona") {
+            SettingsGroup {
+                SettingsRow("Posizione e batteria",
+                            detail: "Aprendo il Mac in Samsung Find vedi dove si trova e quanta batteria ha. Il Mac risponde solo mentre è acceso e Galaxy Connect è aperto.") { EmptyView() }
+                SettingsRow("Cerca nelle vicinanze",
+                            detail: "Il Mac suona per 30 secondi. Samsung Find non mostra la distanza: macOS non permette di inviare il segnale Bluetooth che usa.") { EmptyView() }
+                SettingsRow("Mac spento o in stop",
+                            detail: "Non è trovabile: la ricerca offline richiede il firmware dei Galaxy Book.") { EmptyView() }
+            }
+        }
+    }
+
+    /// What is happening, or why it does not work.
+    private var status: (title: Text, detail: Text)? {
+        switch model.findState {
+        case .off: return nil
+        case .starting: return (Text("Registro questo Mac…"), Text("Samsung Find lo mostra tra pochi secondi."))
+        // The reason comes from the server or the network: shown as is.
+        case .failed(let reason): return (Text("Samsung Find non risponde, riprovo tra poco"), Text(verbatim: reason))
+        case .active:
+            return model.findLocationAllowed
+                ? (Text("Attivo"), Text("Il Mac è visibile in Samsung Find."))
+                : (Text("Posizione non consentita"), Text("Consenti la posizione a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Localizzazione, altrimenti Samsung Find non vede dove si trova il Mac."))
+        }
     }
 }
 

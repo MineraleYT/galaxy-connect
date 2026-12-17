@@ -73,6 +73,8 @@ public actor SamsungAccount {
     let now: @Sendable () -> Date
     /// Samsung Phone's access token for calls. Memory only: it is cheap to mint again from the master token.
     var phoneToken: (access: String, expires: Date, user: String, device: String)?
+    /// Samsung Find's access token. Memory only, minted the same way.
+    var findToken: (access: String, expires: Date, user: String, device: String)?
 
     public init(http: HTTPClient, store: CredentialStore, deviceName: @escaping @Sendable () -> String = { "Galaxy Connect for Mac" },
                 region: String = Locale.current.region?.identifier ?? "US",
@@ -413,6 +415,7 @@ public actor SamsungAccount {
         return host == "account.samsung.com" || host.hasSuffix(".samsungosp.com") || host == "samsungosp.com"
             || host == "play.samsungcloud.com" || host == "api.samsungcloud.com"
             || host == "samsungmdec.com" || host.hasSuffix(".samsungmdec.com")
+            || host == "up.samsungdive.com" || host == "dm.samsungdive.com"
     }
 
     func json(_ url: URL, form: [String: String]? = nil, body: [String: Any]? = nil, headers: [String: String] = [:],

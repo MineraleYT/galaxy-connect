@@ -6,7 +6,7 @@ import GalaxyCore
 /// Pages of the main window, in sidebar order.
 enum Page: String, CaseIterable, Identifiable, Hashable {
     case general, devices
-    case clipboard, calls, buds
+    case clipboard, calls, buds, find
     case about
 
     var id: String { rawValue }
@@ -18,6 +18,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .clipboard: "Appunti"
         case .calls: "Chiamate"
         case .buds: "Buds"
+        case .find: "Trova"
         case .about: "Informazioni"
         }
     }
@@ -29,20 +30,21 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .clipboard: "doc.on.clipboard"
         case .calls: "phone"
         case .buds: "earbuds"
+        case .find: "location.magnifyingglass"
         case .about: "info.circle"
         }
     }
 
     /// Settings that apply to every device. Actions on one device (files, Multi Control,
     /// hotspot, second screen) live on that device's card in Dispositivi.
-    static let features: [Page] = [.clipboard, .calls, .buds]
+    static let features: [Page] = [.clipboard, .calls, .buds, .find]
 
     /// Features whose protocol work is not finished yet. Shown with a badge,
     /// and their pages explain that instead of offering controls that do nothing.
     var inDevelopment: Bool { false }
 
     var badge: LocalizedStringKey? {
-        if self == .calls || self == .buds { return "Beta" }
+        if self == .calls || self == .buds || self == .find { return "Beta" }
         return inDevelopment ? "Presto" : nil
     }
 }
@@ -251,6 +253,28 @@ final class AppModel {
         return controller
     }()
     @ObservationIgnored private let browser = SignInBrowser()
+
+    // MARK: Samsung Find (Beta)
+
+    /// This Mac shows up in Samsung Find with its position and battery while the app runs.
+    var findEnabled: Bool = UserDefaults.standard.bool(forKey: Prefs.find) {
+        didSet {
+            guard findEnabled != oldValue else { return }
+            UserDefaults.standard.set(findEnabled, forKey: Prefs.find)
+            if findEnabled { applyFind() } else if !isDemo { findController.stopAndRemove() }
+        }
+    }
+    private(set) var findState: FindController.State = .off
+    var findLocationAllowed: Bool { findController.locationAllowed }
+    @ObservationIgnored private lazy var findController: FindController = {
+        let controller = FindController(account: samsung)
+        controller.onChange = { [weak self] in self?.findState = $0 }
+        return controller
+    }()
+
+    private func applyFind() {
+        if findEnabled, isSignedIn, !isDemo { findController.start() } else { findController.stop() }
+    }
     @ObservationIgnored private var profile: AccountProfile?
     /// One connection per phone and tablet of the account, all live at once.
     @ObservationIgnored private var connections: [String: PhoneConnection] = [:]
@@ -692,6 +716,7 @@ final class AppModel {
         let saved = await Task.detached(priority: .userInitiated, operation: { ProfileStore.load() }).value
         account = .signedIn(login: login)
         if let saved { apply(saved) }
+        applyFind()
         // Renew keys and the device list in the background.
         guard let address = MacBluetooth.address() else { return }
         let signOuts = self.signOuts
@@ -764,6 +789,7 @@ final class AppModel {
                 try ProfileStore.save(profile)
                 account = .signedIn(login: (try? await samsung.signedInLogin()) ?? "")
                 apply(profile)
+                applyFind()
             } catch is CancellationError {
                 Log.account.info("Sign-in cancelled")
                 account = .signedOut
@@ -792,6 +818,8 @@ final class AppModel {
         links = [:]
         secondScreenController.stop()
         secondScreen = .off
+        // The removal needs the account's tokens: read them before they leave the Keychain.
+        if findController.isRunning { findController.stopAndRemove(credentials: try? KeychainCredentialStore().load()) }
         removeSavedAccount()
         profile = nil
         devices = []
@@ -1260,6 +1288,7 @@ enum Prefs {
     static let clipboardImages = "feature.clipboard.images"
     static let clipboardHistory = "feature.clipboard.history"
     static let calls = "feature.calls"
+    static let find = "feature.find"
     /// How a call ringing here is announced: CallsController.Alert, the pop-up unless changed.
     static let callAlert = "feature.calls.alert"
     static let files = "feature.files"
@@ -1300,7 +1329,7 @@ enum Prefs {
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, files, multiControl,
                                      budsSwitch, budsDevice, secondScreen, phoneMedia, openWindowAtLaunch, appearance,
                                      notifyConnections, notifyImages, notifyBattery, notifyMissedCalls,
-                                     hideDockIcon, defaultDevice]
+                                     hideDockIcon, defaultDevice, find]
 
     static func reset() {
         resettable.forEach { UserDefaults.standard.removeObject(forKey: $0) }
