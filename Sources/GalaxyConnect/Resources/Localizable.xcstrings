@@ -2651,6 +2651,16 @@
         }
       }
     },
+    "Impossibile creare un file temporaneo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't create a temporary file."
+          }
+        }
+      }
+    },
     "Impossibile preparare il buffer del microfono convertito." : {
       "localizations" : {
         "en" : {

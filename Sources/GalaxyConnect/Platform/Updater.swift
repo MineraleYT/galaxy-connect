@@ -369,17 +369,25 @@ final class Updater {
     // MARK: Helpers
 
     private nonisolated static func run(_ tool: String, _ arguments: [String], timeout: TimeInterval) async -> (ok: Bool, output: String) {
-        await withCheckedContinuation { continuation in
+        // The output goes to a file, not a pipe: a pipe read only after the tool ends would fill up
+        // (64 KB) and block the tool until the timeout killed it.
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("galaxy-update-\(UUID().uuidString).log")
+        guard FileManager.default.createFile(atPath: log.path, contents: nil),
+              let output = try? FileHandle(forWritingTo: log) else {
+            return (false, String(localized: "Impossibile creare un file temporaneo."))
+        }
+        return await withCheckedContinuation { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: tool)
             process.arguments = arguments
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = pipe
+            process.standardOutput = output
+            process.standardError = output
             let finished = OSAllocatedUnfairLock(initialState: false)
             process.terminationHandler = { process in
                 guard finished.withLock({ let was = $0; $0 = true; return !was }) else { return }
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                try? output.close()
+                let data = (try? Data(contentsOf: log)) ?? Data()
+                try? FileManager.default.removeItem(at: log)
                 let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                 // hdiutil warns that its commands are deprecated: not the reason anything failed.
                 let firstLine = text.split(separator: "\n").first { !$0.contains("WARNING:") }.map(String.init) ?? ""
@@ -389,6 +397,8 @@ final class Updater {
                 try process.run()
             } catch {
                 finished.withLock { $0 = true }
+                try? output.close()
+                try? FileManager.default.removeItem(at: log)
                 return continuation.resume(returning: (false, error.localizedDescription))
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
