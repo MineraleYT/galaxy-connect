@@ -60,7 +60,7 @@ public enum FeatureProtocol {
         guard command.id == 1, command.kind == Command.Kind.response.rawValue, bytes.count >= 3, bytes[0] == appID, bytes[1] == 12 else { return nil }
         guard bytes[2] == 1 else { return .refused(reason(bytes[2], appID: appID)) }
         guard let json = (try? JSONSerialization.jsonObject(with: Data(bytes.dropFirst(3)))) as? [String: Any],
-              let ip = json["IP"] as? String, IPv4.parse(ip) != nil,
+              let ip = json["IP"] as? String, IPv4.isLocalNetwork(ip),
               let raw = json["PT"] as? Int, let port = UInt16(exactly: raw), port > 0 else {
             return .refused("indirizzo non valido")
         }
