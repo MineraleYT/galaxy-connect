@@ -428,6 +428,9 @@ struct FindPage: View {
                 if model.findEnabled, let status {
                     SettingsRow(title: status.title, detail: status.detail) {
                         if model.findState == .starting { ProgressView().controlSize(.small) }
+                        // Signing in over the saved account keeps this Mac's ID: signing out first would
+                        // leave this entry behind in Samsung Find.
+                        if case .failed = model.findState { Button("Accedi…") { model.signIn() } }
                     }
                 }
             }

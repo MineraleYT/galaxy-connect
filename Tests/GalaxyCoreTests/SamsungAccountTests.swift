@@ -20,6 +20,8 @@ final class MemoryStore: CredentialStore, @unchecked Sendable {
     func load() throws -> SamsungCredentials? { lock.withLock { value } }
     func save(_ credentials: SamsungCredentials) throws { lock.withLock { value = credentials } }
     func delete() throws { lock.withLock { value = nil } }
+    /// Set by a test: the ID kept from before signing out.
+    var lastDeviceID: String?
 }
 
 /// Scripted Samsung servers.
@@ -30,6 +32,8 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
     /// Runs before each request is answered, e.g. to sign out while a refresh waits for the network.
     var beforeResponse: ((String) -> Void)?
     var hasCertificate = false
+    /// The Mac was removed from the account's devices: its cloud token fails until it registers again.
+    var cloudRevoked = false
     var macName = "Mac"
     let mac: BluetoothAddress
     let phone: BluetoothAddress
@@ -63,8 +67,10 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
             return (200, ["access_token": "ACCESS", "refresh_token": "REFRESH", "expires_in": 3600])
         case "POST play.samsungcloud.com/identity/v2/user/register":
             #expect(request.value(forHTTPHeaderField: "x-sc-access-token") == "ACCESS")
+            cloudRevoked = false
             return (200, ["dvcId": "reg-42", "tokens": [["type": "user", "accessToken": "CLOUD", "expiresIn": 3600]]])
         case "GET play.samsungcloud.com/certificate/v2/certificates":
+            if cloudRevoked { return (401, ["rcode": 40100002]) }
             if !hasCertificate { return (404, ["rcode": 40002001]) }
             return (200, bundle())
         case "POST play.samsungcloud.com/certificate/v2/certificates":
@@ -151,6 +157,28 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
         fake.lock.withLock { fake.log.removeAll() }
         _ = try await account.refresh(bluetoothAddress: mac)
         #expect(fake.lock.withLock { fake.log } == ["GET play.samsungcloud.com/certificate/v2/certificates"])
+    }
+
+    @Test func signingInAfterSigningOutKeepsTheDeviceID() async throws {
+        let fake = FakeSamsung(mac: mac, phone: phone)
+        let store = MemoryStore()
+        store.lastDeviceID = "kept-1"
+        let account = SamsungAccount(http: fake, store: store, region: "IT")
+        _ = try await account.signIn(bluetoothAddress: mac, browser: { try fake.browser($0) })
+        #expect(try store.load()?.deviceID == "kept-1")
+    }
+
+    @Test func revokedCloudTokenRegistersAgainOnce() async throws {
+        let fake = FakeSamsung(mac: mac, phone: phone)
+        let store = MemoryStore()
+        let account = SamsungAccount(http: fake, store: store, region: "IT")
+        _ = try await account.signIn(bluetoothAddress: mac, browser: { try fake.browser($0) })
+        let before = try store.load()?.deviceID
+        fake.lock.withLock { fake.cloudRevoked = true; fake.log = [] }
+        let profile = try await account.refresh(bluetoothAddress: mac)
+        #expect(profile.peers.map(\.address) == [phone])
+        #expect(fake.lock.withLock { fake.log }.filter { $0.hasSuffix("/user/register") }.count == 1)
+        #expect(try store.load()?.deviceID == before)
     }
 
     @Test func signInRenamesAnAlreadyEnrolledMac() async throws {

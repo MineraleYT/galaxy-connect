@@ -75,8 +75,21 @@ extension SamsungAccount {
     /// Galaxy Book6 Pro. `model/support` answers "N" for "Mac".
     static let findModel = "NP960XJG"
     static let findRegistry = URL(string: "https://up.samsungdive.com/v1/sup/fmx/device")!
+    static let findPush = URL(string: "https://mg.samsungdive.com/v2/smg/device/push/register")!
     static let findOperations = URL(string: "https://dm.samsungdive.com/v2/sdm/device/operation")!
     static let findResults = URL(string: "https://dm.samsungdive.com/v2/sdm/device/result")!
+
+    /// Registers a push channel for this Mac, as the Windows client does. The Mac polls and never
+    /// reads the channel, but without it Samsung accepted requests for this Mac and never queued
+    /// them (Research/README.md). Idempotent.
+    public func registerFindPush(channel: String) async throws {
+        let account = try findAccount()
+        _ = try await findRequest(Self.findPush, body: [
+            "registrationId": channel, "deviceId": account.deviceID, "pushType": "WNS", "clientType": "DMW",
+            "deviceType": "notepc", "modelName": Self.findModel,
+            "dvcNickName": Data(deviceName.utf8).base64EncodedString(),
+        ], account: account)
+    }
 
     /// Adds this Mac to the account's devices in Samsung Find, or updates its name. Idempotent.
     public func registerForFind(appVersion: String) async throws {
@@ -206,10 +219,31 @@ extension SamsungAccount {
                        "serverUrl": account.authServer]
         headers.merge(extraHeaders) { _, new in new }
         do {
-            return try await json(url, body: body, headers: headers, method: method)
+            let answer = try await json(url, body: body, headers: headers, method: method)
+            findTrace?("\(method ?? "POST") \(url.lastPathComponent): \(Self.findShape(answer))")
+            return answer
         } catch let error as SamsungHTTPError where !retried && (error.status == 401 || error.status == 403) {
             findToken = nil
             return try await findRequest(url, body: body, account: account, method: method, extraHeaders: extraHeaders, retried: true)
+        }
+    }
+
+    /// What an answer looks like, for the log: field names, and values only for the status fields
+    /// below. IDs, positions and names never appear.
+    static func findShape(_ value: Any) -> String {
+        let shown: Set = ["message", "code", "resultCode", "result", "activeMode", "regionCode", "operation", "oprnStatusCode", "oprnResultCode"]
+        switch value {
+        case let object as [String: Any]:
+            return "{" + object.keys.sorted().map { key in
+                let field = object[key]!
+                let plain = !(field is [String: Any]) && !(field is [Any])
+                return key + ":" + (shown.contains(key) && plain ? String("\(field)".prefix(60)) : findShape(field))
+            }.joined(separator: ", ") + "}"
+        case let list as [Any]:
+            return "[\(list.count)]" + (list.isEmpty ? "" : "(" + list.map(findShape).joined(separator: "; ") + ")")
+        case let text as String: return "text(\(text.count))"
+        case is NSNull: return "null"
+        default: return "number"
         }
     }
 }
