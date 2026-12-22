@@ -1147,6 +1147,13 @@ final class AppModel {
         }
         do {
             try data.write(to: url, options: .withoutOverwriting)
+            // It comes from another device: let Gatekeeper treat it like a download.
+            var values = URLResourceValues()
+            values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String,
+                                           kLSQuarantineAgentNameKey as String: "Galaxy Connect"]
+            do { try url.setResourceValues(values) } catch {
+                Log.link.error("Remote media not quarantined: \(error.localizedDescription, privacy: .public)")
+            }
             return url
         } catch {
             Log.link.error("Remote media not saved: \(error.localizedDescription, privacy: .public)")
