@@ -779,6 +779,8 @@ final class AppModel {
             accountError = String(localized: "Accendi il Bluetooth: serve per registrare questo Mac sul tuo account.")
             return
         }
+        // Signing in again over a saved account (expired access): cancelled or failed, it stays signed in.
+        let before: Account = if case .signedIn = account { account } else { .signedOut }
         account = .signingIn(String(localized: "Preparo l'accesso…"))
         let browser = self.browser
         signInTask = Task {
@@ -797,10 +799,10 @@ final class AppModel {
                 applyFind()
             } catch is CancellationError {
                 Log.account.info("Sign-in cancelled")
-                account = .signedOut
+                account = before
             } catch {
                 Log.account.error("Sign-in failed: \(LoggableError.describe(error), privacy: .public)")
-                account = .signedOut
+                account = before
                 accountError = String(describing: error)
             }
         }
@@ -1147,6 +1149,13 @@ final class AppModel {
         }
         do {
             try data.write(to: url, options: .withoutOverwriting)
+            // It comes from another device: let Gatekeeper treat it like a download.
+            var values = URLResourceValues()
+            values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String,
+                                           kLSQuarantineAgentNameKey as String: "Galaxy Connect"]
+            do { try url.setResourceValues(values) } catch {
+                Log.link.error("Remote media not quarantined: \(error.localizedDescription, privacy: .public)")
+            }
             return url
         } catch {
             Log.link.error("Remote media not saved: \(error.localizedDescription, privacy: .public)")

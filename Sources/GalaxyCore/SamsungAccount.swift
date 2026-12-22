@@ -25,6 +25,13 @@ public protocol CredentialStore: Sendable {
     func load() throws -> SamsungCredentials?
     func save(_ credentials: SamsungCredentials) throws
     func delete() throws
+    /// The device ID this Mac last signed in with, kept after signing out. Signing in under a new
+    /// ID would leave the old entry in the account and in Samsung Find, where nothing answers it.
+    var lastDeviceID: String? { get }
+}
+
+extension CredentialStore {
+    public var lastDeviceID: String? { nil }
 }
 
 public protocol HTTPClient: Sendable {
@@ -75,6 +82,9 @@ public actor SamsungAccount {
     var phoneToken: (access: String, expires: Date, user: String, device: String)?
     /// Samsung Find's access token. Memory only, minted the same way.
     var findToken: (access: String, expires: Date, user: String, device: String)?
+    /// Receives the shape of each Samsung Find answer (no personal data), for the log.
+    var findTrace: (@Sendable (String) -> Void)?
+    public func setFindTrace(_ trace: @escaping @Sendable (String) -> Void) { findTrace = trace }
 
     public init(http: HTTPClient, store: CredentialStore, deviceName: @escaping @Sendable () -> String = { "Galaxy Connect for Mac" },
                 region: String = Locale.current.region?.identifier ?? "US",
@@ -133,7 +143,7 @@ public actor SamsungAccount {
         let state = String(SignInCrypto.randomURLSafe(bytes: 15).prefix(20))
         let verifier = SignInCrypto.randomURLSafe(bytes: 32)
         let previous = try store.load()
-        let deviceID = previous?.deviceID ?? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let deviceID = previous?.deviceID ?? store.lastDeviceID ?? UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
 
         // The SDK entry point only accepts Android browser identifiers; this value
         // selects its standard web flow. Name and OS are this Mac's.
@@ -363,6 +373,21 @@ public actor SamsungAccount {
                 status: Status) async throws -> AccountProfile {
         status("Scarico chiavi e dispositivi del tuo account…")
         var value = try await cloudCredentials(original)
+        do {
+            return try await enroll(cloud: value, bluetoothAddress: bluetoothAddress, rename: rename, status: status)
+        } catch let error as SamsungHTTPError where error.status == 401 {
+            // Removing this Mac from the account's devices revokes its cloud token before it expires:
+            // register the installation again, once.
+            value = try store.load() ?? value
+            value.registrationID = ""
+            value.cloudToken = ""
+            value = try await cloudCredentials(value)
+            return try await enroll(cloud: value, bluetoothAddress: bluetoothAddress, rename: rename, status: status)
+        }
+    }
+
+    private func enroll(cloud: SamsungCredentials, bluetoothAddress: BluetoothAddress, rename: Bool, status: Status) async throws -> AccountProfile {
+        var value = cloud
         if !value.bluetoothAddress.isEmpty, value.bluetoothAddress != bluetoothAddress.description {
             throw GalaxyError.rejected("L'indirizzo Bluetooth di questo Mac è cambiato. Esci e accedi di nuovo.")
         }
@@ -415,7 +440,7 @@ public actor SamsungAccount {
         return host == "account.samsung.com" || host.hasSuffix(".samsungosp.com") || host == "samsungosp.com"
             || host == "play.samsungcloud.com" || host == "api.samsungcloud.com"
             || host == "samsungmdec.com" || host.hasSuffix(".samsungmdec.com")
-            || host == "up.samsungdive.com" || host == "dm.samsungdive.com"
+            || host == "up.samsungdive.com" || host == "dm.samsungdive.com" || host == "mg.samsungdive.com"
     }
 
     func json(_ url: URL, form: [String: String]? = nil, body: [String: Any]? = nil, headers: [String: String] = [:],

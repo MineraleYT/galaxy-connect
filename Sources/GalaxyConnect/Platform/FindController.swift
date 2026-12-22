@@ -95,6 +95,7 @@ final class FindController: NSObject, CLLocationManagerDelegate {
 
     private func run(_ id: UInt64) async {
         askLocationPermission()
+        await account.setFindTrace { Log.account.info("Find \($0, privacy: .public)") }
         var registered = false
         var busyUntil = Date.distantPast
         // Stopped, or a newer loop runs: this one no longer reports.
@@ -102,6 +103,10 @@ final class FindController: NSObject, CLLocationManagerDelegate {
         while current {
             do {
                 if !registered {
+                    do { try await account.registerFindPush(channel: Self.pushChannel) } catch let error where !(error is CancellationError) {
+                        // Not fatal: the device registration below still lists this Mac.
+                        Log.account.error("Find push registration failed: \(LoggableError.describe(error), privacy: .public)")
+                    }
                     try await account.registerForFind(appVersion: Self.appVersion)
                     registered = true
                 }
@@ -123,6 +128,15 @@ final class FindController: NSObject, CLLocationManagerDelegate {
             }
             try? await Task.sleep(for: Date() < busyUntil ? Self.busyInterval : Self.idleInterval)
         }
+    }
+
+    /// Stable per install: a new one each time would register a new channel at every launch.
+    private static var pushChannel: String {
+        let key = "find.pushChannel"
+        if let saved = UserDefaults.standard.string(forKey: key), !saved.isEmpty { return saved }
+        let made = (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").lowercased()
+        UserDefaults.standard.set(made, forKey: key)
+        return made
     }
 
     private func reply(to operation: FindOperation) async -> FindReply {
