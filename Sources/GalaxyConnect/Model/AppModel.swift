@@ -779,6 +779,8 @@ final class AppModel {
             accountError = String(localized: "Accendi il Bluetooth: serve per registrare questo Mac sul tuo account.")
             return
         }
+        // Signing in again over a saved account (expired access): cancelled or failed, it stays signed in.
+        let before: Account = if case .signedIn = account { account } else { .signedOut }
         account = .signingIn(String(localized: "Preparo l'accesso…"))
         let browser = self.browser
         signInTask = Task {
@@ -797,10 +799,10 @@ final class AppModel {
                 applyFind()
             } catch is CancellationError {
                 Log.account.info("Sign-in cancelled")
-                account = .signedOut
+                account = before
             } catch {
                 Log.account.error("Sign-in failed: \(LoggableError.describe(error), privacy: .public)")
-                account = .signedOut
+                account = before
                 accountError = String(describing: error)
             }
         }

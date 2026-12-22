@@ -508,6 +508,16 @@ native code, no IL), so request bodies are not readable yet.
   - The device page offers only "Navigate", "Search nearby" and a battery row
     (no data). Registering with `operationList: ["LOCATION","RING"]` adds no Ring
     button: Samsung Find shows no ring for PCs.
+- **Push channel (needed).** The app at first skipped `push/register`, since it
+  polls. On 22 December 2026 Samsung Find accepted requests for the Mac
+  (`api.samsungfind.com/find/devices/<id>/operation?type=PC` answered 200) but
+  every poll returned `{"operations":[]}`. After `push/register` with a made-up
+  `registrationId`, `GetMyLocation` and `ConnectionCheck` arrived at the next
+  poll, also after a restart. The account was signed in again in the same test,
+  so that is not fully ruled out as the cause.
+- **One entry per device ID.** Samsung Find lists the Mac once per Samsung device
+  ID. A new ID at each sign-in left the old entry behind when it could not be
+  removed (expired access), so the ID is kept after signing out.
 - **Battery (works).** The battery row is not filled from `GetMyLocation`: a
   `battery` field there is ignored. Opening the device page queues a
   `ConnectionCheck` (no `data`) next to the `GetMyLocation`. It expires within

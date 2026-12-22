@@ -40,6 +40,8 @@ final class FakeFind: HTTPClient, @unchecked Sendable {
         switch route {
         case "POST up.samsungdive.com/v1/sup/fmx/device", "DELETE up.samsungdive.com/v1/sup/fmx/device":
             return (200, ["message": "OK", "activeMode": 0, "regionCode": 0, "result": false])
+        case "POST mg.samsungdive.com/v2/smg/device/push/register":
+            return (200, ["code": "BIZ-0010"])
         case "POST dm.samsungdive.com/v2/sdm/device/operation":
             return (200, ["operations": operations])
         default:
@@ -76,6 +78,22 @@ final class FakeFind: HTTPClient, @unchecked Sendable {
         #expect(body["nickName"] as? String == Data("MacBook di prova".utf8).base64EncodedString())
         #expect(body["swVersion"] as? String == "1.2.3")
         #expect(body["btAddress"] as? String == "AA:BB:CC:DD:EE:FF")
+    }
+
+    @Test func registersAPushChannel() async throws {
+        let http = FakeFind()
+        try await account(http).registerFindPush(channel: "channel-1")
+        #expect(http.log.last == "POST mg.samsungdive.com/v2/smg/device/push/register")
+        let body = try http.body(2)
+        #expect(body["registrationId"] as? String == "channel-1")
+        #expect(body["deviceId"] as? String == "dev-1")
+        #expect(body["pushType"] as? String == "WNS")
+        #expect(body["clientType"] as? String == "DMW")
+    }
+
+    @Test func loggedShapeHidesPersonalValues() {
+        let shape = SamsungAccount.findShape(["message": "OK", "userId": "user-1", "operations": [["operation": "GetMyLocation", "requestId": "abc"]]])
+        #expect(shape == "{message:OK, operations:[1]({operation:GetMyLocation, requestId:text(3)}), userId:text(6)}")
     }
 
     @Test func unregisterSendsTheDeviceAsHeader() async throws {
