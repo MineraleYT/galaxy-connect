@@ -167,7 +167,6 @@ final class AppModel {
     var devices: [Device] = []
     /// Clipboard history across all devices, this Mac included. Newest first.
     private(set) var recentClips: [ClipItem] = []
-    @ObservationIgnored private var pasteboardTimer: Timer?
     @ObservationIgnored private var seenChangeCount = NSPasteboard.general.changeCount
     var page: Page = .devices
     /// Link state of every phone and tablet; they are all connected at once.
@@ -1058,24 +1057,15 @@ final class AppModel {
     /// Adds what is copied on this Mac to the history. Writes made by the devices are
     /// already there, and concealed items (password managers) are never recorded.
     private func watchPasteboard() {
-        pasteboardTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkMacCopy() }
+        MacClipboard.shared.accepts = { count in
+            !PasteboardWrites.contains(count) && UserDefaults.standard.object(forKey: Prefs.clipboard) as? Bool ?? true
         }
-    }
-
-    private func checkMacCopy() {
-        let pasteboard = NSPasteboard.general
-        guard pasteboard.changeCount != seenChangeCount else { return }
-        seenChangeCount = pasteboard.changeCount
-        guard !PasteboardWrites.contains(pasteboard.changeCount),
-              UserDefaults.standard.object(forKey: Prefs.clipboard) as? Bool ?? true else { return }
-        let types = pasteboard.types ?? []
-        guard !types.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")),
-              !types.contains(NSPasteboard.PasteboardType("org.nspasteboard.TransientType")) else { return }
-        if let text = pasteboard.string(forType: .string), !text.isEmpty {
-            remember(ClipItem(content: .text(text, html: pasteboard.string(forType: .html)), source: nil))
-        } else if let (data, name) = PhoneConnection.pasteboardImage(pasteboard) {
-            remember(ClipItem(content: .image(data, name: name), source: nil))
+        MacClipboard.shared.add(self) { [weak self] content, count in
+            guard let self, count != self.seenChangeCount else { return }
+            switch content {
+            case .text(let text, let html): self.remember(ClipItem(content: .text(text, html: html), source: nil))
+            case .image(let data, let name): self.remember(ClipItem(content: .image(data, name: name), source: nil))
+            }
         }
     }
 

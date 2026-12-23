@@ -210,10 +210,8 @@ final class CommandLink {
         peer = result.peer.address
         ready = true
         // The phone drops an idle link after ~25 s.
-        keepAlive = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.send(.communication, Command(id: 3, kind: .request, payload: Data([1])), context: Data())
-            }
+        keepAlive = .repeatingInMenus(every: 10) { [weak self] in
+            self?.send(.communication, Command(id: 3, kind: .request, payload: Data([1])), context: Data())
         }
         Log.link.info("Wi-Fi command link ready")
         onReady?()
