@@ -54,31 +54,24 @@ import Testing
         #expect(out == [.send(.clipboard, Command(id: 1, kind: .response, payload: Data([engine.localSequence, 4, engine.localSequence])))])
     }
 
-    /// Linked again after a copy on the Mac: it is sent only if the phone copied nothing meanwhile.
-    @Test func phoneCopyMadeWhileAwayIsNoticed() throws {
+    /// Linked again after a copy on the Mac: it is sent only if it is certainly later than the phone's latest.
+    @Test func copyMadeWhileThePhoneWasAway() throws {
         var engine = ClipboardEngine(local: mac)
         _ = try engine.handle(handler: 100, command: Command(id: 9, kind: .response), context: phoneContext(sequence: 7, kind: 1), now: t0)
-        func newer(_ context: Data, adv: Bool = false, after seconds: TimeInterval = 0) -> Bool? {
-            engine.hasNewCopy(in: context, fromAdvertisement: adv, linkedFor: seconds)
+        func decide(_ context: Data, age: TimeInterval = 5, adv: Bool = false, linked: TimeInterval = 0) -> ClipboardEngine.OfflineCopy? {
+            engine.offlineCopy(madeAgo: age, context: context, fromAdvertisement: adv, linkedFor: linked)
         }
         let old = phoneContext(sequence: 7, kind: 1), new = phoneContext(sequence: 8, kind: 4)
-        #expect(newer(old) == false)
-        #expect(newer(new) == true)
-        // Advertisements lag: an old copy in one tells nothing at first, a new one always does.
-        #expect(newer(old, adv: true) == nil)
-        #expect(newer(old, adv: true, after: 10) == false)
-        #expect(newer(new, adv: true) == true)
-        // A phone that had shown a copy and now shows none may have restarted.
+        #expect(decide(old) == .send && decide(old, age: 3_600) == .send)
+        #expect(decide(new) == .phoneCopied && decide(new, adv: true) == .phoneCopied)
+        // The phone stops showing a copy after about 3 minutes: seen on a real one.
         let none = ClipContext.make(local: phone, event: nil, contextSequence: 5)
-        #expect(newer(none) == nil && newer(Data()) == nil)
-    }
-
-    @Test func phoneThatNeverCopiedHasNothingNew() {
-        let engine = ClipboardEngine(local: mac)
-        let none = ClipContext.make(local: phone, event: nil, contextSequence: 5)
-        #expect(engine.hasNewCopy(in: none, fromAdvertisement: false, linkedFor: 0) == false)
-        #expect(engine.hasNewCopy(in: none, fromAdvertisement: true, linkedFor: 60) == nil)
-        #expect(engine.hasNewCopy(in: Data(), fromAdvertisement: false, linkedFor: 60) == nil)
+        #expect(decide(none) == .send)
+        #expect(decide(none, age: 170) == .tooOld)
+        // Advertisements lag, so at first only a new copy in one counts.
+        #expect(decide(old, adv: true) == nil && decide(none, adv: true) == nil)
+        #expect(decide(old, adv: true, linked: 10) == .send && decide(none, adv: true, linked: 10) == .send)
+        #expect(decide(Data()) == nil)
     }
 
     /// With clipboard sharing off the phone's Wi-Fi offer must still get an answer. `PhoneConnection`

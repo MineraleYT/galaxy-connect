@@ -83,7 +83,7 @@ final class PhoneConnection {
     private var featureWaiterTokens: [UInt8: Int] = [:]
     private var uploads: [ObjectIdentifier: UploadConnection] = [:]
     /// The latest thing copied on this Mac while the link was down, and the pasteboard change it was.
-    private var offlineCopy: (content: MacClipboard.Content, changeCount: Int)?
+    private var offlineCopy: (content: MacClipboard.Content, changeCount: Int, madeAt: ContinuousClock.Instant)?
     private var linkedAt = ContinuousClock.now
     private var running = false
 
@@ -902,7 +902,7 @@ final class PhoneConnection {
     /// Something was copied on this Mac.
     private func copied(_ content: MacClipboard.Content, changeCount: Int) {
         guard session != nil else {
-            offlineCopy = (content, changeCount)
+            offlineCopy = (content, changeCount, .now)
             return
         }
         offlineCopy = nil
@@ -910,16 +910,22 @@ final class PhoneConnection {
     }
 
     /// Linked again after something was copied on this Mac: announces it now, unless the phone also copied
-    /// something meanwhile, which must not be replaced. Waits until what the phone sends tells.
+    /// something, which must not be replaced. Waits until what the phone sends tells.
     private func settleOfflineCopy(context: Data, fromAdvertisement: Bool) {
         guard let copy = offlineCopy, session != nil,
-              let newer = engine.hasNewCopy(in: context, fromAdvertisement: fromAdvertisement,
-                                            linkedFor: linkedAt.duration(to: .now) / .seconds(1)) else { return }
+              let decision = engine.offlineCopy(madeAgo: copy.madeAt.duration(to: .now) / .seconds(1), context: context,
+                                                fromAdvertisement: fromAdvertisement,
+                                                linkedFor: linkedAt.duration(to: .now) / .seconds(1)) else { return }
         offlineCopy = nil
         // Cleared or replaced since, for example by another device or a password manager.
         let current = NSPasteboard.general.changeCount == copy.changeCount
-        Log.clipboard.info("Copy made while \(self.logTag, privacy: .public) was away: \(newer ? "not sent, the device copied something too" : current ? "announcing it" : "not sent, no longer on the clipboard", privacy: .public)")
-        if !newer, current { announce(copy.content) }
+        let outcome = switch decision {
+        case .phoneCopied: "not sent, the device copied something too"
+        case .tooOld: "not sent, too old to tell whether the device copied something later"
+        case .send: current ? "announcing it" : "not sent, no longer on the clipboard"
+        }
+        Log.clipboard.info("Copy made while \(self.logTag, privacy: .public) was away: \(outcome, privacy: .public)")
+        if decision == .send, current { announce(copy.content) }
     }
 
     private func announce(_ content: MacClipboard.Content) {

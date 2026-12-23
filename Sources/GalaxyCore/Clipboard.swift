@@ -152,6 +152,8 @@ public struct ClipboardEngine: Sendable {
     static let echoWindow: TimeInterval = 2
     /// Advertisements were seen up to 8 s behind the commands.
     static let advertisementLag: TimeInterval = 10
+    /// The phone shows its latest copy for about 3 minutes, then none. Kept shorter, to be sure.
+    static let eventLifetime: TimeInterval = 150
 
     public let local: BluetoothAddress
     public private(set) var localSequence: UInt8
@@ -243,17 +245,25 @@ public struct ClipboardEngine: Sendable {
         return [.send(.clipboard, Command(id: ClipCommand.announce, kind: .event))]
     }
 
-    /// Whether the phone copied something while the link was down, judging by the first contexts it sends once
-    /// linked again. Nil when this one does not tell. Ask before handing the context to `handle` or `observed`.
-    public func hasNewCopy(in context: Data, fromAdvertisement: Bool, linkedFor: TimeInterval) -> Bool? {
-        guard !context.isEmpty, let event = try? ClipContext.event(in: context), event.sequence != 0 else {
-            // No copy in it. That says something only of a phone that never showed one: another may have
-            // restarted, or left it out.
-            return !context.isEmpty && !fromAdvertisement && handled.isEmpty ? false : nil
-        }
-        if !handled.contains(event.sequence) { return true }
-        // An advertisement can still carry the copy before the latest one for a few seconds.
-        return !fromAdvertisement || linkedFor >= Self.advertisementLag ? false : nil
+    /// What to do with a copy made on the Mac while the link was down.
+    public enum OfflineCopy: Equatable, Sendable {
+        case send
+        /// The phone copied something too: its copy stays.
+        case phoneCopied
+        /// The phone may have copied something later and no longer say so.
+        case tooOld
+    }
+
+    /// Decides from the first contexts the phone sends once linked again; nil when this one does not tell.
+    /// `age` is how long ago the Mac's copy was made. Ask before handing the context to `handle` or `observed`.
+    public func offlineCopy(madeAgo age: TimeInterval, context: Data, fromAdvertisement: Bool, linkedFor: TimeInterval) -> OfflineCopy? {
+        guard !context.isEmpty else { return nil }
+        let event = try? ClipContext.event(in: context)
+        if let event, event.sequence != 0, !handled.contains(event.sequence) { return .phoneCopied }
+        // An advertisement can still be the one from before the latest copy for a few seconds.
+        guard !fromAdvertisement || linkedFor >= Self.advertisementLag else { return nil }
+        if let event, event.sequence != 0 { return .send }
+        return age < Self.eventLifetime ? .send : .tooOld
     }
 
     /// Answer to `prepareImageSession`.
