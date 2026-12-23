@@ -48,7 +48,7 @@ final class PhoneConnection {
     /// The connected device's Wi-Fi address, from its offers in this session.
     private(set) var peerIP: String?
 
-    private let profile: AccountProfile
+    private var profile: AccountProfile
     private let target: BluetoothAddress?
     private var transport: BLETransport?
     private var initiator: Handshake.Initiator?
@@ -190,6 +190,18 @@ final class PhoneConnection {
         teardown()
         transport?.close()
         transport = nil
+    }
+
+    /// The account key was renewed. A link that is up has its own key and stays; new ones use this.
+    func renew(_ profile: AccountProfile) {
+        self.profile = profile
+        imageChannel?.profile = profile
+        // The announcement is sealed with the key: devices could no longer tell it is this account's.
+        if presence != nil {
+            presence?.cancel()
+            presence = nil
+            startPresence()
+        }
     }
 
     // MARK: Bluetooth
