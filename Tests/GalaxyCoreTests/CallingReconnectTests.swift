@@ -25,6 +25,42 @@ import Testing
     }
 }
 
+@MainActor @Suite struct ReconnectPacerTests {
+    /// A pacer whose next wait would be 30 s.
+    func offlineForAWhile() -> ReconnectPacer {
+        var backoff = ReconnectBackoff(initial: 0.02, maximum: 30)
+        for _ in 0..<20 { _ = backoff.nextDelay() }
+        return ReconnectPacer(backoff: backoff)
+    }
+
+    @Test func networkReturnCutsTheWaitShort() async {
+        let pacer = offlineForAWhile(), start = Date()
+        var waits: [TimeInterval] = []
+        Task { pacer.networkReturned() }
+        await pacer.wait { waits.append($0) }
+        #expect(waits == [30, 0.02])
+        #expect(Date().timeIntervalSince(start) < 5)
+    }
+
+    @Test func networkReturnDuringAnAttemptCountsForTheNextWait() async {
+        let pacer = offlineForAWhile()
+        var waits: [TimeInterval] = []
+        pacer.networkReturned()
+        await pacer.wait { waits.append($0) }
+        await pacer.wait { waits.append($0) } // only once: then it backs off again
+        #expect(waits == [0.02, 0.04])
+    }
+
+    @Test func turningCallsOffEndsTheWait() async {
+        let pacer = offlineForAWhile(), start = Date()
+        let waiting = Task { await pacer.wait() }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        waiting.cancel()
+        await waiting.value
+        #expect(Date().timeIntervalSince(start) < 5)
+    }
+}
+
 /// Hands out a new scripted server for every connection, so a dropped one can be followed by a fresh one.
 @MainActor final class ServerPool {
     private var made: [ScriptedSIP] = []

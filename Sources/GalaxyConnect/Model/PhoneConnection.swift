@@ -48,14 +48,13 @@ final class PhoneConnection {
     /// The connected device's Wi-Fi address, from its offers in this session.
     private(set) var peerIP: String?
 
-    private let profile: AccountProfile
+    private var profile: AccountProfile
     private let target: BluetoothAddress?
     private var transport: BLETransport?
     private var initiator: Handshake.Initiator?
     private var session: CommandSession?
     private var engine: ClipboardEngine
     private let resources = PhoneConnection.makeResources()
-    private var pasteboardTimer: Timer?
     private var keepAliveTimer: Timer?
     private var statusTimer: Timer?
     /// Waits for the answer to the latest status request.
@@ -65,6 +64,11 @@ final class PhoneConnection {
     private var heardSinceStatusRequest = false
     private static let statusTimeout: Duration = .seconds(15)
     private var retryTask: Task<Void, Never>?
+    /// Handed from each transport to the next: when to connect again, and to which device.
+    private var linkMemory = BLETransport.Memory()
+    /// Why the last link ended stays on screen for a moment, while the search already goes on.
+    private var reasonTask: Task<Void, Never>?
+    private static let reasonShown: Duration = .seconds(5)
     /// Bounds the time from the BLE connect to an authenticated session: CoreBluetooth
     /// connects never time out, so a phone gone mid-connect would block the link forever.
     private var linkWatchdog: Task<Void, Never>?
@@ -78,7 +82,9 @@ final class PhoneConnection {
     private var featureReplyToken = 0
     private var featureWaiterTokens: [UInt8: Int] = [:]
     private var uploads: [ObjectIdentifier: UploadConnection] = [:]
-    private var lastChangeCount = NSPasteboard.general.changeCount
+    /// The latest thing copied on this Mac while the link was down, and the pasteboard change it was.
+    private var offlineCopy: (content: MacClipboard.Content, changeCount: Int, madeAt: ContinuousClock.Instant)?
+    private var linkedAt = ContinuousClock.now
     private var running = false
 
     /// The phone's network as seen in its Wi-Fi offers, used to bridge routed LANs.
@@ -181,16 +187,31 @@ final class PhoneConnection {
         running = false
         retryTask?.cancel()
         retryTask = nil
+        hideReason()
         teardown()
+        MacClipboard.shared.remove(self)
+        offlineCopy = nil
         transport?.close()
         transport = nil
+    }
+
+    /// The account key was renewed. A link that is up has its own key and stays; new ones use this.
+    func renew(_ profile: AccountProfile) {
+        self.profile = profile
+        imageChannel?.profile = profile
+        // The announcement is sealed with the key: devices could no longer tell it is this account's.
+        if presence != nil {
+            presence?.cancel()
+            presence = nil
+            startPresence()
+        }
     }
 
     // MARK: Bluetooth
 
     private func open() {
         guard running, let fingerprint = profile.accountFingerprint else { return }
-        let transport = BLETransport(fingerprint: fingerprint, target: target)
+        let transport = BLETransport(fingerprint: fingerprint, target: target, memory: linkMemory)
         transport.onEvent = { [weak self, weak transport] event in
             MainActor.assumeIsolated {
                 guard let self, let transport, transport === self.transport else { return }
@@ -198,15 +219,40 @@ final class PhoneConnection {
             }
         }
         self.transport = transport
-        onState?(.searching(String(localized: "Cerco il telefono…")))
+        showSearching()
         transport.start()
+    }
+
+    private func showSearching() {
+        guard reasonTask == nil else { return }
+        onState?(.searching(String(localized: "Cerco il telefono…")))
+    }
+
+    private func hideReason() {
+        reasonTask?.cancel()
+        reasonTask = nil
+    }
+
+    private func show(reason: String) {
+        hideReason()
+        onState?(.waiting(reason))
+        reasonTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.reasonShown)
+            guard !Task.isCancelled, let self else { return }
+            self.reasonTask = nil
+            self.showSearching()
+        }
     }
 
     private func handle(_ event: BLETransport.Event) {
         switch event {
         case .state(let text):
+            hideReason()
             onState?(.searching(text))
+        case .scanning:
+            showSearching()
         case .connecting:
+            hideReason()
             onState?(.searching(String(localized: "Telefono trovato, mi collego…")))
             linkWatchdog?.cancel()
             linkWatchdog = Task { [weak self, weak transport = self.transport] in
@@ -237,19 +283,23 @@ final class PhoneConnection {
             research.observe(advertisement: context)
             #endif
             guard clipboardEnabled else { return }
+            settleOfflineCopy(context: context, fromAdvertisement: true)
             // Ask on Bluetooth, where the event came from: a Wi-Fi link may be dead without us knowing yet.
             perform((try? engine.observed(advertisement: context)) ?? [], via: .bluetooth)
         case .unavailable(let reason):
             // No retries: the transport waits for Bluetooth to become usable and goes on by itself.
             teardown()
+            hideReason()
             onState?(.waiting(reason))
         case .closed(let reason):
             teardown()
+            if let transport { linkMemory = transport.memory }
             transport = nil
             guard running else { return }
-            onState?(.waiting(reason))
+            show(reason: reason)
+            // Listen again at once. When to connect is up to `ConnectBackoff`. In a task, because
+            // the link can close in the middle of handling what arrived on it.
             retryTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(5))
                 guard !Task.isCancelled else { return }
                 self?.open()
             }
@@ -263,7 +313,9 @@ final class PhoneConnection {
             let (confirmation, result) = try initiator.finish(packet)
             Log.link.info("Handshake complete")
             transport?.send(confirmation.framed)
-            transport?.authenticated()
+            // A failed write closes the link and tears everything down before returning.
+            guard let transport else { return }
+            transport.authenticated()
             self.initiator = nil
             linkWatchdog?.cancel()
             linkWatchdog = nil
@@ -285,6 +337,7 @@ final class PhoneConnection {
         }
         if DebugLog.verbose { Log.link.info("RX[\(self.logTag, privacy: .public)/\(routeName, privacy: .public)] handler \(packet.handler, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)") }
         heardSinceStatusRequest = true
+        settleOfflineCopy(context: packet.extendedContext, fromAdvertisement: false)
 
         if packet.handler == CommandPacket.Handler.communication.rawValue, command.id == 1 || command.id == 2,
            command.kind == Command.Kind.request.rawValue, let offer = WifiOffer.parse(command.payload) {
@@ -363,8 +416,15 @@ final class PhoneConnection {
         if packet.handler == CommandPacket.Handler.clipboard.rawValue, command.id == 1, command.kind == Command.Kind.request.rawValue {
             Log.clipboard.info("Phone requested the Mac clip (GET_CLIP)")
         }
-        let outputs = try engine.handle(handler: packet.handler, command: command, context: packet.extendedContext)
-        perform(clipboardEnabled ? outputs : outputs.filter { if case .send(.communication, _) = $0 { return true }; return false }, via: route)
+        let outputs: [ClipboardEngine.Output]
+        do {
+            outputs = try engine.handle(handler: packet.handler, command: command, context: packet.extendedContext)
+        } catch {
+            // The packet itself was authentic: a clip we can't read (e.g. too large) is no reason to drop the link.
+            Log.clipboard.error("Clipboard command \(command.id, privacy: .public) ignored: \(LoggableError.describe(error), privacy: .public)")
+            return
+        }
+        perform(clipboardEnabled ? outputs : outputs.filter { !$0.isClipboard }, via: route)
     }
 
     // MARK: Sending
@@ -570,22 +630,19 @@ final class PhoneConnection {
         statusTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.requestStatus() }
         }
-        lastChangeCount = NSPasteboard.general.changeCount
-        pasteboardTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkPasteboard() }
-        }
+        linkedAt = .now
+        // From the first link on, also while it is down: see `offlineCopy`.
+        MacClipboard.shared.add(self) { [weak self] content, count in self?.copied(content, changeCount: count) }
         // The phone drops a Bluetooth peer it has not heard from for 25 s
         // ("onDeviceLost"), and with it our place in its "My devices" panel.
         // Keep-alives (command 3) do not refresh it; a ping (command 9) goes
         // through the normal path and updates our context.
-        keepAliveTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, var session = self.session,
-                      let data = try? session.frame(handler: .communication, command: Command(id: 9, kind: .request),
-                                                    extendedContext: self.engine.nextContext()) else { return }
-                self.session = session
-                self.transport?.send(data)
-            }
+        keepAliveTimer = .repeatingInMenus(every: 10) { [weak self] in
+            guard let self, var session = self.session,
+                  let data = try? session.frame(handler: .communication, command: Command(id: 9, kind: .request),
+                                                extendedContext: self.engine.nextContext()) else { return }
+            self.session = session
+            self.transport?.send(data)
         }
     }
 
@@ -614,8 +671,6 @@ final class PhoneConnection {
         let waiters = featureWaiters
         featureWaiters = [:]
         waiters.values.forEach { $0.resume(returning: .refused(String(localized: "connessione chiusa"))) }
-        pasteboardTimer?.invalidate()
-        pasteboardTimer = nil
         keepAliveTimer?.invalidate()
         keepAliveTimer = nil
         statusTimer?.invalidate()
@@ -801,6 +856,7 @@ final class PhoneConnection {
     private func prepareImageSession(sequence: UInt8, via route: Route) {
         Task { [weak self] in
             guard let self else { return }
+            let transport = self.transport
             var ready = readyWifi != nil
             if !ready {
                 do {
@@ -820,14 +876,16 @@ final class PhoneConnection {
                             pending.resume(returning: false)
                         }
                     }
-                    // Give the phone time to open its Wi-Fi command link.
-                    for _ in 0..<150 where readyWifi == nil { try await Task.sleep(for: .milliseconds(100)) }
+                    // Give the phone time to open its Wi-Fi command link. If it refused, it opens none.
+                    for _ in 0..<150 where accepted && readyWifi == nil { try await Task.sleep(for: .milliseconds(100)) }
                     ready = accepted
                     Log.clipboard.info("Image session: feature \(accepted ? "ok" : "refused", privacy: .public), wifi link \(self.readyWifi == nil ? "missing" : "up", privacy: .public)")
                 } catch {
                     Log.clipboard.error("Image session failed: \(LoggableError.describe(error), privacy: .public)")
                 }
             }
+            // The answer belongs to the link the question came on, not to one opened since.
+            guard session != nil, transport === self.transport else { return }
             perform(engine.imageSession(sequence: sequence, ready: ready), via: route)
         }
     }
@@ -853,43 +911,47 @@ final class PhoneConnection {
 
     // MARK: Clipboard
 
-    private func checkPasteboard() {
-        let pasteboard = NSPasteboard.general
-        guard pasteboard.changeCount != lastChangeCount else { return }
-        lastChangeCount = pasteboard.changeCount
-        // Something a device sent us (through any connection): don't echo it to the others.
-        guard !PasteboardWrites.contains(pasteboard.changeCount) else { return }
-        let types = pasteboard.types ?? []
-        guard clipboardEnabled, session != nil,
-              // Skip concealed or transient items (password managers mark them).
-              !types.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")),
-              !types.contains(NSPasteboard.PasteboardType("org.nspasteboard.TransientType")) else { return }
-        if let text = pasteboard.string(forType: .string), !text.isEmpty {
+    /// Something was copied on this Mac.
+    private func copied(_ content: MacClipboard.Content, changeCount: Int) {
+        guard session != nil else {
+            offlineCopy = (content, changeCount, .now)
+            return
+        }
+        offlineCopy = nil
+        announce(content)
+    }
+
+    /// Linked again after something was copied on this Mac: announces it now, unless the phone also copied
+    /// something, which must not be replaced. Waits until what the phone sends tells.
+    private func settleOfflineCopy(context: Data, fromAdvertisement: Bool) {
+        guard let copy = offlineCopy, session != nil,
+              let decision = engine.offlineCopy(madeAgo: copy.madeAt.duration(to: .now) / .seconds(1), context: context,
+                                                fromAdvertisement: fromAdvertisement,
+                                                linkedFor: linkedAt.duration(to: .now) / .seconds(1)) else { return }
+        offlineCopy = nil
+        // Cleared or replaced since, for example by another device or a password manager.
+        let current = NSPasteboard.general.changeCount == copy.changeCount
+        let outcome = switch decision {
+        case .phoneCopied: "not sent, the device copied something too"
+        case .tooOld: "not sent, too old to tell whether the device copied something later"
+        case .send: current ? "announcing it" : "not sent, no longer on the clipboard"
+        }
+        Log.clipboard.info("Copy made while \(self.logTag, privacy: .public) was away: \(outcome, privacy: .public)")
+        if decision == .send, current { announce(copy.content) }
+    }
+
+    private func announce(_ content: MacClipboard.Content) {
+        guard clipboardEnabled, session != nil else { return }
+        switch content {
+        case .text(let text, let html):
             guard text.utf8.count <= 900_000 else { return }
-            let html = pasteboard.string(forType: .html).flatMap { $0.isEmpty || $0.utf8.count > 900_000 ? nil : $0 }
+            let html = html.flatMap { $0.isEmpty || $0.utf8.count > 900_000 ? nil : $0 }
             perform((try? engine.copied(text: text, html: html)) ?? [], via: nil)
-        } else if imagesEnabled, let (data, name) = Self.pasteboardImage(pasteboard) {
+        case .image(let data, let name):
+            guard imagesEnabled else { return }
             Log.clipboard.info("Announcing Mac image, \(data.count, privacy: .public) bytes")
             perform((try? engine.copied(image: data, fileName: name)) ?? [], via: nil)
         }
-    }
-
-    /// PNG or JPEG bytes of the copied image (TIFF screenshots become PNG), within 40 megapixels.
-    static func pasteboardImage(_ pasteboard: NSPasteboard) -> (Data, String)? {
-        if let jpeg = pasteboard.data(forType: NSPasteboard.PasteboardType("public.jpeg")), jpeg.count <= ClipboardData.imageLimit {
-            return (jpeg, "image.jpg")
-        }
-        if let png = pasteboard.data(forType: .png), png.count <= ClipboardData.imageLimit, fits(NSBitmapImageRep(data: png)) {
-            return (png, "image.png")
-        }
-        guard let tiff = pasteboard.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff), fits(rep),
-              let png = rep.representation(using: .png, properties: [:]), png.count <= ClipboardData.imageLimit else { return nil }
-        return (png, "image.png")
-    }
-
-    private static func fits(_ rep: NSBitmapImageRep?) -> Bool {
-        guard let rep, rep.pixelsWide > 0, rep.pixelsHigh > 0 else { return false }
-        return rep.pixelsWide <= 16_384 && rep.pixelsHigh <= 16_384 && rep.pixelsWide * rep.pixelsHigh <= 40_000_000
     }
 
     /// The listener the phone connects to for images and remote media.
@@ -906,7 +968,6 @@ final class PhoneConnection {
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()
                 pasteboard.setString(text, forType: .string)
-                self.lastChangeCount = pasteboard.changeCount
                 PasteboardWrites.record(pasteboard.changeCount)
                 self.onRemoteMedia?(.text(text))
                 return
@@ -963,7 +1024,6 @@ final class PhoneConnection {
         default: nil
         }
         if let type { pasteboard.setData(data, forType: type) }
-        lastChangeCount = pasteboard.changeCount
         PasteboardWrites.record(pasteboard.changeCount)
         if report { onImage?(data, name) }
     }
@@ -978,7 +1038,6 @@ final class PhoneConnection {
                 pasteboard.clearContents()
                 pasteboard.setString(clip.text, forType: .string)
                 if let html = clip.html { pasteboard.setString(html, forType: .html) }
-                lastChangeCount = pasteboard.changeCount
                 PasteboardWrites.record(pasteboard.changeCount)
                 Log.clipboard.info("Received \(clip.type, privacy: .public) clip, \(clip.text.count, privacy: .public) chars")
                 onClip?(clip)

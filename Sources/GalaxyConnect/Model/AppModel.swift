@@ -167,7 +167,6 @@ final class AppModel {
     var devices: [Device] = []
     /// Clipboard history across all devices, this Mac included. Newest first.
     private(set) var recentClips: [ClipItem] = []
-    @ObservationIgnored private var pasteboardTimer: Timer?
     @ObservationIgnored private var seenChangeCount = NSPasteboard.general.changeCount
     var page: Page = .devices
     /// Link state of every phone and tablet; they are all connected at once.
@@ -723,17 +722,62 @@ final class AppModel {
         if let saved { apply(saved) }
         applyFind()
         // Renew keys and the device list in the background.
-        guard let address = MacBluetooth.address() else { return }
-        let signOuts = self.signOuts
         do {
-            let fresh = try await samsung.refresh(bluetoothAddress: address)
-            guard signOuts == self.signOuts else { return discardRefresh() }
-            await Task.detached(priority: .utility) { try? ProfileStore.save(fresh) }.value
-            guard signOuts == self.signOuts else { return discardRefresh() }
-            if fresh != profile { apply(fresh) }
+            _ = try await renewProfile()
         } catch {
-            guard signOuts == self.signOuts else { return discardRefresh() }
             if profile == nil { accountError = String(describing: error) }
+        }
+        scheduleKeyRenewal()
+    }
+
+    /// Downloads the account key and the device list again. False if it could not ask or the user signed out meanwhile.
+    private func renewProfile() async throws -> Bool {
+        guard let address = MacBluetooth.address() else { return false }
+        let signOuts = self.signOuts
+        let fresh: AccountProfile
+        do {
+            fresh = try await samsung.refresh(bluetoothAddress: address)
+        } catch {
+            guard signOuts == self.signOuts else { discardRefresh(); return false }
+            throw error
+        }
+        guard signOuts == self.signOuts else { discardRefresh(); return false }
+        await Task.detached(priority: .utility) { try? ProfileStore.save(fresh) }.value
+        guard signOuts == self.signOuts else { discardRefresh(); return false }
+        if let profile, fresh.sameDevices(as: profile) {
+            self.profile = fresh
+            connections.values.forEach { $0.renew(fresh) }
+        } else {
+            apply(fresh)
+        }
+        return true
+    }
+
+    @ObservationIgnored private var keyRenewal: Task<Void, Never>?
+
+    /// Renews the account key each time it expires, for as long as the app is open.
+    private func scheduleKeyRenewal() {
+        keyRenewal?.cancel()
+        keyRenewal = Task { [weak self] in
+            var failures = 0
+            while !Task.isCancelled, let expiresAt = self?.profile?.expiresAt {
+                let wait = KeyRenewal.wait(expiresAt: expiresAt, failures: failures)
+                if wait > 0 {
+                    // At most an hour at a time: the Mac's clock may be changed meanwhile.
+                    try? await Task.sleep(for: .seconds(min(wait, 3_600)))
+                    if wait > 3_600 { continue }
+                }
+                guard !Task.isCancelled, let self else { return }
+                do {
+                    guard try await self.renewProfile() else { failures += 1; continue }
+                    Log.account.notice("Account key expired and renewed")
+                    failures = 0
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    failures += 1
+                    Log.account.error("Renewing the account key failed (\(failures, privacy: .public)): \(LoggableError.describe(error), privacy: .public)")
+                }
+            }
         }
     }
 
@@ -748,7 +792,7 @@ final class AppModel {
     /// Bumped by `signOut()`, so a refresh that was in flight does not bring the account back.
     @ObservationIgnored private var signOuts = 0
 
-    /// The user signed out while `restore()` was renewing keys: the refresh may have saved
+    /// The user signed out while `renewProfile()` was renewing keys: the refresh may have saved
     /// credentials and a profile again. Remove them, unless the user has signed in again since.
     private func discardRefresh() {
         guard account == .signedOut else { return }
@@ -796,6 +840,7 @@ final class AppModel {
                 try ProfileStore.save(profile)
                 account = .signedIn(login: (try? await samsung.signedInLogin()) ?? "")
                 apply(profile)
+                scheduleKeyRenewal()
                 applyFind()
             } catch is CancellationError {
                 Log.account.info("Sign-in cancelled")
@@ -816,6 +861,8 @@ final class AppModel {
     func signOut() {
         guard !isDemo else { return signOutDemo() }
         signOuts += 1
+        keyRenewal?.cancel()
+        keyRenewal = nil
         // Calls belong to the account: hang up and remove this Mac from the line
         // (the lease it holds still carries its own tokens, so this works after the Keychain is cleared).
         callsController.cancel()
@@ -1058,24 +1105,15 @@ final class AppModel {
     /// Adds what is copied on this Mac to the history. Writes made by the devices are
     /// already there, and concealed items (password managers) are never recorded.
     private func watchPasteboard() {
-        pasteboardTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkMacCopy() }
+        MacClipboard.shared.accepts = { count in
+            !PasteboardWrites.contains(count) && UserDefaults.standard.object(forKey: Prefs.clipboard) as? Bool ?? true
         }
-    }
-
-    private func checkMacCopy() {
-        let pasteboard = NSPasteboard.general
-        guard pasteboard.changeCount != seenChangeCount else { return }
-        seenChangeCount = pasteboard.changeCount
-        guard !PasteboardWrites.contains(pasteboard.changeCount),
-              UserDefaults.standard.object(forKey: Prefs.clipboard) as? Bool ?? true else { return }
-        let types = pasteboard.types ?? []
-        guard !types.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")),
-              !types.contains(NSPasteboard.PasteboardType("org.nspasteboard.TransientType")) else { return }
-        if let text = pasteboard.string(forType: .string), !text.isEmpty {
-            remember(ClipItem(content: .text(text, html: pasteboard.string(forType: .html)), source: nil))
-        } else if let (data, name) = PhoneConnection.pasteboardImage(pasteboard) {
-            remember(ClipItem(content: .image(data, name: name), source: nil))
+        MacClipboard.shared.add(self) { [weak self] content, count in
+            guard let self, count != self.seenChangeCount else { return }
+            switch content {
+            case .text(let text, let html): self.remember(ClipItem(content: .text(text, html: html), source: nil))
+            case .image(let data, let name): self.remember(ClipItem(content: .image(data, name: name), source: nil))
+            }
         }
     }
 

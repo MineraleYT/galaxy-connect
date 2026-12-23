@@ -48,6 +48,44 @@ public struct ReconnectBackoff: Sendable {
     }
 }
 
+/// Waits between attempts to register again, cut short when the network comes back: the pauses grew because
+/// there was nothing to connect to, so they start over.
+@MainActor public final class ReconnectPacer {
+    private var backoff: ReconnectBackoff
+    private var sleeper: Task<Void, Never>?
+    /// The network came back and no attempt has started since.
+    private var returned = false
+
+    public init(backoff: ReconnectBackoff = ReconnectBackoff()) { self.backoff = backoff }
+
+    /// The registration was lost after being up for `uptime` seconds.
+    public func connectionLost(after uptime: TimeInterval) {
+        backoff.connectionLost(after: uptime)
+        returned = false
+    }
+
+    /// The Mac has a network again, or another one. During an attempt, which may be stuck on the old
+    /// network, it counts for the wait that follows.
+    public func networkReturned() {
+        returned = true
+        sleeper?.cancel()
+    }
+
+    /// Returns when it is time for the next attempt, or when the task is cancelled. `announce` gets each wait.
+    public func wait(announce: (TimeInterval) -> Void = { _ in }) async {
+        repeat {
+            if returned { backoff = ReconnectBackoff(initial: backoff.initial, maximum: backoff.maximum, stableUptime: backoff.stableUptime) }
+            returned = false
+            let delay = backoff.nextDelay()
+            announce(delay)
+            let sleeper = Task { _ = try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            self.sleeper = sleeper
+            await withTaskCancellationHandler { await sleeper.value } onCancel: { sleeper.cancel() }
+            self.sleeper = nil
+        } while returned && !Task.isCancelled
+    }
+}
+
 /// Foreground SIP registration of this Mac's own CMC device identity over one persistent connection.
 /// Owns connect, unregister-then-register (as the stock client does), expiry refresh, CRLF keepalive and
 /// clean unregister. All traffic goes through `SIPDispatcher`, so server requests are never swallowed.

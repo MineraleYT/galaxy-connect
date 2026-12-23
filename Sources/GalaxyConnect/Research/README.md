@@ -52,9 +52,34 @@ DistributedNotificationCenter.default().postNotificationName(
 
 Read the app's own logs with `/usr/bin/log` (in zsh, plain `log` is a shell builtin):
 `/usr/bin/log stream --info --predicate 'subsystem == "io.github.mineraleyt.galaxyconnect"'`.
+How long each reconnection took, and what was heard meanwhile, stays in the system log of every build:
+`/usr/bin/log show --last 1d --predicate 'subsystem == "io.github.mineraleyt.galaxyconnect" AND category == "link"'`
+prints `Bluetooth link ready: scan …, connect …, channel …, handshake …, down for …` and `Scan …` lines. In these,
+`our device: adverts=0` means the phone was silent or out of range; adverts without `account`, `noHint` or `noPSM`
+mean we heard it but could not use what it sent.
 Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 
 ## Findings (One UI 8, MCFDs on Galaxy S26 Ultra and Tab S9)
+
+### Bluetooth channel (PSM) and reconnecting
+
+- The phone moves to a new L2CAP PSM when its Bluetooth is turned off and on (0xa0, 0xa3, 0xa6, 0xa8 in a row).
+  Its old advertisement can still be heard for a while; opening the old PSM fails with `CBErrorDomain` 0.
+- After a loss of signal the PSM stays the same. In four tests the first advertisement was heard 6 to 22 s after
+  the loss, and the link was ready 0.7 to 1.9 s after that.
+- Bluetooth turned on (Tab S9, One UI 9): MCFDs starts advertising, then 5 s later stops and starts it again, each
+  time with a new random address. A Mac that began connecting to the first address gets no answer, and did
+  not hear the second one until it gave up (then after 0.4 s).
+
+### Copy event in the context
+
+- The phone puts its latest copy (sequence and kind) in the context of its commands
+  and advertisements for about 3 minutes, then leaves it out (measured once: gone
+  after 182 to 191 s, still there after 172 s).
+- It survives Bluetooth being turned off and on. A copy made while Bluetooth is off is in the
+  first command context after linking, 0.1 s later.
+- The first command after linking can have no context at all.
+- So after a longer absence the phone does not say whether it copied something.
 
 ### Handlers the device registers
 

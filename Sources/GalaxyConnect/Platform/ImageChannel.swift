@@ -21,7 +21,7 @@ final class ImageChannel {
     /// A remote media channel ended: nil when every file arrived, else why it failed.
     var onMediaEnd: ((String?) -> Void)?
 
-    private let profile: AccountProfile
+    var profile: AccountProfile
     private var listener: NWListener?
     private var pending: [String: (purpose: Purpose, expires: Date)] = [:]
     private var connections: [ObjectIdentifier: ImageConnection] = [:]
@@ -197,7 +197,7 @@ private final class ImageConnection {
                 if let data, !data.isEmpty {
                     self.reader.append(data)
                     do {
-                        while let frame = try self.reader.next() { try self.handle(frame) }
+                        while !self.finished, let frame = try self.reader.next() { try self.handle(frame) }
                     } catch {
                         self.fail(error)
                         return
