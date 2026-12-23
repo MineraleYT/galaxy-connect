@@ -150,6 +150,8 @@ public struct ClipboardEngine: Sendable {
     public static let inlineLimit = 20_480
     /// A remote event arriving this soon after a local copy is our own echo.
     static let echoWindow: TimeInterval = 2
+    /// Advertisements were seen up to 8 s behind the commands.
+    static let advertisementLag: TimeInterval = 10
 
     public let local: BluetoothAddress
     public private(set) var localSequence: UInt8
@@ -239,6 +241,19 @@ public struct ClipboardEngine: Sendable {
         publishedAt = now
         pendingRemote = []
         return [.send(.clipboard, Command(id: ClipCommand.announce, kind: .event))]
+    }
+
+    /// Whether the phone copied something while the link was down, judging by the first contexts it sends once
+    /// linked again. Nil when this one does not tell. Ask before handing the context to `handle` or `observed`.
+    public func hasNewCopy(in context: Data, fromAdvertisement: Bool, linkedFor: TimeInterval) -> Bool? {
+        guard !context.isEmpty, let event = try? ClipContext.event(in: context), event.sequence != 0 else {
+            // No copy in it. That says something only of a phone that never showed one: another may have
+            // restarted, or left it out.
+            return !context.isEmpty && !fromAdvertisement && handled.isEmpty ? false : nil
+        }
+        if !handled.contains(event.sequence) { return true }
+        // An advertisement can still carry the copy before the latest one for a few seconds.
+        return !fromAdvertisement || linkedFor >= Self.advertisementLag ? false : nil
     }
 
     /// Answer to `prepareImageSession`.
