@@ -65,6 +65,11 @@ final class PhoneConnection {
     private var heardSinceStatusRequest = false
     private static let statusTimeout: Duration = .seconds(15)
     private var retryTask: Task<Void, Never>?
+    /// Handed from each transport to the next: when to connect again, and to which device.
+    private var linkMemory = BLETransport.Memory()
+    /// Why the last link ended stays on screen for a moment, while the search already goes on.
+    private var reasonTask: Task<Void, Never>?
+    private static let reasonShown: Duration = .seconds(5)
     /// Bounds the time from the BLE connect to an authenticated session: CoreBluetooth
     /// connects never time out, so a phone gone mid-connect would block the link forever.
     private var linkWatchdog: Task<Void, Never>?
@@ -181,6 +186,7 @@ final class PhoneConnection {
         running = false
         retryTask?.cancel()
         retryTask = nil
+        hideReason()
         teardown()
         transport?.close()
         transport = nil
@@ -190,7 +196,7 @@ final class PhoneConnection {
 
     private func open() {
         guard running, let fingerprint = profile.accountFingerprint else { return }
-        let transport = BLETransport(fingerprint: fingerprint, target: target)
+        let transport = BLETransport(fingerprint: fingerprint, target: target, memory: linkMemory)
         transport.onEvent = { [weak self, weak transport] event in
             MainActor.assumeIsolated {
                 guard let self, let transport, transport === self.transport else { return }
@@ -198,15 +204,40 @@ final class PhoneConnection {
             }
         }
         self.transport = transport
-        onState?(.searching(String(localized: "Cerco il telefono…")))
+        showSearching()
         transport.start()
+    }
+
+    private func showSearching() {
+        guard reasonTask == nil else { return }
+        onState?(.searching(String(localized: "Cerco il telefono…")))
+    }
+
+    private func hideReason() {
+        reasonTask?.cancel()
+        reasonTask = nil
+    }
+
+    private func show(reason: String) {
+        hideReason()
+        onState?(.waiting(reason))
+        reasonTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.reasonShown)
+            guard !Task.isCancelled, let self else { return }
+            self.reasonTask = nil
+            self.showSearching()
+        }
     }
 
     private func handle(_ event: BLETransport.Event) {
         switch event {
         case .state(let text):
+            hideReason()
             onState?(.searching(text))
+        case .scanning:
+            showSearching()
         case .connecting:
+            hideReason()
             onState?(.searching(String(localized: "Telefono trovato, mi collego…")))
             linkWatchdog?.cancel()
             linkWatchdog = Task { [weak self, weak transport = self.transport] in
@@ -242,14 +273,17 @@ final class PhoneConnection {
         case .unavailable(let reason):
             // No retries: the transport waits for Bluetooth to become usable and goes on by itself.
             teardown()
+            hideReason()
             onState?(.waiting(reason))
         case .closed(let reason):
             teardown()
+            if let transport { linkMemory = transport.memory }
             transport = nil
             guard running else { return }
-            onState?(.waiting(reason))
+            show(reason: reason)
+            // Listen again at once. When to connect is up to `ConnectBackoff`. In a task, because
+            // the link can close in the middle of handling what arrived on it.
             retryTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(5))
                 guard !Task.isCancelled else { return }
                 self?.open()
             }
@@ -263,7 +297,9 @@ final class PhoneConnection {
             let (confirmation, result) = try initiator.finish(packet)
             Log.link.info("Handshake complete")
             transport?.send(confirmation.framed)
-            transport?.authenticated()
+            // A failed write closes the link and tears everything down before returning.
+            guard let transport else { return }
+            transport.authenticated()
             self.initiator = nil
             linkWatchdog?.cancel()
             linkWatchdog = nil
@@ -363,7 +399,14 @@ final class PhoneConnection {
         if packet.handler == CommandPacket.Handler.clipboard.rawValue, command.id == 1, command.kind == Command.Kind.request.rawValue {
             Log.clipboard.info("Phone requested the Mac clip (GET_CLIP)")
         }
-        let outputs = try engine.handle(handler: packet.handler, command: command, context: packet.extendedContext)
+        let outputs: [ClipboardEngine.Output]
+        do {
+            outputs = try engine.handle(handler: packet.handler, command: command, context: packet.extendedContext)
+        } catch {
+            // The packet itself was authentic: a clip we can't read (e.g. too large) is no reason to drop the link.
+            Log.clipboard.error("Clipboard command \(command.id, privacy: .public) ignored: \(LoggableError.describe(error), privacy: .public)")
+            return
+        }
         perform(clipboardEnabled ? outputs : outputs.filter { if case .send(.communication, _) = $0 { return true }; return false }, via: route)
     }
 
@@ -801,6 +844,7 @@ final class PhoneConnection {
     private func prepareImageSession(sequence: UInt8, via route: Route) {
         Task { [weak self] in
             guard let self else { return }
+            let transport = self.transport
             var ready = readyWifi != nil
             if !ready {
                 do {
@@ -820,14 +864,16 @@ final class PhoneConnection {
                             pending.resume(returning: false)
                         }
                     }
-                    // Give the phone time to open its Wi-Fi command link.
-                    for _ in 0..<150 where readyWifi == nil { try await Task.sleep(for: .milliseconds(100)) }
+                    // Give the phone time to open its Wi-Fi command link. If it refused, it opens none.
+                    for _ in 0..<150 where accepted && readyWifi == nil { try await Task.sleep(for: .milliseconds(100)) }
                     ready = accepted
                     Log.clipboard.info("Image session: feature \(accepted ? "ok" : "refused", privacy: .public), wifi link \(self.readyWifi == nil ? "missing" : "up", privacy: .public)")
                 } catch {
                     Log.clipboard.error("Image session failed: \(LoggableError.describe(error), privacy: .public)")
                 }
             }
+            // The answer belongs to the link the question came on, not to one opened since.
+            guard session != nil, transport === self.transport else { return }
             perform(engine.imageSession(sequence: sequence, ready: ready), via: route)
         }
     }

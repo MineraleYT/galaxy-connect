@@ -197,7 +197,7 @@ private final class ImageConnection {
                 if let data, !data.isEmpty {
                     self.reader.append(data)
                     do {
-                        while let frame = try self.reader.next() { try self.handle(frame) }
+                        while !self.finished, let frame = try self.reader.next() { try self.handle(frame) }
                     } catch {
                         self.fail(error)
                         return
