@@ -68,6 +68,8 @@ final class BLETransport: NSObject {
     private var connectedAt: ContinuousClock.Instant?
     private var openedAt: ContinuousClock.Instant?
     private var statsTimer: Timer?
+    /// Gives up on a device that does not answer.
+    private var connectTimer: Timer?
     /// While access is denied: watches the authorization, which may not reach the delegate.
     private var accessTimer: Timer?
 
@@ -129,6 +131,8 @@ final class BLETransport: NSObject {
         closed = true
         statsTimer?.invalidate()
         statsTimer = nil
+        connectTimer?.invalidate()
+        connectTimer = nil
         accessTimer?.invalidate()
         accessTimer = nil
         Log.link.notice("BLE closed: \(reason, privacy: .public)")
@@ -273,10 +277,17 @@ extension BLETransport: CBCentralManagerDelegate {
         peripheral.delegate = self
         onEvent?(.connecting)
         central.connect(peripheral)
+        guard let timeout = memory.backoff.connectTimeout else { return }
+        connectTimer = Timer.scheduledTimer(withTimeInterval: timeout / .seconds(1), repeats: false) { [weak self] _ in
+            guard let self, self.connectedAt == nil else { return }
+            Log.link.notice("The device did not answer, looking for it again")
+            self.close(String(localized: "Il telefono non ha completato il collegamento in tempo."))
+        }
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         Log.link.info("BLE connected, opening L2CAP")
+        connectTimer?.invalidate()
         connectedAt = .now
         memory.backoff.started(psm: psm)
         peripheral.openL2CAPChannel(psm)

@@ -84,4 +84,22 @@ import Testing
         // A made-up PSM in every advertisement still can't remove the pause.
         #expect(attempts(in: 600, refusing: true) { UInt16(0x80 + $0) } <= 200)
     }
+
+    /// A tablet just back changes its address: an attempt gives up early, the one after it is patient.
+    @Test func givesUpEarlyUnlessTheLastAttemptWentUnanswered() {
+        var backoff = ConnectBackoff()
+        #expect(backoff.connectTimeout == .seconds(4))
+        backoff.started(psm: 0x91)
+        backoff.ended(now: at(4))
+        #expect(backoff.connectTimeout == nil)
+        #expect(backoff.allows(psm: 0x91, now: at(5)))
+        // The device answered: even after a short link it may be back with another address.
+        backoff.authenticated(now: at(6))
+        backoff.ended(now: at(16))
+        #expect(backoff.connectTimeout == .seconds(4))
+        // So did a refusal: the channel was old, the address was not.
+        backoff.refused()
+        backoff.ended(now: at(30))
+        #expect(backoff.connectTimeout == .seconds(4))
+    }
 }
