@@ -135,10 +135,11 @@ for base in [16, 32, 128, 256, 512] {
     writePNG(render(size: base * 2), to: iconset.appendingPathComponent("icon_\(base)x\(base)@2x.png"))
 }
 writePNG(render(size: 1024), to: resources.appendingPathComponent("AppIcon.png"))
+writePNG(render(size: 256), to: resources.appendingPathComponent("AppIcon-256.png")) // the Linux AppImage's icon
 let iconutil = Process()
 iconutil.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
 iconutil.arguments = ["-c", "icns", iconset.path, "-o", resources.appendingPathComponent("AppIcon.icns").path]
 try! iconutil.run()
 iconutil.waitUntilExit()
 try? FileManager.default.removeItem(at: iconset)
-print(iconutil.terminationStatus == 0 ? "Wrote Resources/AppIcon.icns and Resources/AppIcon.png" : "iconutil failed")
+print(iconutil.terminationStatus == 0 ? "Wrote Resources/AppIcon.icns, AppIcon.png and AppIcon-256.png" : "iconutil failed")
