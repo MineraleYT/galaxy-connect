@@ -47,6 +47,9 @@ public enum Advertisement {
             return psm == 0 ? nil : psm
         }
 
+        /// Whether the frame says which device it is from (see `matches`).
+        public var hasAddressHint: Bool { fields.contains { $0.type == FieldType.additionalInfo.rawValue } }
+
         /// The address hint carries the last 2 (phones) or 3 (PCs) bytes of the
         /// Bluetooth address, after one leading byte.
         public func matches(_ address: BluetoothAddress) -> Bool {

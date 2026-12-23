@@ -52,9 +52,21 @@ DistributedNotificationCenter.default().postNotificationName(
 
 Read the app's own logs with `/usr/bin/log` (in zsh, plain `log` is a shell builtin):
 `/usr/bin/log stream --info --predicate 'subsystem == "io.github.mineraleyt.galaxyconnect"'`.
+How long each reconnection took, and what was heard meanwhile, stays in the system log of every build:
+`/usr/bin/log show --last 1d --predicate 'subsystem == "io.github.mineraleyt.galaxyconnect" AND category == "link"'`
+prints `Bluetooth link ready: scan …, connect …, channel …, handshake …, down for …` and `Scan …` lines. In these,
+`our device: adverts=0` means the phone was silent or out of range; adverts without `account`, `noHint` or `noPSM`
+mean we heard it but could not use what it sent.
 Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 
 ## Findings (One UI 8, MCFDs on Galaxy S26 Ultra and Tab S9)
+
+### Bluetooth channel (PSM) and reconnecting
+
+- The phone moves to a new L2CAP PSM when its Bluetooth is turned off and on (0xa0, 0xa3, 0xa6, 0xa8 in a row).
+  Its old advertisement can still be heard for a while; opening the old PSM fails with `CBErrorDomain` 0.
+- After a loss of signal the PSM stays the same. In four tests the first advertisement was heard 6 to 22 s after
+  the loss, and the link was ready 0.7 to 1.9 s after that.
 
 ### Handlers the device registers
 

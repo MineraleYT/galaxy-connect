@@ -88,7 +88,7 @@ final class FramedSocket {
             if let data, !data.isEmpty {
                 self.reader.append(data)
                 do {
-                    while let frame = try self.reader.next() { self.onFrame?(frame) }
+                    while !self.closed, let frame = try self.reader.next() { self.onFrame?(frame) }
                 } catch {
                     self.close(String(localized: "Dati non validi."))
                     return
