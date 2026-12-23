@@ -54,6 +54,26 @@ import Testing
         #expect(out == [.send(.clipboard, Command(id: 1, kind: .response, payload: Data([engine.localSequence, 4, engine.localSequence])))])
     }
 
+    /// Linked again after a copy on the Mac: it is sent only if it is certainly later than the phone's latest.
+    @Test func copyMadeWhileThePhoneWasAway() throws {
+        var engine = ClipboardEngine(local: mac)
+        _ = try engine.handle(handler: 100, command: Command(id: 9, kind: .response), context: phoneContext(sequence: 7, kind: 1), now: t0)
+        func decide(_ context: Data, age: TimeInterval = 5, adv: Bool = false, linked: TimeInterval = 0) -> ClipboardEngine.OfflineCopy? {
+            engine.offlineCopy(madeAgo: age, context: context, fromAdvertisement: adv, linkedFor: linked)
+        }
+        let old = phoneContext(sequence: 7, kind: 1), new = phoneContext(sequence: 8, kind: 4)
+        #expect(decide(old) == .send && decide(old, age: 3_600) == .send)
+        #expect(decide(new) == .phoneCopied && decide(new, adv: true) == .phoneCopied)
+        // The phone stops showing a copy after about 3 minutes: seen on a real one.
+        let none = ClipContext.make(local: phone, event: nil, contextSequence: 5)
+        #expect(decide(none) == .send)
+        #expect(decide(none, age: 170) == .tooOld)
+        // Advertisements lag, so at first only a new copy in one counts.
+        #expect(decide(old, adv: true) == nil && decide(none, adv: true) == nil)
+        #expect(decide(old, adv: true, linked: 10) == .send && decide(none, adv: true, linked: 10) == .send)
+        #expect(decide(Data()) == nil)
+    }
+
     /// With clipboard sharing off the phone's Wi-Fi offer must still get an answer. `PhoneConnection`
     /// used to keep only `.send(.communication, _)`, which dropped it.
     @Test func wifiOfferIsNotClipboardSharing() throws {

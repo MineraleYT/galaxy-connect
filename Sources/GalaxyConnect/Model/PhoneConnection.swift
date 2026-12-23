@@ -82,6 +82,9 @@ final class PhoneConnection {
     private var featureReplyToken = 0
     private var featureWaiterTokens: [UInt8: Int] = [:]
     private var uploads: [ObjectIdentifier: UploadConnection] = [:]
+    /// The latest thing copied on this Mac while the link was down, and the pasteboard change it was.
+    private var offlineCopy: (content: MacClipboard.Content, changeCount: Int, madeAt: ContinuousClock.Instant)?
+    private var linkedAt = ContinuousClock.now
     private var running = false
 
     /// The phone's network as seen in its Wi-Fi offers, used to bridge routed LANs.
@@ -186,6 +189,8 @@ final class PhoneConnection {
         retryTask = nil
         hideReason()
         teardown()
+        MacClipboard.shared.remove(self)
+        offlineCopy = nil
         transport?.close()
         transport = nil
     }
@@ -266,6 +271,7 @@ final class PhoneConnection {
             research.observe(advertisement: context)
             #endif
             guard clipboardEnabled else { return }
+            settleOfflineCopy(context: context, fromAdvertisement: true)
             // Ask on Bluetooth, where the event came from: a Wi-Fi link may be dead without us knowing yet.
             perform((try? engine.observed(advertisement: context)) ?? [], via: .bluetooth)
         case .unavailable(let reason):
@@ -319,6 +325,7 @@ final class PhoneConnection {
         }
         if DebugLog.verbose { Log.link.info("RX[\(self.logTag, privacy: .public)/\(routeName, privacy: .public)] handler \(packet.handler, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)") }
         heardSinceStatusRequest = true
+        settleOfflineCopy(context: packet.extendedContext, fromAdvertisement: false)
 
         if packet.handler == CommandPacket.Handler.communication.rawValue, command.id == 1 || command.id == 2,
            command.kind == Command.Kind.request.rawValue, let offer = WifiOffer.parse(command.payload) {
@@ -611,7 +618,9 @@ final class PhoneConnection {
         statusTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.requestStatus() }
         }
-        MacClipboard.shared.add(self) { [weak self] content, _ in self?.announce(content) }
+        linkedAt = .now
+        // From the first link on, also while it is down: see `offlineCopy`.
+        MacClipboard.shared.add(self) { [weak self] content, count in self?.copied(content, changeCount: count) }
         // The phone drops a Bluetooth peer it has not heard from for 25 s
         // ("onDeviceLost"), and with it our place in its "My devices" panel.
         // Keep-alives (command 3) do not refresh it; a ping (command 9) goes
@@ -650,7 +659,6 @@ final class PhoneConnection {
         let waiters = featureWaiters
         featureWaiters = [:]
         waiters.values.forEach { $0.resume(returning: .refused(String(localized: "connessione chiusa"))) }
-        MacClipboard.shared.remove(self)
         keepAliveTimer?.invalidate()
         keepAliveTimer = nil
         statusTimer?.invalidate()
@@ -892,6 +900,34 @@ final class PhoneConnection {
     // MARK: Clipboard
 
     /// Something was copied on this Mac.
+    private func copied(_ content: MacClipboard.Content, changeCount: Int) {
+        guard session != nil else {
+            offlineCopy = (content, changeCount, .now)
+            return
+        }
+        offlineCopy = nil
+        announce(content)
+    }
+
+    /// Linked again after something was copied on this Mac: announces it now, unless the phone also copied
+    /// something, which must not be replaced. Waits until what the phone sends tells.
+    private func settleOfflineCopy(context: Data, fromAdvertisement: Bool) {
+        guard let copy = offlineCopy, session != nil,
+              let decision = engine.offlineCopy(madeAgo: copy.madeAt.duration(to: .now) / .seconds(1), context: context,
+                                                fromAdvertisement: fromAdvertisement,
+                                                linkedFor: linkedAt.duration(to: .now) / .seconds(1)) else { return }
+        offlineCopy = nil
+        // Cleared or replaced since, for example by another device or a password manager.
+        let current = NSPasteboard.general.changeCount == copy.changeCount
+        let outcome = switch decision {
+        case .phoneCopied: "not sent, the device copied something too"
+        case .tooOld: "not sent, too old to tell whether the device copied something later"
+        case .send: current ? "announcing it" : "not sent, no longer on the clipboard"
+        }
+        Log.clipboard.info("Copy made while \(self.logTag, privacy: .public) was away: \(outcome, privacy: .public)")
+        if decision == .send, current { announce(copy.content) }
+    }
+
     private func announce(_ content: MacClipboard.Content) {
         guard clipboardEnabled, session != nil else { return }
         switch content {

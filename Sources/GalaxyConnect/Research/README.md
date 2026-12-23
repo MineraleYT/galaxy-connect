@@ -68,6 +68,16 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 - After a loss of signal the PSM stays the same. In four tests the first advertisement was heard 6 to 22 s after
   the loss, and the link was ready 0.7 to 1.9 s after that.
 
+### Copy event in the context
+
+- The phone puts its latest copy (sequence and kind) in the context of its commands
+  and advertisements for about 3 minutes, then leaves it out (measured once: gone
+  after 182 to 191 s, still there after 172 s).
+- It survives Bluetooth being turned off and on. A copy made while Bluetooth is off is in the
+  first command context after linking, 0.1 s later.
+- The first command after linking can have no context at all.
+- So after a longer absence the phone does not say whether it copied something.
+
 ### Handlers the device registers
 
 | # | Name | Status |
