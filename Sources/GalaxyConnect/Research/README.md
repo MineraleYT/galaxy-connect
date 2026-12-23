@@ -67,6 +67,9 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
   Its old advertisement can still be heard for a while; opening the old PSM fails with `CBErrorDomain` 0.
 - After a loss of signal the PSM stays the same. In four tests the first advertisement was heard 6 to 22 s after
   the loss, and the link was ready 0.7 to 1.9 s after that.
+- Bluetooth turned on (Tab S9, One UI 9): MCFDs starts advertising, then 5 s later stops and starts it again, each
+  time with a new random address. A Mac that began connecting to the first address gets no answer, and did
+  not hear the second one until it gave up (then after 0.4 s).
 
 ### Handlers the device registers
 

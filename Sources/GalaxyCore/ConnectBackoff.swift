@@ -23,7 +23,12 @@ public struct ConnectBackoff: Sendable {
     /// An authenticated link that lasted this long worked: its end is not a failure.
     static let stable: Duration = .seconds(30)
 
+    /// How long an attempt may take to connect; normally it takes 1 to 2 s.
+    static let connect: Duration = .seconds(4)
+
     private var failures = 0
+    /// The latest attempt ended without an answer.
+    private var unanswered = false
     private var endedAt: ContinuousClock.Instant?
     private var wait: Duration = .zero
     /// The PSM of the latest attempt.
@@ -41,6 +46,12 @@ public struct ConnectBackoff: Sendable {
         return elapsed >= wait
     }
 
+    /// How long to wait for the device to answer; nil: as long as the whole link may take.
+    ///
+    /// A device just back changes its Bluetooth address within seconds, and macOS keeps trying the old one. Giving up
+    /// early once lets it be heard again. After that be patient: it may just be far away.
+    public var connectTimeout: Duration? { unanswered ? nil : Self.connect }
+
     /// Connecting to `psm`. Call it again if the phone changes it before the channel opens.
     public mutating func started(psm: UInt16) { lastPSM = psm }
 
@@ -52,6 +63,7 @@ public struct ConnectBackoff: Sendable {
     /// The attempt, or the link it became, is over.
     public mutating func ended(now: ContinuousClock.Instant = .now) {
         let worked = authenticatedAt.map { $0.duration(to: now) >= Self.stable } ?? false
+        unanswered = authenticatedAt == nil && !wasRefused
         let waits = wasRefused ? Self.afterRefusal : Self.afterFailure
         authenticatedAt = nil
         wasRefused = false
