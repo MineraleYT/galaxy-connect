@@ -89,6 +89,37 @@ import Testing
         #expect(jitter.depth == 1)
     }
 
+    /// Eight frames late together after a stall must not leave the call 200 ms behind for good.
+    @Test func delayLeftByAStallIsWonBack() {
+        var jitter = JitterBuffer(capacity: 10, prefill: 3)
+        var sent: UInt16 = 0
+        func push(_ n: Int) { for _ in 0..<n { jitter.push(sequence: sent, frame: [Int16(sent)], ssrc: 1); sent += 1 } }
+        push(3)
+        for _ in 0..<50 { push(1); _ = jitter.pop() }
+        let normal = jitter.depth
+        #expect(jitter.skipped == 0)
+        for _ in 0..<8 { _ = jitter.pop() }   // nothing arrives
+        push(8)
+        for _ in 0..<800 { push(1); _ = jitter.pop() }
+        #expect(jitter.depth <= normal + 1)
+        #expect(jitter.lost == 0)
+    }
+
+    /// The frame skipped to catch up fades into the next one instead of being cut.
+    @Test func skippedFrameDoesNotClick() {
+        var jitter = JitterBuffer(capacity: 10, prefill: 3)
+        var sent = 0, out: [Int16] = []
+        func push() {
+            // A continuous ramp, too loud to be skipped as quiet.
+            jitter.push(sequence: UInt16(sent), frame: (0..<320).map { Int16(1_000 + (sent * 320 + $0) / 8) }, ssrc: 1)
+            sent += 1
+        }
+        for _ in 0..<8 { push() }
+        for _ in 0..<120 { push(); out += jitter.pop().frame ?? [] }
+        #expect(jitter.skipped == 1)
+        #expect(zip(out, out.dropFirst()).allSatisfy { abs(Int($0) - Int($1)) <= 2 })
+    }
+
     /// Plays `count` frames from `start` through the buffer and returns what came out.
     func play(_ jitter: inout JitterBuffer, from start: UInt16, count: Int, ssrc: UInt32) -> [[Int16]] {
         var out: [[Int16]] = []
