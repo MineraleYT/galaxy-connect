@@ -140,6 +140,15 @@ import Testing
 
 #if canImport(CallingMediaC) && canImport(Darwin)
 @Suite struct CallingSessionTests {
+    /// Keeps a minute of what was played. `MemoryAudio` keeps one second, like the app: on a slow CI runner
+    /// the silence that follows a tone overwrites it before the test gets to look.
+    private final class RecordedAudio: CallAudioIO, @unchecked Sendable {
+        let capture = PCMRing(capacity: 16_000)
+        let playback = PCMRing(capacity: 16_000 * 60)
+        func start() throws {}
+        func stop() {}
+    }
+
     func tone(frame: Int) -> [Int16] {
         (0..<320).map { Int16(8000 * sin(2 * Double.pi * 440 * Double($0 + frame * 320) / 16000)) }
     }
@@ -154,7 +163,7 @@ import Testing
         let keyA = SDP.randomKey(), keyB = SDP.randomKey()
         let socketA = try UDPSocket(queue: DispatchQueue(label: "a.socket"), bindAddress: "127.0.0.1")
         let socketB = try UDPSocket(queue: DispatchQueue(label: "b.socket"), bindAddress: "127.0.0.1")
-        let audioA = MemoryAudio(), audioB = MemoryAudio()
+        let audioA = MemoryAudio(), audioB = RecordedAudio()
         let a = try CallMediaSession(plan: plan(remotePort: socketB.port, out: keyA, in: keyB), socket: socketA,
                                      audio: audioA, queue: DispatchQueue(label: "a"))
         let b = try CallMediaSession(plan: plan(remotePort: socketA.port, out: keyB, in: keyA), socket: socketB,
@@ -166,17 +175,18 @@ import Testing
         // would see sending off and clear the capture buffer, tone and all, on a slow machine.
         _ = a.snapshot()
         for frame in 0..<40 { audioA.capture.write(tone(frame: frame)) } // 800 ms, capacity is 1 s
-        try await Task.sleep(for: .milliseconds(1_200))
+        // The tone is 40 packets. Wait for them rather than a fixed time: a slow runner sends fewer per second.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while b.snapshot().received < 60, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
         a.stop()
         b.stop()
 
         #expect(a.snapshot().sent > 20)
         let stats = b.snapshot()
         #expect(stats.received > 20 && stats.rejected == 0 && stats.decodeErrors == 0)
-        let played = audioB.playback.read(16_000)
-        #expect(played.count >= 320 * 10)
-        let energy = played.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(max(played.count, 1))
-        #expect(energy > 1_000_000) // a tone at amplitude 8000 has mean square 32M; silence would be ~0
+        // A tone at amplitude 8000 is above 1000 for 92% of its samples; silence never is.
+        let loud = audioB.playback.read(audioB.playback.capacity).count { abs(Int($0)) > 1_000 }
+        #expect(loud > 320 * 10)
     }
 
     @Test func packetsWithTheWrongKeyAreRejected() async throws {
