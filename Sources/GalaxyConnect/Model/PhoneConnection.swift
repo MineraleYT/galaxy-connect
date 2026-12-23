@@ -55,7 +55,6 @@ final class PhoneConnection {
     private var session: CommandSession?
     private var engine: ClipboardEngine
     private let resources = PhoneConnection.makeResources()
-    private var pasteboardTimer: Timer?
     private var keepAliveTimer: Timer?
     private var statusTimer: Timer?
     /// Waits for the answer to the latest status request.
@@ -83,7 +82,6 @@ final class PhoneConnection {
     private var featureReplyToken = 0
     private var featureWaiterTokens: [UInt8: Int] = [:]
     private var uploads: [ObjectIdentifier: UploadConnection] = [:]
-    private var lastChangeCount = NSPasteboard.general.changeCount
     private var running = false
 
     /// The phone's network as seen in its Wi-Fi offers, used to bridge routed LANs.
@@ -407,7 +405,7 @@ final class PhoneConnection {
             Log.clipboard.error("Clipboard command \(command.id, privacy: .public) ignored: \(LoggableError.describe(error), privacy: .public)")
             return
         }
-        perform(clipboardEnabled ? outputs : outputs.filter { if case .send(.communication, _) = $0 { return true }; return false }, via: route)
+        perform(clipboardEnabled ? outputs : outputs.filter { !$0.isClipboard }, via: route)
     }
 
     // MARK: Sending
@@ -613,22 +611,17 @@ final class PhoneConnection {
         statusTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.requestStatus() }
         }
-        lastChangeCount = NSPasteboard.general.changeCount
-        pasteboardTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkPasteboard() }
-        }
+        MacClipboard.shared.add(self) { [weak self] content, _ in self?.announce(content) }
         // The phone drops a Bluetooth peer it has not heard from for 25 s
         // ("onDeviceLost"), and with it our place in its "My devices" panel.
         // Keep-alives (command 3) do not refresh it; a ping (command 9) goes
         // through the normal path and updates our context.
-        keepAliveTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, var session = self.session,
-                      let data = try? session.frame(handler: .communication, command: Command(id: 9, kind: .request),
-                                                    extendedContext: self.engine.nextContext()) else { return }
-                self.session = session
-                self.transport?.send(data)
-            }
+        keepAliveTimer = .repeatingInMenus(every: 10) { [weak self] in
+            guard let self, var session = self.session,
+                  let data = try? session.frame(handler: .communication, command: Command(id: 9, kind: .request),
+                                                extendedContext: self.engine.nextContext()) else { return }
+            self.session = session
+            self.transport?.send(data)
         }
     }
 
@@ -657,8 +650,7 @@ final class PhoneConnection {
         let waiters = featureWaiters
         featureWaiters = [:]
         waiters.values.forEach { $0.resume(returning: .refused(String(localized: "connessione chiusa"))) }
-        pasteboardTimer?.invalidate()
-        pasteboardTimer = nil
+        MacClipboard.shared.remove(self)
         keepAliveTimer?.invalidate()
         keepAliveTimer = nil
         statusTimer?.invalidate()
@@ -899,43 +891,19 @@ final class PhoneConnection {
 
     // MARK: Clipboard
 
-    private func checkPasteboard() {
-        let pasteboard = NSPasteboard.general
-        guard pasteboard.changeCount != lastChangeCount else { return }
-        lastChangeCount = pasteboard.changeCount
-        // Something a device sent us (through any connection): don't echo it to the others.
-        guard !PasteboardWrites.contains(pasteboard.changeCount) else { return }
-        let types = pasteboard.types ?? []
-        guard clipboardEnabled, session != nil,
-              // Skip concealed or transient items (password managers mark them).
-              !types.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")),
-              !types.contains(NSPasteboard.PasteboardType("org.nspasteboard.TransientType")) else { return }
-        if let text = pasteboard.string(forType: .string), !text.isEmpty {
+    /// Something was copied on this Mac.
+    private func announce(_ content: MacClipboard.Content) {
+        guard clipboardEnabled, session != nil else { return }
+        switch content {
+        case .text(let text, let html):
             guard text.utf8.count <= 900_000 else { return }
-            let html = pasteboard.string(forType: .html).flatMap { $0.isEmpty || $0.utf8.count > 900_000 ? nil : $0 }
+            let html = html.flatMap { $0.isEmpty || $0.utf8.count > 900_000 ? nil : $0 }
             perform((try? engine.copied(text: text, html: html)) ?? [], via: nil)
-        } else if imagesEnabled, let (data, name) = Self.pasteboardImage(pasteboard) {
+        case .image(let data, let name):
+            guard imagesEnabled else { return }
             Log.clipboard.info("Announcing Mac image, \(data.count, privacy: .public) bytes")
             perform((try? engine.copied(image: data, fileName: name)) ?? [], via: nil)
         }
-    }
-
-    /// PNG or JPEG bytes of the copied image (TIFF screenshots become PNG), within 40 megapixels.
-    static func pasteboardImage(_ pasteboard: NSPasteboard) -> (Data, String)? {
-        if let jpeg = pasteboard.data(forType: NSPasteboard.PasteboardType("public.jpeg")), jpeg.count <= ClipboardData.imageLimit {
-            return (jpeg, "image.jpg")
-        }
-        if let png = pasteboard.data(forType: .png), png.count <= ClipboardData.imageLimit, fits(NSBitmapImageRep(data: png)) {
-            return (png, "image.png")
-        }
-        guard let tiff = pasteboard.data(forType: .tiff), let rep = NSBitmapImageRep(data: tiff), fits(rep),
-              let png = rep.representation(using: .png, properties: [:]), png.count <= ClipboardData.imageLimit else { return nil }
-        return (png, "image.png")
-    }
-
-    private static func fits(_ rep: NSBitmapImageRep?) -> Bool {
-        guard let rep, rep.pixelsWide > 0, rep.pixelsHigh > 0 else { return false }
-        return rep.pixelsWide <= 16_384 && rep.pixelsHigh <= 16_384 && rep.pixelsWide * rep.pixelsHigh <= 40_000_000
     }
 
     /// The listener the phone connects to for images and remote media.
@@ -952,7 +920,6 @@ final class PhoneConnection {
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()
                 pasteboard.setString(text, forType: .string)
-                self.lastChangeCount = pasteboard.changeCount
                 PasteboardWrites.record(pasteboard.changeCount)
                 self.onRemoteMedia?(.text(text))
                 return
@@ -1009,7 +976,6 @@ final class PhoneConnection {
         default: nil
         }
         if let type { pasteboard.setData(data, forType: type) }
-        lastChangeCount = pasteboard.changeCount
         PasteboardWrites.record(pasteboard.changeCount)
         if report { onImage?(data, name) }
     }
@@ -1024,7 +990,6 @@ final class PhoneConnection {
                 pasteboard.clearContents()
                 pasteboard.setString(clip.text, forType: .string)
                 if let html = clip.html { pasteboard.setString(html, forType: .html) }
-                lastChangeCount = pasteboard.changeCount
                 PasteboardWrites.record(pasteboard.changeCount)
                 Log.clipboard.info("Received \(clip.type, privacy: .public) clip, \(clip.text.count, privacy: .public) chars")
                 onClip?(clip)

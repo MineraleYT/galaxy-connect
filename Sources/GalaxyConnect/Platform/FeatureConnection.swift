@@ -172,9 +172,7 @@ final class StorageShareController {
                     guard let self, self.owns(connection) else { return }
                     self.send(StorageShareSession.start)
                     self.keepAlive?.invalidate()
-                    self.keepAlive = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-                        MainActor.assumeIsolated { self?.send(StorageShareSession.keepAlive) }
-                    }
+                    self.keepAlive = .repeatingInMenus(every: 10) { [weak self] in self?.send(StorageShareSession.keepAlive) }
                 }
                 connection.onData = { [weak self, weak connection] data in
                     guard let self, self.owns(connection) else { return }

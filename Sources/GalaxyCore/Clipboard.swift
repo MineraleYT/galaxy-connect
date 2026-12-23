@@ -137,6 +137,14 @@ public struct ClipboardEngine: Sendable {
         /// The phone opened a data channel request for our image: connect to it and upload `data`.
         /// Reply to the request with `WifiOffer.reply` (handler 100, command 2, response).
         case uploadChannel(channel: String, endpoints: [WifiOffer.Endpoint], sequence: UInt8, data: Data)
+
+        /// Whether this is part of clipboard sharing, or keeps the link working without it.
+        public var isClipboard: Bool {
+            switch self {
+            case .send(.communication, _), .handoverOffer: false
+            default: true
+            }
+        }
     }
 
     public static let inlineLimit = 20_480
@@ -191,13 +199,27 @@ public struct ClipboardEngine: Sendable {
             return []
         }
         lastRemoteText = nil
-        let clip = ClipText(text: text, html: html, source: local, millis: Int64(now.timeIntervalSince1970 * 1000))
-        let compressed = try Gzip.compress(JSONEncoder().encode(clip))
+        let (kind, compressed) = try Self.metadata(text: text, html: html, source: local, millis: Int64(now.timeIntervalSince1970 * 1000))
         localSequence = localSequence >= 254 ? 1 : localSequence + 1
-        localClip = (localSequence, html == nil ? 1 : 2, compressed)
+        localClip = (localSequence, kind, compressed)
+        // Up to 32 MB that nothing will ask for again.
+        localImage = nil
         publishedAt = now
         pendingRemote = []
         return [.send(.clipboard, Command(id: ClipCommand.announce, kind: .event))]
+    }
+
+    /// The clip to serve. Browsers copy far more HTML than text: when the two together are over
+    /// `inlineLimit` the phone would get nothing, so the text goes alone if that fits.
+    private static func metadata(text: String, html: String?, source: BluetoothAddress, millis: Int64) throws -> (kind: UInt8, compressed: Data) {
+        func compress(_ html: String?) throws -> Data {
+            try Gzip.compress(JSONEncoder().encode(ClipText(text: text, html: html, source: source, millis: millis)))
+        }
+        guard let html else { return (1, try compress(nil)) }
+        let full = Result { try compress(html) }
+        if let data = try? full.get(), data.count < inlineLimit { return (2, data) }
+        if let plain = try? compress(nil), plain.count < inlineLimit { return (1, plain) }
+        return (2, try full.get())
     }
 
     /// The Mac copied an image (PNG, JPEG or HEIC bytes, `image.png|jpg|heic`).
@@ -339,6 +361,8 @@ public struct ClipboardEngine: Sendable {
             return []
         }
         suppressed = nil
+        // The phone has moved on: text it sent earlier is news to it if the Mac copies it again.
+        lastRemoteText = nil
         if event.kind == 4 {
             // Image: ask the phone to prepare its clipboard data session.
             waitingImage = event.sequence

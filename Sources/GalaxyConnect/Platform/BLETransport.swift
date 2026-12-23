@@ -158,7 +158,8 @@ final class BLETransport: NSObject {
             }
             if written < 0 { close(String(localized: "Scrittura Bluetooth non riuscita.")); return }
             if written == 0 { return }
-            outgoing.removeFirst(written)
+            // `removeFirst` only moves the start: the bytes already sent stay in memory until the storage goes.
+            if written == outgoing.count { outgoing = Data() } else { outgoing.removeFirst(written) }
         }
     }
 
