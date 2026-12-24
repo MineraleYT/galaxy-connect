@@ -24,17 +24,35 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
     /// The services each enrolled device declares, from its last POST or PUT.
     var services: [String: [String]] = [:]
     var rejectEnrollment = false
+    /// Answers with this status, or with no answer at all, whatever `method` asks of the devices.
+    var failing: (method: String, status: Int?)?
+    /// Each sign-in gives a token of its own, and these ones are no longer good.
+    var numbersTokens = false
+    var tokens = 0
+    var expiredTokens: Set<String> = []
+    /// Answers for the message store, by request.
+    var store: (@Sendable (URLRequest) -> (Int, Any))?
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!
         let route = (request.httpMethod ?? "GET") + " " + url.host! + url.path
         lock.withLock { log.append(route); requests.append(request) }
+        let failure = url.path.contains("/devices") ? lock.withLock { failing } : nil
+        if let failure, failure.method == request.httpMethod {
+            guard let status = failure.status else {
+                _ = respond(route, request) // done by Samsung, but the answer is lost
+                throw URLError(.timedOut)
+            }
+            return (Data("{}".utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
         let (status, object) = respond(route, request)
         return (try JSONSerialization.data(withJSONObject: object),
                 HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 
     func respond(_ route: String, _ request: URLRequest) -> (Int, Any) {
+        if let token = request.value(forHTTPHeaderField: "Access-Token"), expiredTokens.contains(token) { return (401, [:]) }
+        if request.url!.host == "nms.samsungmdec.com", let store { return store(request) }
         switch route {
         case "GET eu-auth2.samsungosp.com/auth/oauth2/v2/authorize":
             let query = request.url!.query!
@@ -43,7 +61,8 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
             return (200, ["code": "PHONECODE"])
         case "POST eu-auth2.samsungosp.com/auth/oauth2/token":
             #expect(String(decoding: request.httpBody!, as: UTF8.self).contains("code=PHONECODE"))
-            return (200, ["access_token": "PHONE", "expires_in": 3600])
+            let count = lock.withLock { tokens += 1; return tokens }
+            return (200, ["access_token": numbersTokens ? "PHONE\(count)" : "PHONE", "expires_in": 3600])
         case "GET acs.samsungmdec.com/1.0/users/user1/localacsaddress":
             return (200, ["local_acs_address": "acs-eu.samsungmdec.com"])
         case "GET acs-eu.samsungmdec.com/1.0/defaultentitlementserveraddress":
@@ -52,7 +71,8 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
             return (200, ["line": [["line_id": "LINE1", "device": phoneDevices()]]])
         case "GET acs-eu.samsungmdec.com/1.0/users/user1/lines/LINE1/deviceconfiguration":
             #expect(request.value(forHTTPHeaderField: "Auth-Device-Id") == "PRIMARY")
-            return (200, ["configurations": ["pcscf_address_list": ["ims1.example.invalid:5061", "ims2.example.invalid:5061"]]])
+            return (200, ["configurations": ["pcscf_address_list": ["ims1.example.invalid:5061", "ims2.example.invalid:5061"],
+                                            "nms_address": "nms.samsungmdec.com"]])
         case "POST \(entitlementHost)/1.0/users/user1/lines/LINE1/devices":
             if rejectEnrollment { return (200, ["response": ["result": false]]) }
             let body = try! JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]

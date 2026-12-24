@@ -246,7 +246,11 @@ final class AppModel {
     @ObservationIgnored private let samsung = SamsungAccount(http: URLSessionHTTPClient(), store: KeychainCredentialStore(),
                                                                        deviceName: { MacName.current })
     /// This Mac's one device on the phone line, for calls and texts.
-    @ObservationIgnored private lazy var cmcEnrollment = CMCEnrollment(account: samsung)
+    @ObservationIgnored private lazy var cmcEnrollment: CMCEnrollment = {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let journal = FileCallingJournal(url: support.appendingPathComponent("Galaxy Connect/cmc-pending-cleanup.json"))
+        return CMCEnrollment(account: samsung, journal: journal) { Log.calls.notice("\($0, privacy: .public)") }
+    }()
     @ObservationIgnored private(set) lazy var callsController: CallsController = {
         let controller = CallsController(account: samsung, enrollment: cmcEnrollment)
         controller.onShowCall = { [weak self] in
@@ -255,7 +259,14 @@ final class AppModel {
         }
         return controller
     }()
-    @ObservationIgnored private(set) lazy var textsController = TextsController(account: samsung, enrollment: cmcEnrollment)
+    @ObservationIgnored private(set) lazy var textsController: TextsController = {
+        let controller = TextsController(account: samsung, enrollment: cmcEnrollment)
+        controller.onShow = { [weak self] in
+            self?.page = .texts
+            NotificationCenter.default.post(name: .showMainWindow, object: nil)
+        }
+        return controller
+    }()
     @ObservationIgnored private let browser = SignInBrowser()
 
     // MARK: Samsung Find (Beta)
@@ -726,6 +737,9 @@ final class AppModel {
         account = .signedIn(login: login)
         if let saved { apply(saved) }
         applyFind()
+        // Calls and texts start turned off: a device the last run left on the line (quit or crashed with
+        // them on) would make the phone count on a Mac that is not listening.
+        cmcEnrollment.recoverLeftoverInBackground()
         // Renew keys and the device list in the background.
         do {
             _ = try await renewProfile()
@@ -847,6 +861,7 @@ final class AppModel {
                 apply(profile)
                 scheduleKeyRenewal()
                 applyFind()
+                cmcEnrollment.recoverLeftoverInBackground()
             } catch is CancellationError {
                 Log.account.info("Sign-in cancelled")
                 account = before

@@ -220,16 +220,19 @@ extension SamsungAccount {
     /// Enrolls this Mac's own `pc_` device for `services`, or updates the enrolled one (PUT) to exactly those.
     /// With `replacingLeftover` (the first enrollment of a run), an enrollment the journal records from an
     /// earlier run is removed first and made again. A journal lets a later run remove the device after a crash.
-    /// Only this Mac's own device id is ever added, changed or removed.
+    /// Only this Mac's own device id is ever added, changed or removed. With `onlyFor`, nothing happens
+    /// if another account signed in meanwhile.
     public func enrollDevice(for services: Set<CMCService>, journal: CallingJournal, replacingLeftover: Bool,
-                             status: Status = { _ in }) async throws -> CallingAccountContext {
+                             onlyFor user: String? = nil, status: Status = { _ in }) async throws -> CallingAccountContext {
         precondition(!services.isEmpty, "release the lease instead")
-        return try await enroll(services, journal: journal, replacingLeftover: replacingLeftover, status: status, forceRefresh: false)
+        return try await enroll(services, journal: journal, replacingLeftover: replacingLeftover, user: user, status: status,
+                                forceRefresh: false)
     }
 
-    private func enroll(_ services: Set<CMCService>, journal: CallingJournal, replacingLeftover: Bool, status: Status,
+    private func enroll(_ services: Set<CMCService>, journal: CallingJournal, replacingLeftover: Bool, user: String?, status: Status,
                         forceRefresh: Bool) async throws -> CallingAccountContext {
         let context = try await callingContext(status: status, forceRefresh: forceRefresh)
+        guard user == nil || user == context.userID else { throw GalaxyError.rejected("L'account Samsung è cambiato.") }
         do {
             var present = context.isEnrolled
             if replacingLeftover, let data = try journal.load(),
@@ -241,6 +244,9 @@ extension SamsungAccount {
                 present = false
             }
             let body = context.enrollment(deviceName: deviceName, services: services)
+            // Recorded before asking: if the app dies, or the answer is lost, the device may be there all the same.
+            let recorded = try journal.load() != nil
+            try journal.save(try journalEntry(context))
             if present {
                 status("Aggiorno la registrazione di questo Mac…")
                 do {
@@ -254,28 +260,57 @@ extension SamsungAccount {
             }
             if !present {
                 status("Registro questo Mac su Samsung…")
-                let added = try await json(context.devicesURL, body: body, headers: context.headers)
-                guard (added["response"] as? [String: Any])?["result"] as? Bool == true else {
-                    throw GalaxyError.rejected("Samsung non ha accettato la registrazione di questo Mac.")
+                do {
+                    let added = try await json(context.devicesURL, body: body, headers: context.headers)
+                    guard (added["response"] as? [String: Any])?["result"] as? Bool == true else {
+                        throw GalaxyError.rejected("Samsung non ha accettato la registrazione di questo Mac.")
+                    }
+                } catch {
+                    // Samsung said no: there is nothing to remove. A 5xx or no answer leaves that open.
+                    let refused = switch error {
+                    case GalaxyError.rejected: true
+                    case let error as SamsungHTTPError: (400..<500).contains(error.status)
+                    default: false
+                    }
+                    if refused, !recorded { try journal.delete() }
+                    throw error
                 }
             }
-            try journal.save(try journalEntry(context))
             return context
         } catch let error as SamsungHTTPError where !forceRefresh && CallingTokenPolicy.shouldRetryWithNewToken(status: error.status) {
             phoneToken = nil
-            return try await enroll(services, journal: journal, replacingLeftover: replacingLeftover, status: status, forceRefresh: true)
+            return try await enroll(services, journal: journal, replacingLeftover: replacingLeftover, user: user, status: status,
+                                    forceRefresh: true)
         }
     }
 
     /// Removes this Mac's own calling device. Throws, keeping the journal, if Samsung does not confirm it.
+    /// The context can be days old: if its token has expired, a new one is used while the account is still signed in.
     public func releaseCallingLease(_ context: CallingAccountContext, journal: CallingJournal) async throws {
+        do {
+            try await removeOwnDevice(context)
+        } catch let error as SamsungHTTPError where CallingTokenPolicy.shouldRetryWithNewToken(status: error.status) {
+            guard (try? store.load())?.userID == context.userID else { throw error }
+            forgetCallingToken(of: context)
+            let fresh = try await callingContext()
+            guard fresh.deviceID == context.deviceID else { throw error }
+            try await removeOwnDevice(fresh)
+        }
+        try journal.delete()
+    }
+
+    /// Drops the cached token if it is the one `context` was refused with; a newer one is kept.
+    func forgetCallingToken(of context: CallingAccountContext) {
+        if phoneToken?.access == context.headers["Access-Token"] { phoneToken = nil }
+    }
+
+    private func removeOwnDevice(_ context: CallingAccountContext) async throws {
         do {
             let removed = try await json(context.ownDeviceURL, headers: removeHeaders(context), method: "DELETE")
             guard removed.isEmpty || (removed["response"] as? [String: Any])?["result"] as? Bool == true else {
                 throw GalaxyError.rejected("Samsung non ha confermato la rimozione di questo Mac dalle chiamate.")
             }
         } catch let error as SamsungHTTPError where error.status == 404 {}
-        try journal.delete()
     }
 
     /// Removes an enrollment left by a run that never reached `releaseCallingLease`. Nothing happens

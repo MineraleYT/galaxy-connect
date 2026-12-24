@@ -96,7 +96,8 @@ public enum TextStore {
         ] as [String: Any]]
     }
 
-    /// Body of a search for messages changed since `date`, one page of up to 100.
+    /// Body of a search for messages since `date`, one page of up to 100. Whether a changed flag moves
+    /// that date is not known: see `TextSync`.
     public static func search(since date: Date, cursor: String? = nil) -> [String: Any] {
         var selection: [String: Any] = [
             "maxEntries": 100,
@@ -238,33 +239,72 @@ extension SamsungAccount {
 }
 #endif
 
+/// A text handed to the store for the phone to send.
+public struct SentText: Sendable {
+    /// The stored object's URL, when the answer gives it.
+    public let resourceURL: URL?
+    public let correlationTag: String
+    /// The device to use from now on: the one given, or the same with a new token.
+    public let device: TextDeviceContext
+}
+
 extension SamsungAccount {
-    /// Asks the phone to send `text` to `recipient`. Returns the stored object's URL.
+    /// Asks the phone to send `text` to `recipient`.
     public func sendText(_ text: String, to recipient: String, from line: String? = nil,
-                         in device: TextDeviceContext) async throws -> URL? {
-        guard let url = TextStore.objectsURL(server: device.server, lineID: device.calling.lineID) else {
-            throw GalaxyError.malformed("Linea non valida per i messaggi.")
+                         in device: TextDeviceContext) async throws -> SentText {
+        // One tag for both tries: a refused token means the first was not stored.
+        let tag = TextStore.newCorrelationTag(), date = now()
+        let (answer, device) = try await withToken(device) { device in
+            guard let url = TextStore.objectsURL(server: device.server, lineID: device.calling.lineID) else {
+                throw GalaxyError.malformed("Linea non valida per i messaggi.")
+            }
+            return try await json(url, body: TextStore.outgoing(text: text, to: recipient, from: line, deviceID: device.deviceID,
+                                                                date: date, correlationTag: tag), headers: device.headers)
         }
-        let body = TextStore.outgoing(text: text, to: recipient, from: line, deviceID: device.deviceID,
-                                      date: now(), correlationTag: TextStore.newCorrelationTag())
-        let answer = try await json(url, body: body, headers: device.headers)
-        return ((answer["reference"] as? [String: Any])?["resourceURL"] as? String).flatMap(URL.init(string:))
+        let url = ((answer["reference"] as? [String: Any])?["resourceURL"] as? String).flatMap(URL.init(string:))
+        return SentText(resourceURL: url, correlationTag: tag, device: device)
     }
 
-    /// Messages stored or changed since `date`, every page.
-    public func texts(since date: Date, in device: TextDeviceContext) async throws -> [TextMessage] {
-        guard let url = TextStore.searchURL(server: device.server, lineID: device.calling.lineID) else {
-            throw GalaxyError.malformed("Linea non valida per i messaggi.")
+    /// Messages since `date`, every page, and the device to use from now on.
+    public func texts(since date: Date, in device: TextDeviceContext) async throws -> (messages: [TextMessage], device: TextDeviceContext) {
+        try await withToken(device) { device in
+            guard let url = TextStore.searchURL(server: device.server, lineID: device.calling.lineID) else {
+                throw GalaxyError.malformed("Linea non valida per i messaggi.")
+            }
+            var messages: [TextMessage] = []
+            var cursor: String?
+            for _ in 0..<20 {
+                let answer = try await json(url, body: TextStore.search(since: date, cursor: cursor), headers: device.headers)
+                let page = TextStore.searchResult(answer)
+                messages += page.messages
+                guard let next = page.cursor, next != cursor else { break }
+                cursor = next
+            }
+            return messages
         }
-        var messages: [TextMessage] = []
-        var cursor: String?
-        for _ in 0..<20 {
-            let answer = try await json(url, body: TextStore.search(since: date, cursor: cursor), headers: device.headers)
-            let page = TextStore.searchResult(answer)
-            messages += page.messages
-            guard let next = page.cursor else { break }
-            cursor = next
+    }
+
+    /// Runs `request` with a valid token: a new one if the current is about to expire, or once if Samsung
+    /// refuses it (it can be revoked early).
+    private func withToken<T>(_ device: TextDeviceContext, _ request: (TextDeviceContext) async throws -> T)
+        async throws -> (T, TextDeviceContext) {
+        var device = device
+        if let cached = phoneToken, cached.access == device.calling.headers["Access-Token"], cached.expires <= now().addingTimeInterval(120) {
+            device = try await renewed(device)
         }
-        return messages
+        do {
+            return (try await request(device), device)
+        } catch let error as SamsungHTTPError where CallingTokenPolicy.shouldRetryWithNewToken(status: error.status) {
+            forgetCallingToken(of: device.calling)
+            device = try await renewed(device)
+            return (try await request(device), device)
+        }
+    }
+
+    private func renewed(_ device: TextDeviceContext) async throws -> TextDeviceContext {
+        let calling = try await callingContext()
+        guard calling.userID == device.calling.userID else { throw GalaxyError.rejected("L'account Samsung è cambiato.") }
+        guard let server = calling.nmsServer else { throw GalaxyError.rejected("Samsung non ha indicato un archivio messaggi per questa linea.") }
+        return TextDeviceContext(calling: calling, deviceID: device.deviceID, server: server)
     }
 }

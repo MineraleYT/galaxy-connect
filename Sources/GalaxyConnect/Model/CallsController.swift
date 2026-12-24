@@ -232,13 +232,17 @@ final class CallsController {
     }
 
     private func register(_ context: CallingAccountContext) async throws {
-        let account = self.account
+        let account = self.account, enrollment = self.enrollment
         let registrar = SIPRegistrar(context: context, wlanNodeID: Self.wifiNodeID(), connector: { [weak self] server in
                                          let transport = try await SIPTLSTransport.connect(server)
                                          await self?.opened(transport)
                                          return transport
                                      },
-                                     contextProvider: { try await account.callingContext() })
+                                     contextProvider: {
+                                         let fresh = try await account.callingContext()
+                                         await enrollment.adopt(fresh) // turning calls off later needs a valid token
+                                         return fresh
+                                     })
         registrar.onClosed = { [weak self] error in
             Task { @MainActor in
                 self?.connectionLost = true
@@ -583,7 +587,7 @@ final class CallsController {
             note(keepsDevice ? String(localized: "Fatto: le chiamate non arrivano più su questo Mac.")
                              : String(localized: "Fatto: nessun dispositivo è stato lasciato sul tuo account."))
         } catch {
-            note(String(localized: "Non sono riuscito a confermare la rimozione. Il Mac ritenterà alla prossima apertura."))
+            note(String(localized: "Non sono riuscito a confermare la rimozione. Il Mac riprova tra poco e alla prossima apertura."))
             Log.calls.error("Lease release failed: \(LoggableError.describe(error), privacy: .public)")
         }
     }

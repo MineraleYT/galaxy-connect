@@ -131,7 +131,8 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 
 ### Texts on other devices (CMC message sync, NMS)
 
-Not implemented. Observed on a Tab S9 (One UI 9, `MdecService` 9.1.00.15) as the
+Implemented in `GalaxyCore/TextMessages.swift` (requests), `TextInbox.swift` (conversations, what to
+read) and `CMCEnrollment.swift` (the device). Observed on a Tab S9 (One UI 9, `MdecService` 9.1.00.15) as the
 secondary device of an S26 Ultra: logcat (`[NMS2]` lines log every request and
 response body, tokens masked) and the decompiled `MdecService`.
 
@@ -148,8 +149,7 @@ text on other devices > Texts, on the phone) and its own switch is on
 sent on the tablet wait in its outbox, and they go out by themselves once the
 service comes up. The enrollment must declare it too: the tablet has
 `active_services ["message","msglogv2","callforking","calllogv2"]` and
-`cmc_service_type.message_sync.supported = true`; this Mac enrolls with
-`["callforking","calllogv2"]` and `message_sync` false (`CallingAccount.enrollment`).
+`cmc_service_type.message_sync.supported = true` (`CallingAccount.enrollment`).
 
 **Server.** `nms_address` in `configurations` of the `deviceconfiguration` answer
 (next to `pcscf_address_list`, which the Mac already reads), e.g.
@@ -237,8 +237,18 @@ own or polling `objects/operations/search`.
 phone carry `\Seen`. The tablet got no push for those flag changes, a search shows
 them.
 
-**Open.** Read state set from the secondary device; failed sends; MMS upload through
-`/nms/v1/contentstore/`; how long the store keeps objects.
+**What the Mac assumes** (written to be safe either way, not seen live):
+- `minDate` may compare the text's own date, not when the store last changed it. The phone can
+  also upload a text late. So each read goes back 10 minutes, up to an hour while a sent text is
+  still `\Pending`, and a whole day every 10 minutes (`TextSync`).
+- A refused token answers 401 or 403. Reads and sends then retry once with a new one, which is
+  also asked for 2 minutes before the known expiry.
+- An MMS comes from the same search with `multimedia-message`; the Mac shows that it is there,
+  with its text if `TextContent` has it.
+- `\Seen` on an incoming text means it was read on the phone: it stops being unread on the Mac.
+
+**Open.** Read state set from the secondary device (`bulkUpdate`?); how a failed send looks; the
+attributes of an MMS and its files (`/nms/v1/contentstore/`); how long the store keeps objects.
 
 ### Phone media control
 

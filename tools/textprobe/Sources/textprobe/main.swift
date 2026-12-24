@@ -78,19 +78,19 @@ do {
         print("Services: \(try await account.probeDeviceServices(suffix: own ? nil : suffix).map { "\($0)" } ?? "not enrolled")")
     case "send" where arguments.count >= 3:
         let device = try await account.enrollProbeDevice(suffix: suffix, deviceName: deviceName, services: [.texts], status: status)
-        let url = try await account.sendText(arguments[2...].joined(separator: " "), to: arguments[1], in: device)
-        print("Stored: \(url?.lastPathComponent ?? "no reference")")
+        let sent = try await account.sendText(arguments[2...].joined(separator: " "), to: arguments[1], in: device)
+        print("Stored: \(sent.resourceURL?.lastPathComponent ?? "no reference")")
     case "send-self" where arguments.count >= 2:
         // The line's own number: the recipient of the latest incoming text.
         let device = try await account.enrollProbeDevice(suffix: suffix, deviceName: deviceName, services: [.texts], status: status)
-        let recent = try await account.texts(since: Date().addingTimeInterval(-7 * 86400), in: device)
+        let recent = try await account.texts(since: Date().addingTimeInterval(-7 * 86400), in: device).messages
         guard let own = recent.filter({ $0.direction == .incoming }).max(by: { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) })?.to.first else {
             print("No incoming text to learn the line's number from.")
             exit(1)
         }
         print("Sending to the line's own number \(mask(own))")
-        let url = try await account.sendText(arguments[1...].joined(separator: " "), to: own, from: own, in: device)
-        print("Stored: \(url?.lastPathComponent ?? "no reference")")
+        let sent = try await account.sendText(arguments[1...].joined(separator: " "), to: own, from: own, in: device)
+        print("Stored: \(sent.resourceURL?.lastPathComponent ?? "no reference")")
     case "poll":
         let device = try await account.enrollProbeDevice(suffix: suffix, deviceName: deviceName, services: [.texts], status: status)
         let minutes = arguments.count > 1 ? Double(arguments[1]) ?? 10 : 10
@@ -98,7 +98,7 @@ do {
         var seen = Set<String>()
         while true {
             let started = Date()
-            for message in try await account.texts(since: since, in: device) {
+            for message in try await account.texts(since: since, in: device).messages {
                 let key = (message.resourceURL?.absoluteString ?? message.correlationTag) + message.flags.joined()
                 if seen.insert(key).inserted { show(message) }
             }

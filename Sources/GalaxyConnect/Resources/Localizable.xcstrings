@@ -51,6 +51,16 @@
         }
       }
     },
+    "%@ · Nessuna conferma dal telefono" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · No confirmation from the phone"
+          }
+        }
+      }
+    },
     "%@ · compilata dal codice sorgente" : {
       "localizations" : {
         "en" : {
@@ -3341,6 +3351,16 @@
         }
       }
     },
+    "MMS: aprilo sul telefono" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MMS: open it on the phone"
+          }
+        }
+      }
+    },
     "Mac spento o in stop" : {
       "localizations" : {
         "en" : {
@@ -3901,12 +3921,12 @@
         }
       }
     },
-    "Non sono riuscito a confermare la rimozione. Il Mac ritenterà alla prossima apertura." : {
+    "Non sono riuscito a confermare la rimozione. Il Mac riprova tra poco e alla prossima apertura." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn't confirm the removal. The Mac will try again next time it opens."
+            "value" : "I couldn't confirm the removal. The Mac tries again shortly and the next time it opens."
           }
         }
       }
@@ -4297,6 +4317,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This Mac doesn't support the Bluetooth features needed."
+          }
+        }
+      }
+    },
+    "Questo mittente usa un nome al posto del numero: non si può rispondere." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This sender uses a name instead of a number: you can't reply."
           }
         }
       }
