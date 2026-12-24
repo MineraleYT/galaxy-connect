@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The pages with something to look at (Messages, Calls): the content sits in one box that fills the page and keeps
+/// The pages with something to look at (Messages, Calls, Clipboard): the content sits in one box that fills the page and keeps
 /// its size, on or off; what sets it up is behind the gear, always in the same place. Pages that are only settings
 /// use `SettingsSection` and scroll whole.
 

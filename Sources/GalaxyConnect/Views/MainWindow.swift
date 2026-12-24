@@ -524,7 +524,7 @@ struct PageContainer: View {
 
 private extension Page {
     /// Whether the page has something to look at, in a box as tall as the window, and not only settings.
-    var fillsWindow: Bool { self == .calls || self == .texts }
+    var fillsWindow: Bool { self == .calls || self == .texts || self == .clipboard }
 }
 
 private struct PageContent: View {

@@ -262,50 +262,34 @@ struct ClipboardPage: View {
     @AppStorage(Prefs.clipboardHistory) private var history = 5
 
     var body: some View {
-        SettingsSection(title: "Condivisione") {
-            SettingsGroup {
-                SettingsToggleRow("Appunti condivisi", detail: "Copia sul telefono, incolla sul Mac. E viceversa.", isOn: $clipboard)
-                SettingsToggleRow("Includi immagini", detail: "Le immagini passano via Wi‑Fi e usano più batteria sul telefono.", isOn: $images)
-                    .disabled(!clipboard)
-                SettingsRow("Cronologia", detail: "Elementi mostrati qui sotto e nel menu della barra dei menu.") {
-                    Picker("Cronologia", selection: $history) {
-                        Text("Nessuno").tag(0)
-                        Text("3 elementi").tag(3)
-                        Text("5 elementi").tag(5)
-                        Text("10 elementi").tag(10)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .frame(width: 130)
+        ContentPage(title: "Appunti", settingsLabel: "Impostazioni degli appunti") {
+            SettingsToggleRow("Appunti condivisi", detail: "Copia sul telefono, incolla sul Mac. E viceversa.", isOn: $clipboard)
+            SettingsToggleRow("Includi immagini", detail: "Le immagini passano via Wi‑Fi e usano più batteria sul telefono.", isOn: $images)
+                .disabled(!clipboard)
+            SettingsRow("Cronologia", detail: "Elementi mostrati nella pagina e nel menu della barra dei menu.") {
+                Picker("Cronologia", selection: $history) {
+                    Text("Nessuno").tag(0)
+                    Text("3 elementi").tag(3)
+                    Text("5 elementi").tag(5)
+                    Text("10 elementi").tag(10)
                 }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(width: 130)
             }
-        }
-
-        if history > 0 {
-            let clips = Array(model.recentClips.prefix(history))
-            SettingsSection(title: "Cronologia") {
-                if clips.isEmpty {
-                    Text("Ancora niente: quello che copi sul Mac o sui tuoi dispositivi compare qui.")
-                        .font(.rowDetail)
-                        .foregroundStyle(Theme.mutedForeground)
-                        .padding(.horizontal, 12)
-                } else {
-                    SettingsGroup {
-                        TimelineView(.periodic(from: .now, by: 30)) { context in
-                            VStack(spacing: 0) {
-                                ForEach(Array(clips.enumerated()), id: \.element.id) { index, clip in
-                                    if index > 0 { Rectangle().fill(Theme.borderSoft).frame(height: 1) }
-                                    ClipHistoryRow(clip: clip, now: context.date)
-                                }
-                            }
-                        }
-                    }
-                }
-            } accessory: {
-                if !clips.isEmpty {
-                    Button("Svuota") { model.clearClipHistory() }
-                        .buttonStyle(OutlineButtonStyle())
-                }
+        } content: {
+            if !clipboard {
+                ContentOff(icon: "doc.on.clipboard", title: "Appunti condivisi", detail: "Copia sul telefono, incolla sul Mac. E viceversa.",
+                           isOn: $clipboard)
+            } else {
+                HistoryList(
+                    items: Array(model.recentClips.prefix(history)),
+                    emptyIcon: "doc.on.clipboard",
+                    emptyText: history > 0
+                        ? "Quello che copi sul Mac o sui tuoi dispositivi compare qui."
+                        : "La cronologia è spenta: scegli quanti elementi tenere nelle impostazioni degli appunti.",
+                    clear: model.clearClipHistory
+                ) { clip, now in ClipHistoryRow(clip: clip, now: now) }
             }
         }
     }
@@ -319,7 +303,7 @@ private struct ClipHistoryRow: View {
     let now: Date
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             preview
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: clip.title)
@@ -346,9 +330,9 @@ private struct ClipHistoryRow: View {
             .labelStyle(.iconOnly)
             .buttonStyle(OutlineButtonStyle(iconOnly: true))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(minHeight: 52)
+        .padding(.horizontal, ContentLayout.inset)
+        .padding(.vertical, 8)
+        .frame(minHeight: ContentLayout.bar)
         .textSelection(.enabled)
     }
 
@@ -390,12 +374,11 @@ private struct ClipHistoryRow: View {
             Image(nsImage: thumbnail)
                 .resizable()
                 .aspectRatio(contentMode: .fill)
-                .frame(width: 36, height: 36)
+                .frame(width: 28, height: 28)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.border))
         } else {
             IconTile(systemName: clip.isImage ? "photo" : "text.alignleft")
-                .frame(width: 36)
         }
     }
 }

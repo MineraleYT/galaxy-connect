@@ -471,16 +471,6 @@
         }
       }
     },
-    "Ancora niente: quello che copi sul Mac o sui tuoi dispositivi compare qui." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nothing yet: what you copy on the Mac or on your devices shows up here."
-          }
-        }
-      }
-    },
     "Annulla" : {
       "localizations" : {
         "en" : {
@@ -1511,16 +1501,6 @@
         }
       }
     },
-    "Condivisione" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sharing"
-          }
-        }
-      }
-    },
     "Condivisione archiviazione" : {
       "localizations" : {
         "en" : {
@@ -2021,12 +2001,12 @@
         }
       }
     },
-    "Elementi mostrati qui sotto e nel menu della barra dei menu." : {
+    "Elementi mostrati nella pagina e nel menu della barra dei menu." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Items shown below and in the menu bar menu."
+            "value" : "Items shown on the page and in the menu bar menu."
           }
         }
       }
@@ -2971,6 +2951,16 @@
         }
       }
     },
+    "Impostazioni degli appunti" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clipboard settings"
+          }
+        }
+      }
+    },
     "Impostazioni dei messaggi" : {
       "localizations" : {
         "en" : {
@@ -3297,6 +3287,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The downloaded disk image doesn't contain Galaxy Connect."
+          }
+        }
+      }
+    },
+    "La cronologia è spenta: scegli quanti elementi tenere nelle impostazioni degli appunti." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "History is off: choose how many items to keep in the clipboard settings."
           }
         }
       }
@@ -4437,6 +4437,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "When the phone rings, answer from here."
+          }
+        }
+      }
+    },
+    "Quello che copi sul Mac o sui tuoi dispositivi compare qui." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What you copy on the Mac or on your devices shows up here."
           }
         }
       }
