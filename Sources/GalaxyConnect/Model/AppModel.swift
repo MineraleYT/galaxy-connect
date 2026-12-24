@@ -877,6 +877,8 @@ final class AppModel {
         removeSavedAccount()
         profile = nil
         devices = []
+        // Or the panel left open would open again by itself at the next sign-in.
+        presentedDeviceID = nil
         recentClips = []
         account = .signedOut
         applyPhoneMedia()

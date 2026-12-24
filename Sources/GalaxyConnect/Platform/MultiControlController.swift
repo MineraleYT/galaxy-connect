@@ -495,8 +495,9 @@ final class MultiControlController {
         case .keyDown, .keyUp:
             let code = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
             let down = type == .keyDown
-            if code == 0x35, down, escapeTriple() { return true }
             let autorepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            // Holding Esc is one press: its repeats must not add up to three.
+            if code == 0x35, down, !autorepeat, escapeTriple() { return true }
             switch held.key(code, down: down, autorepeat: autorepeat) {
             case .phone:
                 guard let scan = ScanCodes.scanCode(forKeyCode: code) else { return true }

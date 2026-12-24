@@ -241,6 +241,8 @@ struct GeneralPage: View {
                 AppDelegate.applyDockPreference()
                 model.defaultDeviceID = nil
                 model.findEnabled = false
+                model.budsAutoSwitch = false
+                model.budsID = nil
                 for device in model.devices where model.phoneMediaOn(device) { model.setPhoneMedia(false, for: device) }
             }
         } message: {
