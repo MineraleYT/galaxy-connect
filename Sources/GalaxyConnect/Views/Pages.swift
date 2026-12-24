@@ -1002,10 +1002,6 @@ struct AboutPage: View {
                 }
                 SettingsToggleRow("Ricevi versioni beta", isOn: $updater.receiveBetas)
             }
-            Text("Galaxy Connect non è affiliato a Samsung. Galaxy è un marchio di Samsung Electronics.")
-                .font(.rowDetail)
-                .foregroundStyle(Theme.mutedForeground)
-                .padding(.horizontal, 12)
         } accessory: {
             Link(destination: URL(string: "https://github.com/MineraleYT/galaxy-connect")!) {
                 HStack(spacing: 5) {
@@ -1019,8 +1015,14 @@ struct AboutPage: View {
             .buttonStyle(OutlineButtonStyle())
         }
 
-        // Last: only needed when something goes wrong.
+        // After the rest: only needed when something goes wrong.
         DebugSection()
+
+        // At the bottom: it wraps when the log makes the page scroll, and would move what is below.
+        Text("Galaxy Connect non è affiliato a Samsung. Galaxy è un marchio di Samsung Electronics.")
+            .font(.rowDetail)
+            .foregroundStyle(Theme.mutedForeground)
+            .padding(.horizontal, 12)
     }
 }
 

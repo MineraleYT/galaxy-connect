@@ -320,6 +320,7 @@ struct HubHint: View {
 
     var body: some View {
         Text(verbatim: " ")
+            .accessibilityHidden(true)
             .frame(maxWidth: .infinity)
             .overlay(alignment: .bottom) {
                 Text(verbatim: text)

@@ -119,6 +119,7 @@ struct ContentOff: View {
                 .disabled(disabled)
             // Three lines, whatever it says: nothing moves when it comes, goes or changes.
             Text(verbatim: blankLines(3))
+                .accessibilityHidden(true)
                 .frame(maxWidth: .infinity)
                 .overlay(alignment: .top) {
                     if let progress {
