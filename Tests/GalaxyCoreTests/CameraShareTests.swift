@@ -65,8 +65,7 @@ import Testing
 
 @Suite struct RTSPTests {
     @Test func requestWire() {
-        let url = RTSPRequest.base(host: "192.168.1.20", port: 40123)
-        let setup = RTSPRequest(method: "SETUP", url: url + "trackID=1", cseq: 3, headers: [("Transport", "RTP/AVP;unicast;client_port=50000-50001")])
+        let setup = RTSPMessage.request("SETUP", "rtsp://192.168.1.20:40123/trackID=1", cseq: 3, headers: [("Transport", "RTP/AVP;unicast;client_port=50000-50001")])
         #expect(String(decoding: setup.encoded, as: UTF8.self) ==
                 "SETUP rtsp://192.168.1.20:40123/trackID=1 RTSP/1.0\r\nCSeq: 3\r\nUser-Agent: GalaxyConnect\r\nTransport: RTP/AVP;unicast;client_port=50000-50001\r\n\r\n")
     }

@@ -882,7 +882,7 @@ private struct TrayItem: View {
                 .foregroundStyle(.white.opacity(0.75))
         } else if let battery = device.battery {
             HStack(spacing: 3) {
-                Image(systemName: Self.batterySymbol(battery))
+                Image(systemName: BatteryLabel.symbol(for: battery))
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(battery <= 20 ? Color(red: 1, green: 0.42, blue: 0.4) : .white.opacity(0.85), .white.opacity(0.45))
                 Text("\(battery)%").monospacedDigit()
@@ -897,16 +897,6 @@ private struct TrayItem: View {
                 .foregroundStyle(.white.opacity(0.65))
                 .help(Device.autoHotspotHint)
                 .accessibilityLabel(Text(Device.autoHotspotHint))
-        }
-    }
-
-    private static func batterySymbol(_ percent: Int) -> String {
-        switch percent {
-        case ..<13: "battery.0percent"
-        case ..<38: "battery.25percent"
-        case ..<63: "battery.50percent"
-        case ..<88: "battery.75percent"
-        default: "battery.100percent"
         }
     }
 }
