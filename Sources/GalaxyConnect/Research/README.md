@@ -570,6 +570,9 @@ it). Keep the interface claimed for the whole session.
 - Only an explicit close of the interface counts towards the daemon's 11
   EINTRs (killing the app does not). After a restart Android's Second screen
   start re-binds the gadget, so a fresh session worked without a USB reset.
+- `adb reverse` forwards from a session over the adb fallback stay on the
+  tablet after it ends, and the channel then fails with "could not open port
+  7236 (status 12)". `SecondScreenController` removes them and tries again.
 
 **Implementation.** `GalaxyCore/USBTunnel.swift` (framing and session, no
 I/O, tested) and `Platform/USBTunnelLink.swift` (IOUSBHost pipes, local
