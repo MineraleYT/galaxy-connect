@@ -111,46 +111,6 @@
         }
       }
     },
-    "%lld righe" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld line"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld lines"
-                }
-              }
-            }
-          }
-        },
-        "it" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld riga"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld righe"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "%lld%%" : {
       "localizations" : {
         "en" : {
@@ -481,16 +441,6 @@
         }
       }
     },
-    "Ancora nessun messaggio." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No messages yet."
-          }
-        }
-      }
-    },
     "Annulla" : {
       "localizations" : {
         "en" : {
@@ -727,16 +677,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Turn On Multi Control"
-          }
-        }
-      }
-    },
-    "Attivata per questa esecuzione da GALAXY_CONNECT_DEBUG=1." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Turned on for this run by GALAXY_CONNECT_DEBUG=1."
           }
         }
       }
@@ -1711,12 +1651,32 @@
         }
       }
     },
+    "Copia il log censurato e incollalo su GitHub." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy the redacted log and paste it on GitHub."
+          }
+        }
+      }
+    },
     "Copia il numero" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copy the number"
+          }
+        }
+      }
+    },
+    "Copia log" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Log"
           }
         }
       }
@@ -1807,16 +1767,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Invalid data."
-          }
-        }
-      }
-    },
-    "Debug" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Debug"
           }
         }
       }
@@ -2037,16 +1987,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sign Out…"
-          }
-        }
-      }
-    },
-    "Esporta…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Export…"
           }
         }
       }
@@ -3421,16 +3361,6 @@
         }
       }
     },
-    "Livello" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Level"
-          }
-        }
-      }
-    },
     "MMS: aprilo sul telefono" : {
       "localizations" : {
         "en" : {
@@ -3521,16 +3451,6 @@
         }
       }
     },
-    "Modalità debug" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Debug mode"
-          }
-        }
-      }
-    },
     "Monto i file del telefono nel Finder…" : {
       "localizations" : {
         "en" : {
@@ -3577,16 +3497,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Show names from the phone's contacts"
-          }
-        }
-      }
-    },
-    "Mostra la diagnostica, mai password o appunti." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Shows diagnostics, never passwords or the clipboard."
           }
         }
       }
@@ -3767,16 +3677,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No Galaxy device is registered on this account."
-          }
-        }
-      }
-    },
-    "Nessun errore." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No errors."
           }
         }
       }
@@ -3997,6 +3897,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Can't read messages, trying again…"
+          }
+        }
+      }
+    },
+    "Non riesco a leggere il log." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The log can't be read."
           }
         }
       }
@@ -5051,6 +4961,26 @@
         }
       }
     },
+    "Segnala" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Report"
+          }
+        }
+      }
+    },
+    "Segnala un problema" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Report a problem"
+          }
+        }
+      }
+    },
     "Senza la posizione macOS non permette di cercare la rete del telefono." : {
       "localizations" : {
         "en" : {
@@ -5107,16 +5037,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Only while the Mac is on and Galaxy Connect is open."
-          }
-        }
-      }
-    },
-    "Solo errori" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Errors only"
           }
         }
       }
@@ -5457,16 +5377,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "All devices are connected."
-          }
-        }
-      }
-    },
-    "Tutto" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "All"
           }
         }
       }

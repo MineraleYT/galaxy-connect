@@ -204,8 +204,9 @@ unused ones), then translate the ones it lists. `--check` validates the catalog.
 
 ### Debugging
 
-Turn on **Debug mode** in About to see the app's log live, then copy or export it. To start
-with it on and the log printed in Terminal:
+**About > Copy Log** copies what the app logged since it was opened, for a bug report. Names,
+network addresses, accounts and IDs are replaced with labels such as `<ip-1>`. To see the log
+live in Terminal, without those replacements:
 
 ```sh
 GALAXY_CONNECT_DEBUG=1 "dist/Galaxy Connect.app/Contents/MacOS/GalaxyConnect"

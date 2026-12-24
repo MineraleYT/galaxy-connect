@@ -1,33 +1,27 @@
 import Foundation
 import OSLog
-import Observation
 
-/// Debug mode: shows the app's own diagnostics (the `Log` messages, info level
-/// and up) in Informazioni, and with GALAXY_CONNECT_DEBUG=1 also prints them on
-/// stderr so a run from Terminal shows everything live.
+/// The app's own diagnostics: the `Log` messages, info level and up, as macOS keeps them for this process.
+/// "Copia log" in Informazioni puts them on the clipboard (`BugReport`), and GALAXY_CONNECT_DEBUG=1 also prints
+/// them on stderr, so a run from Terminal shows everything live.
 ///
-/// The messages come from the unified log of this process (OSLogStore), so they
-/// are exactly what `log show` would print: anything not marked public, such as
-/// tokens or clipboard contents, is already redacted as <private>.
-@MainActor @Observable
+/// They come from the unified log (OSLogStore), so they are exactly what `log show` would print: anything not
+/// marked public, such as tokens or clipboard contents, is already redacted as <private>.
+@MainActor
 final class DebugLog {
     static let shared = DebugLog()
     nonisolated static let subsystem = "io.github.mineraleyt.galaxyconnect"
-    nonisolated static let environmentKey = "GALAXY_CONNECT_DEBUG"
-    /// Older lines are dropped past this many.
-    static let capacity = 3000
+    private static let environmentKey = "GALAXY_CONNECT_DEBUG"
 
-    struct Entry: Identifiable, Sendable {
-        let id: Int
+    struct Entry: Sendable {
         let date: Date
         let level: Level
         let category: String
         let message: String
     }
 
-    enum Level: Int, Sendable, Comparable {
+    enum Level: Sendable {
         case info, notice, error, fault
-        static func < (a: Level, b: Level) -> Bool { a.rawValue < b.rawValue }
 
         var label: String {
             switch self {
@@ -39,117 +33,55 @@ final class DebugLog {
         }
     }
 
-    private nonisolated static let environmentValue = ProcessInfo.processInfo.environment[environmentKey]?.lowercased() ?? ""
-    /// Turned on for this run by the environment (1); the switch in Informazioni can't turn it off.
-    nonisolated static let enabledByEnvironment = ["1", "true", "yes"].contains(environmentValue)
-    let fromEnvironment = DebugLog.enabledByEnvironment
+    private nonisolated let launchDate = Date().addingTimeInterval(-1)
+    private var printer: Task<Void, Never>?
 
-    /// Debug mode also logs every packet exchanged with phones and tablets and other chatty lines.
-    /// Read from any thread by the code that logs them.
-    nonisolated static var isOn: Bool { enabledByEnvironment || UserDefaults.standard.bool(forKey: Prefs.debugMode) }
-
-    var enabledInSettings = UserDefaults.standard.bool(forKey: Prefs.debugMode) {
-        didSet {
-            UserDefaults.standard.set(enabledInSettings, forKey: Prefs.debugMode)
-            if enabledInSettings { Log.app.notice("Modalità debug attivata dalle impostazioni") }
-            updatePolling()
-        }
-    }
-
-    var isEnabled: Bool { fromEnvironment || enabledInSettings }
-
-    private(set) var entries: [Entry] = []
-    private var nextID = 0
-    private var lastDate: Date
-    private var lastIDsAtDate: Set<String> = []
-    private var poller: Task<Void, Never>?
-    private let launchDate = Date()
-
-    private init() {
-        lastDate = launchDate.addingTimeInterval(-1)
-    }
-
-    /// Called at launch: records how the app started and begins collecting if debug mode is on.
+    /// Called at launch: records how the app started, and prints the log if asked to.
     func start() {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         let os = ProcessInfo.processInfo.operatingSystemVersionString
         Log.app.notice("Galaxy Connect \(version, privacy: .public) (\(AppArchitecture.current.logName, privacy: .public)) avviato su macOS \(os, privacy: .public)")
-        if fromEnvironment {
-            Log.app.notice("Modalità debug attivata da \(DebugLog.environmentKey, privacy: .public)=1")
-            FileHandle.standardError.write(Data("Galaxy Connect: modalità debug, i log seguono qui sotto.\n".utf8))
-        }
-        updatePolling()
+        let value = ProcessInfo.processInfo.environment[Self.environmentKey]?.lowercased() ?? ""
+        guard ["1", "true", "yes"].contains(value), printer == nil else { return }
+        FileHandle.standardError.write(Data("Galaxy Connect: i log seguono qui sotto.\n".utf8))
+        printer = Task.detached(priority: .utility) { [launchDate] in await Self.printAll(since: launchDate) }
     }
 
-    /// Hides the lines collected so far.
-    func clear() { entries.removeAll() }
-
-    /// All lines as plain text, for copying or saving.
-    func text(minimum: Level = .info) -> String {
-        entries.filter { $0.level >= minimum }.map(Self.format).joined(separator: "\n") + "\n"
+    /// Every line since the app was opened that macOS still has. Throws when the log can't be read.
+    nonisolated func lines() async throws -> [String] {
+        let since = launchDate
+        return try await Task.detached(priority: .userInitiated) { try Self.read(since: since).map(Self.format) }.value
     }
 
-    static func format(_ entry: Entry) -> String {
-        "\(timeFormat.string(from: entry.date)) \(entry.level.label) [\(entry.category)] \(entry.message)"
-    }
-
-    private static let timeFormat: DateFormatter = {
-        let format = DateFormatter()
-        format.dateFormat = "HH:mm:ss.SSS"
-        return format
-    }()
-
-    private func updatePolling() {
-        if isEnabled, poller == nil {
-            poller = Task { [weak self] in
-                while !Task.isCancelled {
-                    await self?.poll()
-                    try? await Task.sleep(for: .seconds(1))
-                }
+    private nonisolated static func printAll(since start: Date) async {
+        var since = start
+        /// Lines at exactly `since` were printed last time.
+        var printed: Set<String> = []
+        while !Task.isCancelled {
+            for entry in (try? read(since: since)) ?? [] {
+                let line = format(entry)
+                if entry.date == since, printed.contains(line) { continue }
+                if entry.date != since { since = entry.date; printed = [] }
+                printed.insert(line)
+                FileHandle.standardError.write(Data((line + "\n").utf8))
             }
-        } else if !isEnabled {
-            poller?.cancel()
-            poller = nil
+            try? await Task.sleep(for: .seconds(1))
         }
     }
 
-    private func poll() async {
-        let since = lastDate
-        let fresh = await Task.detached(priority: .utility) { Self.read(since: since) }.value
-        // Entries at exactly `since` were seen last time; skip those already shown.
-        let new = fresh.filter { !($0.date == since && lastIDsAtDate.contains(Self.key($0))) }
-        guard !new.isEmpty else { return }
-        if let last = new.last?.date {
-            if last != lastDate { lastIDsAtDate = [] }
-            lastDate = last
-            for item in new where item.date == last { lastIDsAtDate.insert(Self.key(item)) }
-        }
-        let echo = fromEnvironment
-        for item in new {
-            let entry = Entry(id: nextID, date: item.date, level: item.level, category: item.category, message: item.message)
-            nextID += 1
-            entries.append(entry)
-            if echo { FileHandle.standardError.write(Data((Self.format(entry) + "\n").utf8)) }
-        }
-        if entries.count > Self.capacity { entries.removeFirst(entries.count - Self.capacity) }
+    private nonisolated static func format(_ entry: Entry) -> String {
+        let time = entry.date.formatted(Date.VerbatimFormatStyle(
+            format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits).\(secondFraction: .fractional(3))",
+            locale: Locale(identifier: "en_US_POSIX"), timeZone: .current, calendar: Calendar(identifier: .gregorian)))
+        return "\(time) \(entry.level.label) [\(entry.category)] \(entry.message)"
     }
 
-    private struct Raw: Sendable {
-        let date: Date
-        let level: Level
-        let category: String
-        let message: String
-    }
-
-    private static func key(_ raw: Raw) -> String { "\(raw.category)|\(raw.message)" }
-
-    private nonisolated static func read(since: Date) -> [Raw] {
-        guard let store = try? OSLogStore(scope: .currentProcessIdentifier) else { return [] }
+    private nonisolated static func read(since: Date) throws -> [Entry] {
+        let store = try OSLogStore(scope: .currentProcessIdentifier)
         let position = store.position(date: since)
         let predicate = NSPredicate(format: "subsystem == %@", subsystem)
-        guard let found = try? store.getEntries(at: position, matching: predicate) else { return [] }
-        var out: [Raw] = []
-        for case let log as OSLogEntryLog in found where log.date >= since {
+        var out: [Entry] = []
+        for case let log as OSLogEntryLog in try store.getEntries(at: position, matching: predicate) where log.date >= since {
             let level: Level
             switch log.level {
             case .fault: level = .fault
@@ -157,7 +89,7 @@ final class DebugLog {
             case .notice: level = .notice
             default: level = .info
             }
-            out.append(Raw(date: log.date, level: level, category: log.category, message: log.composedMessage))
+            out.append(Entry(date: log.date, level: level, category: log.category, message: log.composedMessage))
         }
         return out
     }

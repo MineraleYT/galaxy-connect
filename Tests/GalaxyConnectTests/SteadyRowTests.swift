@@ -47,6 +47,12 @@ import Testing
         assertSteady("Buds", widths: Self.pageWidths, states: states) { BudsRow(name: "Galaxy Buds3 Pro", state: $0) {} }
     }
 
+    @Test func reportRow() {
+        assertSteady("Report", widths: Self.pageWidths, states: [ReportProblemRow.Status.idle, .copied, .failed]) {
+            ReportProblemRow(status: $0, form: URL(string: "https://github.com")!) {}
+        }
+    }
+
     @Test func featureRow() {
         let button = AnyView(Button("Apri") {}.buttonStyle(OutlineButtonStyle()))
         let faces: [FeatureRow.Face] = [.init(Text("Collegamento a \("Galaxy S25 Ultra")…")),

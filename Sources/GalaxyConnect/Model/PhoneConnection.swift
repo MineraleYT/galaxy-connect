@@ -346,7 +346,7 @@ final class PhoneConnection {
         case .wifi: routeName = "wifi"
         case .bluetooth: routeName = "ble"
         }
-        if DebugLog.isOn { Log.link.info("RX[\(self.logTag, privacy: .public)/\(routeName, privacy: .public)] handler \(packet.handler, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)") }
+        Log.link.info("RX[\(self.logTag, privacy: .public)/\(routeName, privacy: .public)] handler \(packet.handler, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)")
         heardSinceStatusRequest = true
         settleOfflineCopy(context: packet.extendedContext, fromAdvertisement: false)
 
@@ -453,7 +453,7 @@ final class PhoneConnection {
         case .some(.bluetooth): "ble"
         default: readyWifi != nil ? "wifi" : "ble"
         }
-        if DebugLog.isOn { Log.link.info("TX[\(self.logTag, privacy: .public)/\(via, privacy: .public)] handler \(handler.rawValue, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)") }
+        Log.link.info("TX[\(self.logTag, privacy: .public)/\(via, privacy: .public)] handler \(handler.rawValue, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)")
         switch route {
         case .some(.wifi(let link)) where link.ready:
             link.send(handler, command, context: context)

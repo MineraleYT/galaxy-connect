@@ -978,7 +978,10 @@ struct NoDeviceView: View {
 }
 
 struct AboutPage: View {
+    @Environment(AppModel.self) private var model
     @State private var updater = Updater.shared
+    @State private var logStatus = ReportProblemRow.Status.idle
+    @State private var copying: Task<Void, Never>?
 
     private var versionDetail: String {
         var text = updater.currentVersionString
@@ -1015,14 +1018,30 @@ struct AboutPage: View {
             .buttonStyle(OutlineButtonStyle())
         }
 
-        // After the rest: only needed when something goes wrong.
-        DebugSection()
+        SettingsGroup {
+            ReportProblemRow(status: logStatus, form: BugReport.form(model)) { copyLog() }
+        }
 
-        // At the bottom: it wraps when the log makes the page scroll, and would move what is below.
         Text("Galaxy Connect non è affiliato a Samsung. Galaxy è un marchio di Samsung Electronics.")
             .font(.rowDetail)
             .foregroundStyle(Theme.mutedForeground)
             .padding(.horizontal, 12)
+    }
+
+    /// "Copiato" goes back to "Copia log" by itself; another click starts again.
+    private func copyLog() {
+        copying?.cancel()
+        copying = Task {
+            do {
+                try await BugReport.copyLog(model)
+                guard !Task.isCancelled else { return }
+                logStatus = .copied
+                try await Task.sleep(for: .seconds(2))
+                logStatus = .idle
+            } catch where !Task.isCancelled {
+                logStatus = .failed
+            } catch {}
+        }
     }
 }
 
@@ -1107,128 +1126,34 @@ struct UpdateRow: View {
     }
 }
 
-/// Debug mode: a switch, and while it is on the app's log, live.
-private struct DebugSection: View {
-    @State private var debug = DebugLog.shared
+/// The log for a bug report, and the form to paste it in.
+struct ReportProblemRow: View {
+    enum Status { case idle, copied, failed }
+
+    let status: Status
+    let form: URL
+    let copy: () -> Void
 
     var body: some View {
-        SettingsSection(title: "Debug") {
-            SettingsGroup {
-                SettingsToggleRow("Modalità debug",
-                                  detail: debug.fromEnvironment
-                                    ? "Attivata per questa esecuzione da GALAXY_CONNECT_DEBUG=1."
-                                    : "Mostra la diagnostica, mai password o appunti.",
-                                  isOn: Binding(get: { debug.isEnabled }, set: { debug.enabledInSettings = $0 }),
-                                  disabled: debug.fromEnvironment)
-            }
-            if debug.isEnabled {
-                DebugLogView(debug: debug)
-            }
-        }
-    }
-}
-
-private struct DebugLogView: View {
-    let debug: DebugLog
-    @State private var errorsOnly = false
-
-    private var shown: [DebugLog.Entry] {
-        errorsOnly ? debug.entries.filter { $0.level >= .error } : debug.entries
-    }
-
-    /// Which lines to show, and how many there are.
-    private var filter: some View {
-        HStack(spacing: 8) {
-            Picker("Livello", selection: $errorsOnly) {
-                Text("Tutto").tag(false)
-                Text("Solo errori").tag(true)
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .fixedSize()
-            // As wide as it gets: with more digits the buttons could go to a second row, and the log would move.
-            Text("\(DebugLog.capacity) righe")
-                .hidden()
-                .overlay(alignment: .leading) { Text("\(shown.count) righe") }
-                .font(.rowDetail)
-                .foregroundStyle(Theme.mutedForeground)
-                .monospacedDigit()
-                .fixedSize()
-        }
-    }
-
-    @ViewBuilder private var actions: some View {
-        Button("Copia") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(debug.text(minimum: errorsOnly ? .error : .info), forType: .string)
-        }
-        .buttonStyle(OutlineButtonStyle())
-        Button("Esporta…") { export() }
-            .buttonStyle(OutlineButtonStyle())
-        Button("Svuota") { debug.clear() }
-            .buttonStyle(OutlineButtonStyle())
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            // One row when it fits; in a narrow window the buttons go on a second row
-            // instead of being cut short.
-            ViewThatFits(in: .horizontal) {
+        Steady(status, among: [.idle, .copied, .failed]) { status in
+            SettingsRow(title: Text("Segnala un problema"), detail: detail(status)) {
                 HStack(spacing: 8) {
-                    filter
-                    Spacer()
-                    actions
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    filter
-                    HStack(spacing: 8) { actions }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
-
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(shown) { entry in
-                        Text(DebugLog.format(entry))
-                            .foregroundStyle(color(entry.level))
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { copy() } label: {
+                        // As wide in both states: the button beside it stays put.
+                        ZStack {
+                            Text("Copia log").opacity(status == .copied ? 0 : 1).accessibilityHidden(status == .copied)
+                            Text("Copiato").opacity(status == .copied ? 1 : 0).accessibilityHidden(status != .copied)
+                        }
                     }
-                }
-                .font(.system(size: 11, design: .monospaced))
-                .textSelection(.enabled)
-                .padding(10)
-            }
-            .defaultScrollAnchor(.bottom, for: .sizeChanges)
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .frame(height: 380)
-            .overlay {
-                if shown.isEmpty {
-                    Text(errorsOnly ? "Nessun errore." : "Ancora nessun messaggio.")
-                        .font(.rowDetail)
-                        .foregroundStyle(Theme.mutedForeground)
+                    .buttonStyle(OutlineButtonStyle())
+                    Link("Segnala", destination: form)
+                        .buttonStyle(OutlineButtonStyle())
                 }
             }
         }
-        .background(Theme.groupFill, in: RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous).strokeBorder(Theme.border))
     }
 
-    private func color(_ level: DebugLog.Level) -> Color {
-        switch level {
-        case .info: Theme.mutedForeground
-        case .notice: Theme.foreground
-        case .error, .fault: Theme.destructive
-        }
-    }
-
-    private func export() {
-        let panel = NSSavePanel()
-        let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)).replacingOccurrences(of: ":", with: "-")
-        panel.nameFieldStringValue = "GalaxyConnect-log-\(stamp).txt"
-        panel.allowedContentTypes = [.plainText]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        try? debug.text(minimum: errorsOnly ? .error : .info).write(to: url, atomically: true, encoding: .utf8)
+    private func detail(_ status: Status) -> Text {
+        status == .failed ? .failure(String(localized: "Non riesco a leggere il log.")) : Text("Copia il log censurato e incollalo su GitHub.")
     }
 }
