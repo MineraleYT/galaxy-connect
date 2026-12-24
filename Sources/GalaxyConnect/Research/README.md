@@ -133,11 +133,11 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 
 Calls bring a number, rarely a name. Where can the phone's own contacts come from? Studied on
 24 December 2026. "Read in the source" is AOSP's branch `android16-release`; "tried" is a Galaxy S26 Ultra
-(One UI 9, Android 17) with macOS 27.3. **Downloading the contacts was not tried yet**, only up to their count.
+(One UI 9, Android 17) with macOS 27.3. A call with a name from these contacts was not tried yet.
 
 | Route | On the phone | Verdict |
 |---|---|---|
-| Bluetooth PBAP | allow access to contacts once | **implemented; tried up to the count of contacts** |
+| Bluetooth PBAP | allow access to contacts once | **implemented, works on the S26 Ultra** |
 | Samsung account and calling service (CMC) | – | no source of contacts found |
 | Own Android app (PR #229) | install an APK, one more permission | fallback |
 
@@ -147,6 +147,8 @@ Calls bring a number, rarely a name. Where can the phone's own contacts come fro
   the yes: later connections go straight through.
 - CONNECT and a GET of `telecom/pb.vcf` with a maximum of 0 entries (count only) work, 5 to 7 s from start to end,
   most of it bringing up the classic link.
+- The app reads all the contacts (over 300) and saves its encrypted copy. With the properties asked for, the copy is about 60 bytes
+  a contact.
 - **`performSDPQuery` never answers while only the BLE link is up.** `IOBluetoothDevice.isConnected()` is true
   for the BLE link too, so macOS returns success, opens no classic link and never calls back. `openConnection` before it
   does not help. `openL2CAPChannelAsync` does bring the classic link up, so the app opens SDP (PSM 1)
