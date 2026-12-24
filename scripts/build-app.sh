@@ -4,6 +4,20 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 CONFIG="${CONFIG:-release}"
 fail() { echo "build-app.sh: $*" >&2; exit 1; }
+# The newest release tag in the current commit, plus that commit. Releases are tagged on main's merge
+# commits, which dev does not contain: the branch merged there (the second parent) counts too.
+source_version() {
+  local tag commit
+  commit="$(git rev-parse --short HEAD 2>/dev/null)" || return 1
+  for tag in $(git -c versionsort.suffix=- tag --list 'v[0-9]*' --sort=-version:refname); do
+    [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || continue
+    if git merge-base --is-ancestor "$tag" HEAD 2>/dev/null || git merge-base --is-ancestor "$tag^2" HEAD 2>/dev/null; then
+      echo "${tag#v}+g$commit"
+      return 0
+    fi
+  done
+  return 1
+}
 # Signing. With an Apple Development (or Developer ID) certificate the
 # Keychain trusts every rebuild; ad-hoc signatures are tied to each build's
 # hash, so macOS asks for the login password after every update.
@@ -56,13 +70,20 @@ cp "$BIN" "$APP/Contents/MacOS/GalaxyConnect"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 # Release builds (.github/workflows/release.yml) set APP_VERSION (e.g. 0.2.0-beta) and
 # BUILD_NUMBER: the app shows that version and installs updates from GitHub by itself. Builds
-# without it keep Info.plist's version and only report updates.
+# without it only report updates, and take their version from git: the newest release they contain
+# plus the commit (0.1.7-beta.30+g7fcc33bd). Without git or tags they keep Info.plist's version.
 if [ -n "${APP_VERSION:-}" ]; then
   PLIST="$APP/Contents/Info.plist"
   plutil -replace CFBundleShortVersionString -string "${APP_VERSION%%-*}" "$PLIST"
   plutil -replace CFBundleVersion -string "${BUILD_NUMBER:-1}" "$PLIST"
   plutil -replace GalaxyConnectVersion -string "$APP_VERSION" "$PLIST"
   plutil -replace GalaxyConnectInstallsUpdates -bool YES "$PLIST"
+elif SOURCE_VERSION="$(source_version)"; then
+  PLIST="$APP/Contents/Info.plist"
+  plutil -replace CFBundleShortVersionString -string "${SOURCE_VERSION%%[-+]*}" "$PLIST"
+  plutil -replace CFBundleVersion -string "$(git rev-list --count HEAD)" "$PLIST"
+  plutil -replace GalaxyConnectVersion -string "$SOURCE_VERSION" "$PLIST"
+  echo "Version $SOURCE_VERSION (from git)"
 fi
 cp LICENSE NOTICE.md Resources/AppIcon.icns "$APP/Contents/Resources/"
 # Translations: SwiftPM compiles the String Catalogs into the target's resource bundle. The
@@ -88,8 +109,8 @@ if [ -n "${TEAM_ID:-}" ]; then
   sed "s/__TEAM_ID__/$TEAM_ID/g" Resources/CameraExtension/Info.plist > "$EXT/Contents/Info.plist"
   # The extension carries the app's version: macOS replaces an installed system
   # extension only with one of a different version. Builds without APP_VERSION
-  # keep Info.plist's version, so set APP_VERSION and BUILD_NUMBER to replace
-  # an extension that is already installed.
+  # change version with every commit; to replace an installed extension without
+  # a new commit, set APP_VERSION and BUILD_NUMBER.
   for key in CFBundleShortVersionString CFBundleVersion; do
     plutil -replace "$key" -string "$(plutil -extract "$key" raw "$APP/Contents/Info.plist")" "$EXT/Contents/Info.plist"
   done
