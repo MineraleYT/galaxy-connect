@@ -265,6 +265,10 @@ final class AppModel {
             self?.page = .texts
             NotificationCenter.default.post(name: .showMainWindow, object: nil)
         }
+        controller.contactName = { [weak self] number in
+            guard let name = self?.callsController.identify(CallerID(number: number, name: "")).name, !name.isEmpty else { return nil }
+            return name
+        }
         return controller
     }()
     @ObservationIgnored private let browser = SignInBrowser()

@@ -120,7 +120,7 @@ private struct ConversationList: View {
                         VStack(spacing: 0) {
                             ForEach(Array(texts.inbox.conversations.enumerated()), id: \.element.id) { index, conversation in
                                 if index > 0 { Rectangle().fill(Theme.borderSoft).frame(height: 1) }
-                                ConversationRow(conversation: conversation, now: context.date) { texts.open(conversation.party) }
+                                ConversationRow(conversation: conversation, title: texts.title(for: conversation.party), now: context.date) { texts.open(conversation.party) }
                             }
                         }
                     }
@@ -136,9 +136,10 @@ private struct ConversationList: View {
     }
 }
 
-/// One conversation in the list: the number, the last text and when.
+/// One conversation in the list: the name or number, the last text and when.
 private struct ConversationRow: View {
     let conversation: TextInbox.Conversation
+    let title: String
     let now: Date
     let open: () -> Void
     @State private var hovering = false
@@ -148,7 +149,7 @@ private struct ConversationRow: View {
             HStack(spacing: 14) {
                 IconTile(systemName: "person")
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: conversation.party)
+                    Text(verbatim: title)
                         .font(conversation.unread > 0 ? .rowTitle.weight(.semibold) : .rowTitle)
                         .foregroundStyle(Theme.foreground)
                         .lineLimit(1)
@@ -212,10 +213,18 @@ private struct ConversationView: View {
                     Label("Conversazioni", systemImage: "chevron.left")
                 }
                 .buttonStyle(OutlineButtonStyle())
-                Text(verbatim: party)
-                    .font(.sectionTitle)
-                    .foregroundStyle(Theme.foreground)
-                    .textSelection(.enabled)
+                let title = texts.title(for: party)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: title)
+                        .font(.sectionTitle)
+                        .foregroundStyle(Theme.foreground)
+                    if title != party {
+                        Text(verbatim: party)
+                            .font(.rowDetail)
+                            .foregroundStyle(Theme.mutedForeground)
+                    }
+                }
+                .textSelection(.enabled)
                 Spacer(minLength: 12)
                 CopyButton(help: "Copia il numero") {
                     NSPasteboard.general.clearContents()
