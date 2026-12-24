@@ -741,16 +741,6 @@
         }
       }
     },
-    "Attivato per questa esecuzione da GALAXY_CONNECT_DEBUG=2." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Turned on for this run by GALAXY_CONNECT_DEBUG=2."
-          }
-        }
-      }
-    },
     "Attive" : {
       "localizations" : {
         "en" : {
@@ -3437,16 +3427,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Level"
-          }
-        }
-      }
-    },
-    "Log dettagliato" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verbose log"
           }
         }
       }

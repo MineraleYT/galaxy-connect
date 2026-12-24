@@ -1120,15 +1120,6 @@ private struct DebugSection: View {
                                     : "Mostra la diagnostica, mai password o appunti.",
                                   isOn: Binding(get: { debug.isEnabled }, set: { debug.enabledInSettings = $0 }),
                                   disabled: debug.fromEnvironment)
-                if debug.isEnabled {
-                    SettingsToggleRow("Log dettagliato",
-                                      detail: DebugLog.verboseByEnvironment
-                                        ? "Attivato per questa esecuzione da GALAXY_CONNECT_DEBUG=2."
-                                        : nil,
-                                      isOn: Binding(get: { DebugLog.verboseByEnvironment || debug.verboseInSettings },
-                                                    set: { debug.verboseInSettings = $0 }),
-                                      disabled: DebugLog.verboseByEnvironment)
-                }
             }
             if debug.isEnabled {
                 DebugLogView(debug: debug)

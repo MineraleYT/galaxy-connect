@@ -40,25 +40,9 @@ final class DebugLog {
     }
 
     private nonisolated static let environmentValue = ProcessInfo.processInfo.environment[environmentKey]?.lowercased() ?? ""
-    /// Turned on for this run by the environment (1, or 2 for the detailed log); the switch in Informazioni can't turn it off.
-    nonisolated static let enabledByEnvironment = ["1", "2", "true", "yes"].contains(environmentValue)
-    nonisolated static let verboseByEnvironment = environmentValue == "2"
+    /// Turned on for this run by the environment (1); the switch in Informazioni can't turn it off.
+    nonisolated static let enabledByEnvironment = ["1", "true", "yes"].contains(environmentValue)
     let fromEnvironment = DebugLog.enabledByEnvironment
-
-    /// Detailed log: every packet exchanged with phones and tablets and other chatty lines.
-    /// Read from any thread by the code that logs them.
-    nonisolated static var verbose: Bool {
-        if verboseByEnvironment { return true }
-        let defaults = UserDefaults.standard
-        return (enabledByEnvironment || defaults.bool(forKey: Prefs.debugMode)) && defaults.bool(forKey: Prefs.debugVerbose)
-    }
-
-    var verboseInSettings = UserDefaults.standard.bool(forKey: Prefs.debugVerbose) {
-        didSet {
-            UserDefaults.standard.set(verboseInSettings, forKey: Prefs.debugVerbose)
-            Log.app.notice("Log dettagliato \(self.verboseInSettings ? "attivato" : "disattivato", privacy: .public)")
-        }
-    }
 
     var enabledInSettings = UserDefaults.standard.bool(forKey: Prefs.debugMode) {
         didSet {
@@ -87,7 +71,7 @@ final class DebugLog {
         let os = ProcessInfo.processInfo.operatingSystemVersionString
         Log.app.notice("Galaxy Connect \(version, privacy: .public) (\(AppArchitecture.current.logName, privacy: .public)) avviato su macOS \(os, privacy: .public)")
         if fromEnvironment {
-            Log.app.notice("Modalità debug attivata da \(DebugLog.environmentKey, privacy: .public)=\(DebugLog.verboseByEnvironment ? "2 (log dettagliato)" : "1", privacy: .public)")
+            Log.app.notice("Modalità debug attivata da \(DebugLog.environmentKey, privacy: .public)=1")
             FileHandle.standardError.write(Data("Galaxy Connect: modalità debug, i log seguono qui sotto.\n".utf8))
         }
         updatePolling()

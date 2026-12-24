@@ -124,7 +124,7 @@ body:
     attributes:
       label: Log
       description: |
-        Turn on **General > Debug mode** (and **Verbose log** for connection problems), make the bug happen,
+        Turn on **About > Debug mode**, make the bug happen,
         then **Export…** the log and drag the file here, or paste the lines around the problem.
         Tokens, keys and clipboard contents already show as `<private>`; still read it through before posting,
         and remove anything you don't want public, such as device names.

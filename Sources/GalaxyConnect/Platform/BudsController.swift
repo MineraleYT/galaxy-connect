@@ -29,7 +29,6 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private var channelBuds: String?
     private var opening: CheckedContinuation<Void, Error>?
     private var querying: CheckedContinuation<Void, Error>?
-    private var decoder = BudsDecoder()
     private var pollTimer: Timer?
     private var wasPlaying = false
     private var busy = false
@@ -176,7 +175,6 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
         if let channel { _ = channel.setDelegate(nil); _ = channel.close() }
         channel = nil
         channelBuds = nil
-        decoder = BudsDecoder()
     }
 
     @objc nonisolated func sdpQueryComplete(_ device: IOBluetoothDevice!, status: IOReturn) {
@@ -198,25 +196,12 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
         }
     }
 
-    nonisolated func rfcommChannelData(_ rfcommChannel: IOBluetoothRFCOMMChannel!, data dataPointer: UnsafeMutableRawPointer!, length dataLength: Int) {
-        guard let dataPointer, dataLength > 0, dataLength <= 65_536 else { return }
-        let data = Data(bytes: dataPointer, count: dataLength)
-        MainActor.assumeIsolated {
-            for packet in decoder.append(data) {
-                if let status = packet.multipoint, DebugLog.verbose {
-                    Log.link.info("Buds status: background \(status.background, privacy: .public) stream \(status.stream, privacy: .public)")
-                }
-            }
-        }
-    }
-
     nonisolated func rfcommChannelClosed(_ rfcommChannel: IOBluetoothRFCOMMChannel!) {
         MainActor.assumeIsolated {
             // A late close from a channel already replaced must not drop the current one.
             guard rfcommChannel === channel else { return }
             channel = nil
             channelBuds = nil
-            decoder = BudsDecoder()
         }
     }
 
