@@ -1201,16 +1201,6 @@
         }
       }
     },
-    "Codice sorgente" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Source code"
-          }
-        }
-      }
-    },
     "Collega %@ al Mac con un cavo USB per usarlo come schermo" : {
       "localizations" : {
         "en" : {
@@ -3207,16 +3197,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bluetooth read failed."
-          }
-        }
-      }
-    },
-    "Licenza MIT" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "MIT License"
           }
         }
       }
