@@ -273,12 +273,6 @@ public protocol CallAudioIO: AnyObject {
     var playback: PCMRing { get }
     func start() throws
     func stop()
-    /// One-line state for diagnostics. Never audio content.
-    var diagnostics: String { get }
-}
-
-public extension CallAudioIO {
-    var diagnostics: String { "" }
 }
 
 /// In-memory audio for tests and loopback checks. No hardware, no permission.

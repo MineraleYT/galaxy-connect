@@ -4551,16 +4551,6 @@
         }
       }
     },
-    "Presto" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Soon"
-          }
-        }
-      }
-    },
     "Profilo non valido." : {
       "localizations" : {
         "en" : {

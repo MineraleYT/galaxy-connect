@@ -379,7 +379,6 @@ private struct SidebarToggle: View {
 // MARK: Sidebar
 
 struct Sidebar: View {
-    @Environment(AppModel.self) private var model
     @Binding var selection: Page
 
     var body: some View {

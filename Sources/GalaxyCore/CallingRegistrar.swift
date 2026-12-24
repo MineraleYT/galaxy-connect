@@ -133,8 +133,6 @@ public struct ReconnectBackoff: Sendable {
     public private(set) var serverIndex = 0
     public private(set) var subscribeStatus: [String: Int] = [:]
     public private(set) var notifyCounts: [String: Int] = [:]
-    /// State words only (trying, early, confirmed, terminated), for a ringing-phone indicator.
-    public private(set) var dialogInfoStates: [String] = []
     private var tracker = LineCallTracker()
     /// Calls on the phone line right now, from the `dialog` notifications.
     public var lineCalls: [LineCall] { tracker.calls }
@@ -414,10 +412,7 @@ public struct ReconnectBackoff: Sendable {
         }
         notifyCounts[event, default: 0] += 1
         dispatcher?.reply(request, 200, "OK")
-        if event == "dialog", let body = request.bodyText {
-            dialogInfoStates = Array((dialogInfoStates + Self.dialogStates(in: body)).suffix(40))
-            if let info = DialogInfo.parse(body) { tracker.apply(info) }
-        }
+        if event == "dialog", let body = request.bodyText, let info = DialogInfo.parse(body) { tracker.apply(info) }
         // Only the end of the subscription we hold now counts: a late NOTIFY of an older one is ignored.
         if let state = request.header("subscription-state"), state.lowercased().hasPrefix("terminated"),
            let current = subscriptions[event], current.callID == request.callID {
@@ -444,23 +439,6 @@ public struct ReconnectBackoff: Sendable {
         call.ring(timeout: timing.ringTimeout)
         onIncomingCall?(call)
         onNotify?("invite")
-    }
-
-    /// The text of each `<state>` element of a dialog-info body, with or without attributes.
-    nonisolated static func dialogStates(in body: String) -> [String] {
-        var states: [String] = []
-        var rest = body[...]
-        while let open = rest.range(of: "<state") {
-            rest = rest[open.upperBound...]
-            guard let next = rest.first, next == ">" || next == " " else { continue } // not <state-something>
-            guard let close = rest.firstIndex(of: ">") else { break }
-            let after = rest[rest.index(after: close)...]
-            guard let end = after.firstIndex(of: "<") else { break }
-            let word = after[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
-            if !word.isEmpty, word.count <= 32 { states.append(word) }
-            rest = after[end...]
-        }
-        return states
     }
 
     private func startKeepAlive() {

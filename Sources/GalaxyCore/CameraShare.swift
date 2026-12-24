@@ -166,7 +166,7 @@ public enum CameraShare {
     }
 
     /// TYPE 7. We ask for plain RTP: the SRTP key would travel in clear RTSP anyway.
-    public static func clientInfo(secure: Bool = false) -> Data {
+    public static func clientInfo() -> Data {
         let features: [String: Any] = [
             "AUDIO_SAMPLING_SUPPORTED": ["8kHz", "48kHz"],
             "VIDEO_RESOLUTION_SUPPORTED": ["720p", "1080p", "Q2560p", "Q1920p", "U3840p", "N360p"],
@@ -175,7 +175,7 @@ public enum CameraShare {
             "VIDEO_CONFIG_SUPPORTED": [8, 9, 10, 11, 12],
             "VIDEO_CODEC_SUPPORTED": ["OMX.google.h264.encoder", "c2.qti.avc.encoder", "c2.exynos.h264.encoder"],
         ]
-        let object: [String: Any] = ["TYPE": 7, "FEATURES": features, "STREAM_MODE": 3, "SECURE_STREAM_SUPPORT": secure ? 1 : 0]
+        let object: [String: Any] = ["TYPE": 7, "FEATURES": features, "STREAM_MODE": 3, "SECURE_STREAM_SUPPORT": 0]
         return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
     }
 }
