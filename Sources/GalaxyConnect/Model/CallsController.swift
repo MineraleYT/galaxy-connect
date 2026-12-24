@@ -40,7 +40,7 @@ final class CallsController {
     /// A call that rang on this Mac, for the list on the Calls page.
     struct RecentCall: Identifiable {
         let id = UUID()
-        /// As the network gave it. The name in Contacts is looked up when shown, so the list follows them.
+        /// As the network gave it. The user's own name for them is looked up when shown, so the list follows them.
         let caller: CallerID
         let endedAt: Date
         /// How long it lasted when answered on this Mac; nil if it wasn't.
@@ -71,8 +71,14 @@ final class CallsController {
     /// or from the alert (answered, or clicked to see the call).
     @ObservationIgnored var onShowCall: (() -> Void)?
 
-    /// Who the numbers belong to, from the Mac's Contacts.
+    /// Who the numbers belong to: the phone's contacts first, then the Mac's.
+    let phoneBook = PhoneBook()
     let contacts = CallerContacts()
+
+    /// The caller with the name the user gave them, else as the network gave it.
+    func identify(_ caller: CallerID) -> CallerID {
+        ContactDirectory.identify(caller, in: phoneBook.directory, contacts.directory)
+    }
 
     @ObservationIgnored private let account: SamsungAccount
     @ObservationIgnored private let journal: FileCallingJournal
@@ -100,6 +106,8 @@ final class CallsController {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         journal = FileCallingJournal(url: support.appendingPathComponent("Galaxy Connect/cmc-pending-cleanup.json"))
         contacts.onChange = { [weak self] in self?.updateAlert() }
+        phoneBook.onChange = { [weak self] in self?.updateAlert() }
+        phoneBook.isCalling = { [weak self] in self?.call != nil }
         Notifier.onCallAction = { [weak self] id, action in
             guard let self else { return }
             let ringing = self.call.map { $0.callID == id && $0.isRinging } ?? false
@@ -390,6 +398,7 @@ final class CallsController {
     private func show(_ call: IncomingCall) {
         setCall(call)
         if call.isRinging {
+            phoneBook.callRinging()
             note(String(localized: "Chiamata in arrivo."))
             alert(for: call)
         }
@@ -401,7 +410,7 @@ final class CallsController {
     private func notifyIfMissed(_ call: IncomingCall, reason: IncomingCall.EndReason) {
         guard call.connectedAt == nil, reason == .cancelled || reason == .unanswered,
               UserDefaults.standard.bool(forKey: Prefs.notifyMissedCalls) else { return }
-        let caller = contacts.identify(call.caller).label
+        let caller = identify(call.caller).label
         Notifier.post(title: caller.isEmpty ? String(localized: "Chiamata non risposta") : String(localized: "Chiamata da \(caller)"),
                       body: String(localized: "Non hai risposto su questo Mac."))
     }
@@ -422,8 +431,9 @@ final class CallsController {
     @ObservationIgnored private var isDemo = false
 
     /// Example state for screenshots only (GALAXY_CONNECT_DEMO=1); nothing is registered.
-    func loadDemo() {
+    func loadDemo(phone: Device?) {
         isDemo = true
+        phoneBook.loadDemo(phone: phone)
         contacts.loadDemo()
         isOn = true
         readySince = .now.addingTimeInterval(-2 * 3600)
@@ -467,7 +477,7 @@ final class CallsController {
                     return
                 }
                 notifiedCallID = call.callID
-                announce(contacts.identify(call.caller), id: call.callID)
+                announce(identify(call.caller), id: call.callID)
             }
         }
     }
@@ -480,13 +490,13 @@ final class CallsController {
     /// Contacts were read while a call rings: its pop-up or notification gets the name.
     private func updateAlert() {
         guard let call, call.isRinging else { return }
-        let caller = contacts.identify(call.caller)
+        let caller = identify(call.caller)
         if notifiedCallID == call.callID, caller != notifiedCaller { announce(caller, id: call.callID) }
         popup.update(.init(name: caller.name, number: caller.number))
         addPhoto(to: caller, for: call)
     }
 
-    /// The contact's picture joins the pop-up as soon as it is read: the call doesn't wait for it.
+    /// The picture in the Mac's Contacts joins the pop-up as soon as it is read: the call doesn't wait for it.
     private func addPhoto(to caller: CallerID, for call: IncomingCall) {
         Task {
             guard let photo = await contacts.photo(for: caller.number), self.call === call, call.isRinging else { return }
@@ -496,7 +506,7 @@ final class CallsController {
 
     /// The card with the caller and Accept / Decline.
     private func showPopup(for call: IncomingCall) {
-        let caller = contacts.identify(call.caller)
+        let caller = identify(call.caller)
         popup.show(.init(name: caller.name, number: caller.number),
                    accept: { [weak self] in
                        // The window shows the call's controls (mute, hang up) and any answer error.
@@ -512,7 +522,7 @@ final class CallsController {
     /// Shows the pop-up with an example caller, without a call (debug hook `callPopup`).
     /// Its buttons only close it. `photo` is a picture's path.
     func previewPopup(name: String, number: String, photo: String?) {
-        let caller = contacts.identify(CallerID(number: number, name: name))
+        let caller = identify(CallerID(number: number, name: name))
         popup.show(.init(name: name, number: number),
                    accept: { [weak self] in self?.popup.dismiss() },
                    decline: { [weak self] in self?.popup.dismiss() },

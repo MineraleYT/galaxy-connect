@@ -232,6 +232,7 @@ struct GeneralPage: View {
                 AppDelegate.applyDockPreference()
                 model.defaultDeviceID = nil
                 model.findEnabled = false
+                model.callsController.phoneBook.preferenceReset()
                 model.callsController.contacts.preferenceReset()
                 for device in model.devices where model.phoneMediaOn(device) { model.setPhoneMedia(false, for: device) }
             }
@@ -554,8 +555,9 @@ struct CallsPage: View {
                     if calls.isOn {
                         CallsStatusRow(readySince: calls.readySince, reconnecting: calls.reconnecting)
                     }
+                    PhoneBookRow(phoneBook: calls.phoneBook, busy: calls.call != nil)
                     // macOS's permission prompt must not cover a ringing call.
-                    SettingsToggleRow("Mostra i nomi dei Contatti", detail: contactsDetail(calls.contacts),
+                    SettingsToggleRow("Usa anche i Contatti del Mac", detail: contactsDetail(calls.contacts),
                                       isOn: Binding(get: { calls.contacts.isOn }, set: { calls.contacts.setOn($0) }),
                                       disabled: calls.call?.isRinging == true)
                     SettingsRow("Avviso di chiamata in arrivo",
@@ -598,7 +600,7 @@ struct CallsPage: View {
                             VStack(spacing: 0) {
                                 ForEach(Array(calls.recentCalls.enumerated()), id: \.element.id) { index, call in
                                     if index > 0 { Rectangle().fill(Theme.borderSoft).frame(height: 1) }
-                                    RecentCallRow(call: call, caller: calls.contacts.identify(call.caller).label, now: context.date) {
+                                    RecentCallRow(call: call, caller: calls.identify(call.caller).label, now: context.date) {
                                         withAnimation(.smooth(duration: 0.25)) { calls.removeRecentCall(call) }
                                     }
                                 }
@@ -628,7 +630,51 @@ struct CallsPage: View {
     private func contactsDetail(_ contacts: CallerContacts) -> LocalizedStringKey {
         contacts.isBlocked
             ? "Consenti l'accesso a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Contatti."
-            : "Chi chiama compare con il nome che ha nei Contatti del Mac. I contatti restano sul Mac."
+            : "Per chi non è nella rubrica del telefono. I contatti restano sul Mac."
+    }
+}
+
+/// Names from the phone's contacts: the switch, how the copy is doing, and a button to read it again.
+private struct PhoneBookRow: View {
+    let phoneBook: PhoneBook
+    /// There is a call: Bluetooth is left alone.
+    let busy: Bool
+
+    var body: some View {
+        SettingsRow("Mostra i nomi della rubrica del telefono", detail: detail) {
+            HStack(spacing: 10) {
+                if phoneBook.isReading {
+                    ProgressView().controlSize(.small)
+                } else if phoneBook.isOn, phoneBook.phone?.connected == true {
+                    Button(phoneBook.problem == nil ? "Aggiorna" : "Riprova") { phoneBook.readNow() }
+                        .buttonStyle(OutlineButtonStyle())
+                        .disabled(busy)
+                }
+                Toggle("Mostra i nomi della rubrica del telefono", isOn: Binding(get: { phoneBook.isOn }, set: { phoneBook.setOn($0) }))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(Theme.primary)
+                    .disabled(busy || (phoneBook.phone == nil && !phoneBook.isOn))
+            }
+        }
+    }
+
+    private var detail: LocalizedStringKey {
+        guard phoneBook.isOn else {
+            return "Copia sul Mac nomi e numeri dal telefono, via Bluetooth. Il telefono ti chiede di consentirlo. La copia è cifrata e si cancella quando spegni."
+        }
+        if phoneBook.isReading { return "Leggo la rubrica… Se il telefono chiede l'accesso ai contatti, consentilo." }
+        switch phoneBook.problem {
+        case .notPaired: return "Il telefono non è associato a questo Mac via Bluetooth. Associalo in Impostazioni di Sistema > Bluetooth."
+        case .refused: return "Il telefono non ha consentito l'accesso. Premi Riprova e consentilo sul telefono; se non chiede nulla, attiva i contatti per questo Mac nelle sue impostazioni Bluetooth."
+        case .locked: return "Sblocca il telefono, poi premi Riprova."
+        case .unsupported: return "Il telefono non offre la rubrica via Bluetooth."
+        case .noAnswer where phoneBook.summary == nil: return "Il telefono non ha risposto. Tienilo vicino e premi Riprova."
+        case .noAnswer, nil: break
+        }
+        guard let summary = phoneBook.summary else { return "La rubrica si legge appena il telefono è collegato." }
+        return "\(summary.count) contatti, letti \(summary.readAt.formatted(date: .abbreviated, time: .shortened)). Si aggiornano una volta al giorno."
     }
 }
 
@@ -725,7 +771,7 @@ private struct CallCard: View {
     let revision: Int
 
     private var title: String {
-        let caller = model.callsController.contacts.identify(call.caller).label
+        let caller = model.callsController.identify(call.caller).label
         return caller.isEmpty ? String(localized: "Numero sconosciuto") : caller
     }
 

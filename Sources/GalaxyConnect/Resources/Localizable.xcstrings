@@ -51,6 +51,16 @@
         }
       }
     },
+    "%lld contatti, letti %@. Si aggiornano una volta al giorno." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld contacts, read %2$@. Updated once a day."
+          }
+        }
+      }
+    },
     "%lld righe" : {
       "localizations" : {
         "en" : {
@@ -971,16 +981,6 @@
         }
       }
     },
-    "Chi chiama compare con il nome che ha nei Contatti del Mac. I contatti restano sul Mac." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Callers show up with their name in the Mac's Contacts. Your contacts stay on this Mac."
-          }
-        }
-      }
-    },
     "Chiamata" : {
       "localizations" : {
         "en" : {
@@ -1747,6 +1747,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copy on one device, paste on the other"
+          }
+        }
+      }
+    },
+    "Copia sul Mac nomi e numeri dal telefono, via Bluetooth. Il telefono ti chiede di consentirlo. La copia è cifrata e si cancella quando spegni." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copies names and numbers from the phone to this Mac over Bluetooth. The phone asks you to allow it. The copy is encrypted, and deleted when you turn this off."
           }
         }
       }
@@ -2631,6 +2641,16 @@
         }
       }
     },
+    "Il telefono non ha consentito l'accesso. Premi Riprova e consentilo sul telefono; se non chiede nulla, attiva i contatti per questo Mac nelle sue impostazioni Bluetooth." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone didn't allow access. Click Try Again and allow it on the phone; if it doesn't ask, turn on contacts for this Mac in its Bluetooth settings."
+          }
+        }
+      }
+    },
     "Il telefono non ha descritto il video." : {
       "localizations" : {
         "en" : {
@@ -2647,6 +2667,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The phone didn't respond. Check that Auto Hotspot is on."
+          }
+        }
+      }
+    },
+    "Il telefono non ha risposto. Tienilo vicino e premi Riprova." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone didn't answer. Keep it close and click Try Again."
+          }
+        }
+      }
+    },
+    "Il telefono non offre la rubrica via Bluetooth." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The phone doesn't offer its contacts over Bluetooth."
           }
         }
       }
@@ -3161,6 +3201,16 @@
         }
       }
     },
+    "La rubrica si legge appena il telefono è collegato." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The contacts are read as soon as the phone is connected."
+          }
+        }
+      }
+    },
     "Le Buds hanno rifiutato il collegamento." : {
       "localizations" : {
         "en" : {
@@ -3217,6 +3267,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Images travel over Wi‑Fi and use more of the phone's battery."
+          }
+        }
+      }
+    },
+    "Leggo la rubrica… Se il telefono chiede l'accesso ai contatti, consentilo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading the contacts… If the phone asks for access to them, allow it."
           }
         }
       }
@@ -3361,12 +3421,12 @@
         }
       }
     },
-    "Mostra i nomi dei Contatti" : {
+    "Mostra i nomi della rubrica del telefono" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show names from Contacts"
+            "value" : "Show names from the phone's contacts"
           }
         }
       }
@@ -3877,6 +3937,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pause"
+          }
+        }
+      }
+    },
+    "Per chi non è nella rubrica del telefono. I contatti restano sul Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For people who aren't in the phone's contacts. Your contacts stay on this Mac."
           }
         }
       }
@@ -4481,6 +4551,16 @@
         }
       }
     },
+    "Sblocca il telefono, poi premi Riprova." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unlock the phone, then click Try Again."
+          }
+        }
+      }
+    },
     "Scansiona documento" : {
       "localizations" : {
         "en" : {
@@ -5027,6 +5107,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Use %@ as a display for the Mac, with a USB cable"
+          }
+        }
+      }
+    },
+    "Usa anche i Contatti del Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Also use the Mac's Contacts"
           }
         }
       }

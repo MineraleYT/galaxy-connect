@@ -114,7 +114,7 @@ public struct PhoneNumberFormat: Sendable {
 
 /// The names of the address book by phone number, ready in memory so that a ringing call never waits for them.
 public struct ContactDirectory: Sendable {
-    public struct Contact: Sendable {
+    public struct Contact: Codable, Equatable, Sendable {
         /// The address book's own identifier.
         public var id: String
         public var name: String
@@ -144,14 +144,19 @@ public struct ContactDirectory: Sendable {
         }
     }
 
-    /// The caller with the name the user gave them, which wins over the network's. Unchanged when the
-    /// number is hidden or not in the address book.
-    public func identify(_ caller: CallerID) -> CallerID {
+    /// The caller with the name the user gave them, from the first of `directories` that has one: it wins over
+    /// the network's. Unchanged when the number is hidden or in none of them.
+    public static func identify(_ caller: CallerID, in directories: ContactDirectory...) -> CallerID {
+        guard let name = directories.lazy.compactMap({ $0.name(for: caller.number) }).first else { return caller }
+        return CallerID(number: caller.number, name: name)
+    }
+
+    /// Who has this number; nil when it isn't in the address book.
+    func name(for number: String) -> String? {
         // Two people can share a number (a home phone): both are named. More than two is a switchboard,
         // where any name would be a guess.
-        let names = Set(matches(caller.number).map(\.name)).sorted()
-        guard (1...2).contains(names.count) else { return caller }
-        return CallerID(number: caller.number, name: names.joined(separator: " / "))
+        let names = Set(matches(number).map(\.name)).sorted()
+        return (1...2).contains(names.count) ? names.joined(separator: " / ") : nil
     }
 
     /// The one contact with this number; nil when there is none or several share it.

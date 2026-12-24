@@ -93,9 +93,10 @@ key signed.
 - **Media control:** pair the phone with the Mac over Bluetooth, then turn on **Media
   control** in the phone's panel. Play/pause and track changes go through Multi Control and
   turn the phone's screen on.
-- **Calls:** callers show up with their name in the Mac's Contacts. macOS asks for access when you
-  first turn calls on; **Calls > Show names from Contacts** turns it off. Numbers saved without a
-  country code are taken as numbers of the Mac's region (System Settings > General > Language & Region).
+- **Callers' names:** pair the phone with the Mac over Bluetooth, turn on **Calls > Show names from the
+  phone's contacts** and allow access to contacts on the phone. **Also use the Mac's Contacts** fills
+  in who isn't there. Numbers saved without a country code are taken as numbers of the Mac's region
+  (System Settings > General > Language & Region). New: not tested on a phone yet.
 - **Second screen:** connect the tablet with a USB cable; the switch in its panel becomes
   available. No `adb` or USB debugging needed. If Samsung's USB channel doesn't open, the app
   falls back to `adb` when it is installed (`brew install android-platform-tools`, with USB
@@ -109,8 +110,9 @@ key signed.
 - No feature asks you to turn off System Integrity Protection or injects code into other
   apps.
 - Your Samsung sign-in is kept in the macOS Keychain.
-- Callers' names come from the Mac's Contacts, if you allow it. Contacts are only read, stay on
-  the Mac and are never sent anywhere.
+- The phone's contacts are copied to the Mac only if you turn that on: names and numbers, in an
+  encrypted file, deleted when you turn it off or sign out. The Mac's Contacts are only read. Neither
+  is ever sent anywhere.
 - The app talks only to Samsung (sign-in and calls), to your own devices, and to GitHub to
   look for updates.
 - The link to your devices uses Samsung's own encryption, which has known weaknesses: on a

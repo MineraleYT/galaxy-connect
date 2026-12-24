@@ -70,28 +70,37 @@ import Testing
 
     @Test func contactsNameWinsOverTheNetworks() {
         let contacts = directory([("Anna Prova", ["333 000 0001", "06 0000 0001"])])
-        #expect(contacts.identify(CallerID(number: "+393330000001", name: "A. PROVA")) == CallerID(number: "+393330000001", name: "Anna Prova"))
-        #expect(contacts.identify(CallerID(number: "+390600000001", name: "")).label == "Anna Prova (+390600000001)")
+        #expect(ContactDirectory.identify(CallerID(number: "+393330000001", name: "A. PROVA"), in: contacts) == CallerID(number: "+393330000001", name: "Anna Prova"))
+        #expect(ContactDirectory.identify(CallerID(number: "+390600000001", name: ""), in: contacts).label == "Anna Prova (+390600000001)")
         #expect(contacts.contactID(for: "+393330000001") == "0")
+    }
+
+    @Test func firstDirectoryWithTheNumberNamesIt() {
+        let phone = directory([("Anna Telefono", ["+39 333 000 0001"])])
+        let mac = directory([("Anna Mac", ["333 000 0001"]), ("Marco Mac", ["333 000 0002"])])
+        func name(_ number: String) -> String { ContactDirectory.identify(CallerID(number: number, name: "Network"), in: phone, mac).name }
+        #expect(name("+393330000001") == "Anna Telefono")
+        #expect(name("+393330000002") == "Marco Mac")
+        #expect(name("+393330000003") == "Network")
     }
 
     @Test func unknownAndHiddenCallersStayAsTheyCame() {
         let contacts = directory([("Anna Prova", ["333 000 0001", ""]), ("  ", ["333 000 0002"])])
         for caller in [CallerID(number: "+393330000002", name: "Network"), CallerID(number: "", name: "Anonymous"), CallerID(number: "", name: "")] {
-            #expect(contacts.identify(caller) == caller)
+            #expect(ContactDirectory.identify(caller, in: contacts) == caller)
             #expect(contacts.contactID(for: caller.number) == nil)
-            #expect(ContactDirectory().identify(caller) == caller)
+            #expect(ContactDirectory.identify(caller, in: ContactDirectory()) == caller)
         }
     }
 
     @Test func sharedNumbers() {
         let number = CallerID(number: "+390600000001", name: "")
         let couple = directory([("Marco Prova", ["0600000001"]), ("Anna Prova", ["+39 06 00000001", "06 0000 0001"])])
-        #expect(couple.identify(number).name == "Anna Prova / Marco Prova")
+        #expect(ContactDirectory.identify(number, in: couple).name == "Anna Prova / Marco Prova")
         #expect(couple.contactID(for: number.number) == nil)
         let twice = directory([("Anna Prova", ["0600000001"]), ("Anna Prova", ["0600000001"])])
-        #expect(twice.identify(number).name == "Anna Prova")
+        #expect(ContactDirectory.identify(number, in: twice).name == "Anna Prova")
         let switchboard = directory([("A", ["0600000001"]), ("B", ["0600000001"]), ("C", ["0600000001"])])
-        #expect(switchboard.identify(number) == number)
+        #expect(ContactDirectory.identify(number, in: switchboard) == number)
     }
 }

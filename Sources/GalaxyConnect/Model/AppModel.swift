@@ -332,7 +332,11 @@ final class AppModel {
     /// The device chosen in General for features that don't name one (nil: automatic).
     var defaultDeviceID: String? = UserDefaults.standard.string(forKey: Prefs.defaultDevice).flatMap { $0.isEmpty ? nil : $0 } {
         // Not in demo mode: a demo device saved here would replace the user's real choice.
-        didSet { if !isDemo { UserDefaults.standard.set(defaultDeviceID ?? "", forKey: Prefs.defaultDevice) } }
+        didSet {
+            guard !isDemo else { return }
+            UserDefaults.standard.set(defaultDeviceID ?? "", forKey: Prefs.defaultDevice)
+            if profile != nil { applyPhoneBook() }
+        }
     }
 
     // MARK: Low battery
@@ -551,6 +555,14 @@ final class AppModel {
             mediaControllers[id] = controller
             controller.start()
         }
+    }
+
+    /// The phone whose contacts name the callers: the one chosen in General, else the first.
+    private func applyPhoneBook() {
+        let phones = devices.filter { $0.kind == .phone }
+        let phoneBook = callsController.phoneBook
+        phoneBook.sharesLink = { [weak self] id in self?.phoneMediaDevices.contains(id) == true }
+        phoneBook.setPhone(phones.first { $0.id == defaultDeviceID } ?? phones.first)
     }
 
     /// Play/pause, next, previous (over Multi Control) and volume (over AVRCP when it is up).
@@ -866,6 +878,7 @@ final class AppModel {
         // Calls belong to the account: hang up and remove this Mac from the line
         // (the lease it holds still carries its own tokens, so this works after the Keychain is cleared).
         callsController.cancel()
+        callsController.phoneBook.signedOut()
         endSessions(keeping: [])
         connections.values.forEach { $0.stop() }
         connections = [:]
@@ -937,6 +950,7 @@ final class AppModel {
         }
         restartConnection()
         applyPhoneMedia()
+        applyPhoneBook()
     }
 
     private func restartConnection() {
@@ -1266,6 +1280,7 @@ final class AppModel {
         guard let index = devices.firstIndex(where: { $0.id == id }), devices[index].connected != connected else { return }
         devices[index].connected = connected
         if phoneMediaDevices.contains(id) { applyPhoneMedia() }
+        if devices[index].kind == .phone { applyPhoneBook() }
         if !connected { hotspotLinkLost(id) }
     }
 
@@ -1330,7 +1345,7 @@ final class AppModel {
             default: nil
             }
         }
-        callsController.loadDemo()
+        callsController.loadDemo(phone: devices.first)
         phoneMediaDevices = ["phone"]
         var song = NowPlaying()
         song.title = "Clair de lune"
@@ -1361,7 +1376,11 @@ enum Prefs {
     static let clipboardImages = "feature.clipboard.images"
     static let clipboardHistory = "feature.clipboard.history"
     static let calls = "feature.calls"
-    /// Callers are shown with their name in the Mac's Contacts; on unless turned off.
+    /// Callers are shown with their name in the phone's contacts, copied to this Mac: the phone's id, or nothing when off.
+    static let callPhoneBook = "feature.calls.phoneBook"
+    /// The phone refused its contacts: not asked again until the user says so.
+    static let callPhoneBookRefused = "feature.calls.phoneBook.refused"
+    /// Names the phone doesn't have come from the Mac's Contacts.
     static let callContacts = "feature.calls.contacts"
     static let find = "feature.find"
     /// How a call ringing here is announced: CallsController.Alert, the pop-up unless changed.
@@ -1403,7 +1422,7 @@ enum Prefs {
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, files, multiControl,
                                      budsSwitch, budsDevice, secondScreen, phoneMedia, openWindowAtLaunch, appearance,
-                                     notifyConnections, notifyImages, notifyBattery, notifyMissedCalls, callContacts,
+                                     notifyConnections, notifyImages, notifyBattery, notifyMissedCalls, callPhoneBook, callContacts,
                                      hideDockIcon, defaultDevice, find]
 
     static func reset() {

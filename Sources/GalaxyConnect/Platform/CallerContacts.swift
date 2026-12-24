@@ -2,16 +2,16 @@ import AppKit
 import Contacts
 import GalaxyCore
 
-/// The Mac's Contacts, to show who is calling by name. Read once into memory when calls are turned on and
-/// again when they change, never while a call rings. Names and numbers stay in memory: not logged, saved or sent.
+/// The Mac's Contacts, for the names the phone's contacts (`PhoneBook`) don't have. Off until the user turns them on.
+/// Read into memory when calls are turned on and again when they change. Names and numbers stay in memory: not logged, saved or sent.
 @MainActor @Observable
 final class CallerContacts {
     private enum Access { case notAsked, allowed, denied }
 
     private var access: Access
-    /// The switch on the Calls page; on unless turned off. It only counts once macOS allows Contacts.
+    /// The switch on the Calls page. It only counts once macOS allows Contacts.
     private var wanted: Bool
-    private var directory = ContactDirectory()
+    private var contacts = ContactDirectory()
 
     /// The names changed: a call that is ringing may have one now.
     @ObservationIgnored var onChange: (() -> Void)?
@@ -31,13 +31,12 @@ final class CallerContacts {
     /// Wanted, but turned off for the app in System Settings.
     var isBlocked: Bool { wanted && access == .denied }
 
-    /// The caller with the name in Contacts, or unchanged.
-    func identify(_ caller: CallerID) -> CallerID { isOn ? directory.identify(caller) : caller }
+    /// Empty while they are off.
+    var directory: ContactDirectory { isOn ? contacts : ContactDirectory() }
 
-    /// Calls were turned on: asks for Contacts the first time, then reads them.
+    /// Calls were turned on.
     func start() {
-        guard !isDemo, wanted else { return }
-        if access == .notAsked { ask() } else { reload() }
+        if !isDemo, isOn { reload() }
     }
 
     /// The switch on the Calls page. Turning it on asks for access, or opens System Settings if it was denied:
@@ -79,12 +78,11 @@ final class CallerContacts {
         return data.flatMap(NSImage.init(data:))
     }
 
-    /// Made-up contacts for screenshots; the real ones are never read.
+    /// Demo mode: the real contacts are never read.
     func loadDemo() {
         isDemo = true
         access = .allowed
-        wanted = true
-        directory = ContactDirectory([.init(id: "demo", name: "Alex Morgan", numbers: ["(202) 555-0143"])], region: "US")
+        wanted = false
     }
 
     private static var currentAccess: Access {
@@ -95,7 +93,7 @@ final class CallerContacts {
         }
     }
 
-    private static var savedWish: Bool { UserDefaults.standard.object(forKey: Prefs.callContacts) as? Bool ?? true }
+    private static var savedWish: Bool { UserDefaults.standard.bool(forKey: Prefs.callContacts) }
 
     private func ask() {
         Task {
@@ -118,7 +116,7 @@ final class CallerContacts {
                 }
             }
             guard isCurrent() else { return }
-            self.directory = directory
+            self.contacts = directory
             self.onChange?()
         }
     }
