@@ -31,6 +31,9 @@ jobs:
 
   app-macos:
     name: App build (macOS)
+    # On a push to main release.yml runs the same tests, build and checks: a second job here would
+    # only take another of the few macOS runners.
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,10 +45,10 @@ jobs:
           swift --version
           echo "hash=$(swift --version 2>&1 | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
-      # SwiftPM's build folder from the newest push to main or dev: the dependencies (swift-crypto and its
+      # SwiftPM's build folder from the newest push to dev: the dependencies (swift-crypto and its
       # BoringSSL above all) do not compile again, only what changed. The key carries the compiler
       # and Package.resolved, so a new Xcode or a dependency update starts from scratch. Only pushes
-      # to main and dev save it (last step); pull requests read the one of the branch they target.
+      # to dev save it (last step), for dev itself and the pull requests that target it.
       # The call audio libraries have their own cache below.
       - name: Restore the SwiftPM build folder
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -83,7 +86,7 @@ jobs:
           retention-days: 14
 
       - name: Save the SwiftPM build folder
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
