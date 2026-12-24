@@ -902,17 +902,23 @@ struct AboutPage: View {
                 SettingsToggleRow("Ricevi versioni beta",
                                   detail: "Una nuova versione a ogni modifica, prima della release stabile. Può avere qualche problema in più.",
                                   isOn: $updater.receiveBetas)
-                SettingsRow("Codice sorgente", detail: "Licenza MIT") {
-                    Link("GitHub", destination: URL(string: "https://github.com/MineraleYT/galaxy-connect")!)
-                        .font(.system(size: 12.5))
-                }
             }
             Text("Galaxy Connect non è affiliato a Samsung. Galaxy è un marchio di Samsung Electronics.")
                 .font(.rowDetail)
                 .foregroundStyle(Theme.mutedForeground)
                 .padding(.horizontal, 12)
+        } accessory: {
+            Link(destination: URL(string: "https://github.com/MineraleYT/galaxy-connect")!) {
+                HStack(spacing: 5) {
+                    Text("GitHub")
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Theme.mutedForeground)
+                        .accessibilityHidden(true)
+                }
+            }
+            .buttonStyle(OutlineButtonStyle())
         }
-
     }
 }
 
