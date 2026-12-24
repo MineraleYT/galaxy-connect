@@ -12,7 +12,7 @@ struct TextsPage: View {
 
     var body: some View {
         let texts = model.textsController
-        let isOn = Binding(get: { texts.isOn || texts.isRunning }, set: { $0 ? texts.turnOn() : texts.cancel() })
+        let isOn = Binding(get: { texts.isWanted }, set: { $0 ? texts.turnOn() : texts.cancel() })
         let disabled = texts.phase == .stopping || (!model.isSignedIn && !texts.isOn && !texts.isRunning)
         ContentPage(title: "Messaggi", settingsLabel: "Impostazioni dei messaggi", status: status(texts)) {
             SettingsToggleRow("Messaggi su questo Mac", detail: Self.detail, isOn: isOn, disabled: disabled)

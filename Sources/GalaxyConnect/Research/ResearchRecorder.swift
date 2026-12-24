@@ -15,7 +15,7 @@ import GalaxyCore
 @MainActor
 final class ResearchRecorder {
     /// Handlers the device registers that the app does not implement.
-    static let unimplementedHandlers: Set<UInt64> = [1, 3, 4, 5, 7, 8, 13, 14]
+    static let unimplementedHandlers: Set<UInt64> = [1, 4, 5, 7, 8, 13, 14]
 
     var tag = "device"
     private var lastContext: [String: String] = [:]

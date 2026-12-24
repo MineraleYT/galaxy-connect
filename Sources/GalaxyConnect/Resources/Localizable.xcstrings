@@ -671,6 +671,36 @@
         }
       }
     },
+    "Apri nel browser del Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open in the Mac's browser"
+          }
+        }
+      }
+    },
+    "Apri sul Mac le pagine di Samsung Internet aperte su %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open on this Mac the Samsung Internet pages open on %@"
+          }
+        }
+      }
+    },
+    "Apri una issue" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open an Issue"
+          }
+        }
+      }
+    },
     "Architettura" : {
       "localizations" : {
         "en" : {
@@ -971,6 +1001,16 @@
         }
       }
     },
+    "Cambia la scorciatoia %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change the shortcut %@"
+          }
+        }
+      }
+    },
     "Cambio automatico" : {
       "localizations" : {
         "en" : {
@@ -1267,16 +1307,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Click to show the email"
-          }
-        }
-      }
-    },
-    "Codice sorgente" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Source code"
           }
         }
       }
@@ -1681,6 +1711,16 @@
         }
       }
     },
+    "Continua app" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue apps"
+          }
+        }
+      }
+    },
     "Continua senza accedere" : {
       "localizations" : {
         "en" : {
@@ -1861,6 +1901,26 @@
         }
       }
     },
+    "Da %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "From %@"
+          }
+        }
+      }
+    },
+    "Da che parte tieni %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Which side you keep %@ on"
+          }
+        }
+      }
+    },
     "Da consentire in Impostazioni di Sistema" : {
       "localizations" : {
         "en" : {
@@ -1887,6 +1947,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Debug"
+          }
+        }
+      }
+    },
+    "Destra" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Right"
           }
         }
       }
@@ -2087,6 +2157,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Export…"
+          }
+        }
+      }
+    },
+    "Fa ripartire solo ciò che la chiamata ha messo in pausa." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only what the call paused starts playing again."
           }
         }
       }
@@ -2341,6 +2421,16 @@
         }
       }
     },
+    "Galaxy Connect è gratuito e open source. Se ti piace, metti una stella al progetto su GitHub: aiuta altre persone a trovarlo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect is free and open source. If you like it, star the project on GitHub: it helps other people find it."
+          }
+        }
+      }
+    },
     "Galaxy Connect è un progetto indipendente: non è affiliato a Samsung né approvato da Samsung. Galaxy è un marchio di Samsung Electronics." : {
       "localizations" : {
         "en" : {
@@ -2457,6 +2547,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bluetooth is off."
+          }
+        }
+      }
+    },
+    "Il Dock è su questo lato: per passare al dispositivo continua a spingere il puntatore contro il bordo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Dock is on this side: to move to the device, keep pushing the pointer against the edge."
           }
         }
       }
@@ -2991,6 +3091,16 @@
         }
       }
     },
+    "Imposta…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set…"
+          }
+        }
+      }
+    },
     "In arrivo · anche sul telefono" : {
       "localizations" : {
         "en" : {
@@ -3351,12 +3461,32 @@
         }
       }
     },
+    "La pagina non è più aperta sul dispositivo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The page is no longer open on the device."
+          }
+        }
+      }
+    },
     "La rubrica si legge appena il telefono è collegato." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "The contacts are read as soon as the phone is connected."
+          }
+        }
+      }
+    },
+    "Lato del Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Side of the Mac"
           }
         }
       }
@@ -3461,16 +3591,6 @@
         }
       }
     },
-    "Licenza MIT" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "MIT License"
-          }
-        }
-      }
-    },
     "Lingua" : {
       "localizations" : {
         "en" : {
@@ -3557,6 +3677,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Message from %@"
+          }
+        }
+      }
+    },
+    "Metti in pausa musica e video" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause music and videos"
+          }
+        }
+      }
+    },
+    "Metti una stella su GitHub" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Star on GitHub"
           }
         }
       }
@@ -3681,6 +3821,16 @@
         }
       }
     },
+    "Mouse e tastiera sul telefono · Esc 3 volte o %@ per tornare" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mouse and keyboard on the phone · Esc 3 times or %@ to come back"
+          }
+        }
+      }
+    },
     "Mouse e tastiera sul telefono · Esc 3 volte per tornare" : {
       "localizations" : {
         "en" : {
@@ -3777,6 +3927,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "In the app, a click opens the panel with everything %@ can do."
+          }
+        }
+      }
+    },
+    "Nessun browser ha aperto la pagina." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No browser opened the page."
           }
         }
       }
@@ -4231,6 +4391,16 @@
         }
       }
     },
+    "Passa al dispositivo e torna al Mac da qualsiasi app. Se Multi Control è spento, lo attiva con il dispositivo predefinito." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Goes to the device and back to the Mac from any app. If Multi Control is off, turns it on with the default device."
+          }
+        }
+      }
+    },
     "Passaggio %lld di %lld" : {
       "localizations" : {
         "en" : {
@@ -4351,6 +4521,16 @@
         }
       }
     },
+    "Premi i tasti…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Press the keys…"
+          }
+        }
+      }
+    },
     "Preparo l'accesso…" : {
       "localizations" : {
         "en" : {
@@ -4421,6 +4601,26 @@
         }
       }
     },
+    "Qualcosa non funziona? Apri una issue su GitHub e descrivi il problema." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Something not working? Open an issue on GitHub and describe the problem."
+          }
+        }
+      }
+    },
+    "Quando arriva una chiamata, il Mac mette in pausa ciò che sta riproducendo. Funziona con le app e i siti che rispondono ai tasti multimediali." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When a call comes in, the Mac pauses what it is playing. Works with apps and websites that respond to the media keys."
+          }
+        }
+      }
+    },
     "Quando il Mac inizia a riprodurre audio, le Buds passano al Mac. Il telefono le riprende quando riparte lì." : {
       "localizations" : {
         "en" : {
@@ -4477,6 +4677,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This copy of the app doesn't have call audio."
+          }
+        }
+      }
+    },
+    "Questa pagina non si può aprire sul Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This page can't be opened on the Mac."
           }
         }
       }
@@ -4737,6 +4947,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Puts switches and preferences back to their defaults. Account and devices stay."
+          }
+        }
+      }
+    },
+    "Riprendi al termine della chiamata" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resume after the call"
           }
         }
       }
@@ -5041,6 +5261,16 @@
         }
       }
     },
+    "Scorciatoia per Multi Control" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Multi Control shortcut"
+          }
+        }
+      }
+    },
     "Scrittura Bluetooth non riuscita." : {
       "localizations" : {
         "en" : {
@@ -5121,6 +5351,26 @@
         }
       }
     },
+    "Servono almeno due tasti fra ⌃ ⌥ ⇧ ⌘, con ⌃ o ⌘, più un altro tasto." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It needs at least two of ⌃ ⌥ ⇧ ⌘, including ⌃ or ⌘, plus another key."
+          }
+        }
+      }
+    },
+    "Sinistra" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Left"
+          }
+        }
+      }
+    },
     "Sistema" : {
       "localizations" : {
         "en" : {
@@ -5181,6 +5431,16 @@
         }
       }
     },
+    "Spingi il puntatore oltre il bordo sinistro dello schermo. Esc tre volte per tornare al Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push the pointer past the left edge of the screen. Press Esc three times to come back to the Mac."
+          }
+        }
+      }
+    },
     "Sposta Galaxy Connect in Applicazioni per installare la fotocamera." : {
       "localizations" : {
         "en" : {
@@ -5227,6 +5487,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ringing"
+          }
+        }
+      }
+    },
+    "Stai controllando %@. Esc tre volte o %@ per tornare al Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You're controlling %1$@. Press Esc three times or %2$@ to come back to the Mac."
           }
         }
       }
@@ -5327,6 +5597,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Keep the Mac's Bluetooth on: it's needed to register the Mac with your account."
+          }
+        }
+      }
+    },
+    "Togli" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove"
           }
         }
       }
@@ -5471,6 +5751,16 @@
         }
       }
     },
+    "Tutto pronto!" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You're all set!"
+          }
+        }
+      }
+    },
     "Ultimo controllo: %@" : {
       "localizations" : {
         "en" : {
@@ -5517,6 +5807,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Use %@ as a display for the Mac, with a USB cable"
+          }
+        }
+      }
+    },
+    "Usa almeno due tasti fra ⌃ ⌥ ⇧ ⌘, con ⌃ o ⌘, più un altro tasto. Esc per annullare." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use at least two of ⌃ ⌥ ⇧ ⌘, including ⌃ or ⌘, plus another key. Esc to cancel."
           }
         }
       }
@@ -5741,6 +6041,16 @@
         }
       }
     },
+    "macOS non ha accettato questa scorciatoia: scegline un'altra." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS didn't accept this shortcut: choose another one."
+          }
+        }
+      }
+    },
     "macOS non ha aperto la pagina di accesso Samsung." : {
       "localizations" : {
         "en" : {
@@ -5807,6 +6117,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "macOS couldn't mount the phone's files (%d)."
+          }
+        }
+      }
+    },
+    "macOS usa già %@: scegline un'altra." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS already uses %@: choose another one."
           }
         }
       }

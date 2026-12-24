@@ -1,4 +1,5 @@
 import SwiftUI
+import GalaxyCore
 import AppKit
 
 /// The account's phones and tablets, laid out like One UI's device hub: this Mac
@@ -986,15 +987,40 @@ private struct DeviceSheet: View {
     @ViewBuilder private func rows(_ device: Device) -> some View {
         let multiHere = model.multiControlDeviceID == device.id
         // How to use it goes in the row itself while it is on, not in a note below.
+        let side = model.multiControlSide(of: device.id)
         let multiDetail: LocalizedStringKey = switch multiHere ? model.multiControl : .off {
-        case .ready: "Spingi il puntatore oltre il bordo destro dello schermo. Esc tre volte per tornare al Mac."
-        case .controlling: "Stai controllando \(device.name). Esc tre volte per tornare al Mac."
+        case .ready: side == .right
+            ? "Spingi il puntatore oltre il bordo destro dello schermo. Esc tre volte per tornare al Mac."
+            : "Spingi il puntatore oltre il bordo sinistro dello schermo. Esc tre volte per tornare al Mac."
+        case .controlling: if let shortcut = model.multiControlShortcut?.label {
+            "Stai controllando \(device.name). Esc tre volte o \(shortcut) per tornare al Mac."
+        } else {
+            "Stai controllando \(device.name). Esc tre volte per tornare al Mac."
+        }
         default: "Condividi tastiera e mouse"
         }
         FeatureRow(symbol: "cursorarrow.motionlines", title: "Multi Control", detail: multiDetail,
                    busy: multiHere && model.multiControl == .connecting,
                    isOn: multiHere && (model.multiControl == .ready || model.multiControl == .controlling)) { on in
             on ? model.connectMultiControl(on: device) : model.disconnectMultiControl()
+        }
+        SettingsRow(title: "Lato del Mac",
+                    detail: DockSide.current == side
+                        ? "Il Dock è su questo lato: per passare al dispositivo continua a spingere il puntatore contro il bordo."
+                        : "Da che parte tieni \(device.name)") {
+            // As in FeatureRow, to line up with the rows around it.
+            Image(systemName: "arrow.left.and.right")
+                .font(.system(size: 15))
+                .foregroundStyle(Theme.mutedForeground)
+                .frame(width: 22)
+        } accessory: {
+            Picker("Lato del Mac", selection: Binding(get: { side }, set: { model.setMultiControlSide($0, of: device.id) })) {
+                Text("Sinistra").tag(MultiControlSide.left)
+                Text("Destra").tag(MultiControlSide.right)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
         }
         let storageHere = model.storageDeviceID == device.id
         let mountedURL: URL? = if storageHere, case .mounted(let url) = model.storage { url } else { nil }
@@ -1036,6 +1062,11 @@ private struct DeviceSheet: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
             }
+        }
+        FeatureRow(symbol: "arrow.up.forward.app", title: "Continua app",
+                   detail: "Apri sul Mac le pagine di Samsung Internet aperte su \(device.name)",
+                   isOn: model.continueAppsEnabled(for: device)) { on in
+            model.setContinueApps(on, for: device)
         }
         if device.kind == .tablet {
             let starting = { if case .starting = model.secondScreen { true } else { false } }()

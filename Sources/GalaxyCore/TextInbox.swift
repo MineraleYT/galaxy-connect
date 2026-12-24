@@ -227,16 +227,12 @@ public struct TextSync: Sendable {
         refusals = 0
     }
 
-    /// Returns whether to give up: nothing worked from the start, or Samsung keeps saying no even with a new
-    /// token (the sign-in expired). Anything else, like no network, is worth waiting for.
+    /// Returns whether to give up: Samsung keeps saying no, even with a new token (the sign-in expired).
+    /// Anything else, like no network, is worth waiting for, also at the start.
     public mutating func failed(_ error: Error) -> Bool {
         failures += 1
-        switch error {
-        case GalaxyError.rejected: refusals += 1
-        case let error as SamsungHTTPError where CallingTokenPolicy.shouldRetryWithNewToken(status: error.status): refusals += 1
-        default: refusals = 0
-        }
-        return refusals >= 3 || (isFirst && failures >= 3)
+        refusals = ServiceFailure.isPermanent(error) ? refusals + 1 : 0
+        return refusals >= 3
     }
 
     /// Pause before the next read: a few seconds, up to a minute while reads fail.

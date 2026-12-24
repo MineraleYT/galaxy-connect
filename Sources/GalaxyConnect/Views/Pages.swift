@@ -118,6 +118,7 @@ struct GeneralPage: View {
                         .labelsHidden()
                         .fixedSize()
                     }
+                    MultiControlShortcutRow()
                 }
             }
         }
@@ -230,11 +231,17 @@ struct GeneralPage: View {
                 Prefs.reset()
                 ThemeSwitcher.applySaved()
                 AppDelegate.applyDockPreference()
+                model.resetMultiControlSides()
+                model.multiControlShortcut = nil
                 model.defaultDeviceID = nil
                 model.findEnabled = false
+                model.turnOffCallsAndTexts()
+                model.budsAutoSwitch = false
+                model.budsID = nil
                 model.callsController.phoneBook.preferenceReset()
                 model.callsController.contacts.preferenceReset()
                 for device in model.devices where model.phoneMediaOn(device) { model.setPhoneMedia(false, for: device) }
+                for device in model.devices where !model.continueAppsEnabled(for: device) { model.setContinueApps(true, for: device) }
             }
         } message: {
             Text("Appunti, Buds, notifiche, tema e cronologia tornano ai valori iniziali.")
@@ -506,13 +513,14 @@ struct BudsPage: View {
 struct CallsPage: View {
     @Environment(AppModel.self) private var model
     @AppStorage(Prefs.callAlert) private var callAlert = CallsController.Alert.popup
+    @AppStorage(Prefs.callPauseMedia) private var pauseMedia = true
+    @AppStorage(Prefs.callResumeMedia) private var resumeMedia = true
 
     private static let detail: LocalizedStringKey = "Resta collegato a Samsung: le chiamate in arrivo sul telefono squillano anche qui e puoi rispondere dal Mac. Il Mac non chiama mai da solo."
 
     var body: some View {
         let calls = model.callsController
-        // While it is still connecting the switch already shows on, and switching it off cancels.
-        let isOn = Binding(get: { calls.isOn || calls.isRunning }, set: { $0 ? calls.turnOn() : calls.cancel() })
+        let isOn = Binding(get: { calls.isWanted }, set: { $0 ? calls.turnOn() : calls.cancel() })
         let disabled = !model.isSignedIn && !calls.isOn && !calls.isRunning
         ContentPage(title: "Chiamate", settingsLabel: "Impostazioni delle chiamate", status: status(calls), interrupted: calls.call?.isRinging == true) {
             SettingsToggleRow("Ricevi le chiamate su questo Mac", detail: Self.detail, isOn: isOn, disabled: disabled)
@@ -533,6 +541,12 @@ struct CallsPage: View {
                 .fixedSize()
                 .onChange(of: callAlert) { _, alert in if alert == .notification { Notifier.requestPermission() } }
             }
+            SettingsToggleRow("Metti in pausa musica e video",
+                              detail: "Quando arriva una chiamata, il Mac mette in pausa ciò che sta riproducendo. Funziona con le app e i siti che rispondono ai tasti multimediali.",
+                              isOn: $pauseMedia)
+            SettingsToggleRow("Riprendi al termine della chiamata",
+                              detail: "Fa ripartire solo ciò che la chiamata ha messo in pausa.",
+                              isOn: $resumeMedia, disabled: !pauseMedia)
         } content: {
             if calls.isOn || calls.call != nil {
                 CurrentCallBar()
@@ -912,17 +926,23 @@ struct AboutPage: View {
                 SettingsToggleRow("Ricevi versioni beta",
                                   detail: "Una nuova versione a ogni modifica, prima della release stabile. Può avere qualche problema in più.",
                                   isOn: $updater.receiveBetas)
-                SettingsRow("Codice sorgente", detail: "Licenza MIT") {
-                    Link("GitHub", destination: URL(string: "https://github.com/MineraleYT/galaxy-connect")!)
-                        .font(.system(size: 12.5))
-                }
             }
             Text("Galaxy Connect non è affiliato a Samsung. Galaxy è un marchio di Samsung Electronics.")
                 .font(.rowDetail)
                 .foregroundStyle(Theme.mutedForeground)
                 .padding(.horizontal, 12)
+        } accessory: {
+            Link(destination: URL(string: "https://github.com/MineraleYT/galaxy-connect")!) {
+                HStack(spacing: 5) {
+                    Text("GitHub")
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Theme.mutedForeground)
+                        .accessibilityHidden(true)
+                }
+            }
+            .buttonStyle(OutlineButtonStyle())
         }
-
     }
 }
 

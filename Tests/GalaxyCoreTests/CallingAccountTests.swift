@@ -24,6 +24,10 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
     /// The services each enrolled device declares, from its last POST or PUT.
     var services: [String: [String]] = [:]
     var rejectEnrollment = false
+    /// Runs while Samsung enrolls a device.
+    var onEnrollment: (@Sendable () async -> Void)?
+    /// The Mac has no network.
+    var offline = false
     /// Answers with this status, or with no answer at all, whatever `method` asks of the devices.
     var failing: (method: String, status: Int?)?
     /// Each sign-in gives a token of its own, and these ones are no longer good.
@@ -37,6 +41,7 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
         let url = request.url!
         let route = (request.httpMethod ?? "GET") + " " + url.host! + url.path
         lock.withLock { log.append(route); requests.append(request) }
+        if lock.withLock({ offline }) { throw URLError(.notConnectedToInternet) }
         let failure = url.path.contains("/devices") ? lock.withLock { failing } : nil
         if let failure, failure.method == request.httpMethod {
             guard let status = failure.status else {
@@ -45,6 +50,7 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
             }
             return (Data("{}".utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
+        if request.httpMethod == "POST", url.path.hasSuffix("/devices") { await onEnrollment?() }
         let (status, object) = respond(route, request)
         return (try JSONSerialization.data(withJSONObject: object),
                 HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)

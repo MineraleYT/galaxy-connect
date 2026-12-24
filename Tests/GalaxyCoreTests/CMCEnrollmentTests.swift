@@ -21,7 +21,7 @@ import Testing
     }
 
     func enrollment(retries: [Duration] = []) -> CMCEnrollment {
-        CMCEnrollment(account: account, journal: journal, retries: retries)
+        CMCEnrollment(account: account, journal: journal, switches: ServiceSwitches(), retries: retries)
     }
 
     func count(_ method: String) -> Int { http.log.filter { $0.hasPrefix(method) && $0.contains("/devices") }.count }

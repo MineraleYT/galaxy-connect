@@ -118,7 +118,7 @@ import Testing
         let offline = URLError(.notConnectedToInternet), refused = SamsungHTTPError(status: 401, path: "/", code: nil)
         var sync = TextSync()
         #expect(sync.pause == .seconds(5))
-        #expect([offline, offline, offline].map { sync.failed($0) } == [false, false, true]) // never worked
+        #expect([offline, offline, offline].map { sync.failed($0) } == [false, false, false]) // no network at launch
         sync = TextSync()
         sync.succeeded(started: Self.start)
         #expect((0..<50).allSatisfy { _ in !sync.failed(offline) } && sync.pause == .seconds(60))

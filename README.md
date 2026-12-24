@@ -27,14 +27,15 @@ Control, or click it to open its panel with everything it can do.
 
 | Feature | What you get | Status |
 |---|---|---|
-| Multi Control | The Mac's mouse and keyboard on the phone or tablet: move the pointer off the right edge of the screen | Working |
+| Multi Control | The Mac's mouse and keyboard on the phone or tablet: move the pointer off the left or right edge of the screen, whichever side the device is on, or press a shortcut you choose in General | Working |
 | Shared clipboard | Copy on one, paste on the other. Text and images, both ways, with a history on the Mac | Working |
 | Phone files in Finder | The phone's storage as a drive in Finder | Working |
 | Auto Hotspot | Join the phone's hotspot from the Mac without typing a password | Working |
 | Phone battery | The phone's battery level on the Mac | Working |
 | Camera share | The phone's camera as a webcam, through OBS's virtual camera or in a preview window | Working |
+| Continue apps | The page open in Samsung Internet on the device, offered in the menu bar: a click opens it in the Mac's browser | Beta |
 | Take photo, scan document | From the menu bar: the phone takes it, the result lands in the clipboard and Downloads | Working |
-| Calls | Calls to the phone ring on the Mac too; answer and talk through the Mac | Beta |
+| Calls | Calls to the phone ring on the Mac too; answer and talk through the Mac. Music and videos on the Mac pause during the call | Beta |
 | Messages | Read and send the phone's text messages (SMS) from the Mac | Beta |
 | Second screen | A Galaxy Tab as a second display, over a USB cable | Beta |
 | Media control | What the phone plays, with play/pause, next, previous and volume, in the app and the menu bar | Beta |
@@ -43,7 +44,7 @@ Control, or click it to open its panel with everything it can do.
 <table>
   <tr>
     <td width="50%"><img src="docs/images/devices.png" alt="Devices: the Mac in the middle, the phone and tablet below, ready to be dragged onto it"></td>
-    <td width="50%"><img src="docs/images/device-panel.png" alt="A phone's panel with switches for Multi Control, Storage share, Camera share, Hotspot and Media control"></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/device-panel-light.png"><img src="docs/images/device-panel.png" alt="A phone's panel with switches for Multi Control, Storage share, Camera share, Hotspot, Media control and Continue apps"></picture></td>
   </tr>
   <tr>
     <td>Drag a device onto the Mac to connect it.</td>
@@ -56,6 +57,12 @@ Control, or click it to open its panel with everything it can do.
   <tr>
     <td>The clipboard history, from every device.</td>
     <td>Calls ring on the Mac too.</td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/menu-bar-light.png"><img src="docs/images/menu-bar.png" width="300" alt="The menu bar menu: a page to continue from the phone, the devices, what the phone plays and the recent clipboard"></picture></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">The menu bar menu, with a page to continue from the phone.</td>
   </tr>
 </table>
 
@@ -70,7 +77,8 @@ Control, or click it to open its panel with everything it can do.
    `xattr -dr com.apple.quarantine "/Applications/Galaxy Connect.app"` in Terminal, then
    open it again.
 3. The welcome screens walk you through signing in with your Samsung account and let you
-   try the device hub. You can see them again from **General > Advanced > Introduction**.
+   try the device hub, then link to the project on GitHub. You can see them again from
+   **General > Advanced > Introduction**.
 
 You need a Mac with macOS 15 or later and Bluetooth, and a Galaxy phone or tablet signed in
 to the same Samsung account. The app is in English and Italian: it follows the system
@@ -94,6 +102,8 @@ key signed.
 - **Messages:** on the phone, turn on texts in Settings > Connected devices > Call & text on
   other devices, then turn on **Messages on this Mac** in the app. The Mac checks for new
   messages every few seconds while the app is open; messages stay in memory only.
+- **Calls** and **Messages** stay on until you turn them off: the app turns them on again when
+  it opens.
 - **Media control:** pair the phone with the Mac over Bluetooth, then turn on **Media
   control** in the phone's panel. Play/pause and track changes go through Multi Control and
   turn the phone's screen on.
@@ -102,6 +112,10 @@ key signed.
   Contacts** fills in who isn't there. Messages show the same names and find contacts by name.
   Numbers saved without a country code are taken as numbers of the Mac's region (System Settings >
   General > Language & Region). New: tried on a Galaxy S26 Ultra only.
+- **Continue apps:** open a page in Samsung Internet; it shows up at the top of the menu bar
+  menu. On by default, with a switch in each device's panel. The Mac asks the device for the
+  page only while the menu is open, and opens it only when you click it. Samsung Notes and
+  other apps are not offered.
 - **Second screen:** connect the tablet with a USB cable; the switch in its panel becomes
   available. No `adb` or USB debugging needed. If Samsung's USB channel doesn't open, the app
   falls back to `adb` when it is installed (`brew install android-platform-tools`, with USB
