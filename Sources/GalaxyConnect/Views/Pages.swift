@@ -548,7 +548,8 @@ struct CallsPage: View {
                               detail: "Fa ripartire solo ciò che la chiamata ha messo in pausa.",
                               isOn: $resumeMedia, disabled: !pauseMedia)
         } content: {
-            if calls.isOn || calls.call != nil {
+            // As in Messages, the switch stays in view until calls are ready: it slides over and says it is connecting.
+            if calls.isOn && (calls.readySince != nil || calls.reconnecting) || calls.call != nil {
                 CurrentCallBar()
                 Hairline()
                 HistoryList(items: calls.recentCalls, emptyIcon: "phone", emptyText: "Le chiamate che arrivano su questo Mac compaiono qui.",
@@ -559,7 +560,7 @@ struct CallsPage: View {
                 }
             } else {
                 ContentOff(icon: "phone", title: "Ricevi le chiamate su questo Mac", detail: Self.detail, isOn: isOn, disabled: disabled,
-                           progress: calls.isRunning ? "Collegamento a Samsung…" : nil,
+                           progress: calls.isRunning ? (calls.isWanted ? "Collegamento a Samsung…" : "Spengo le chiamate…") : nil,
                            error: failure(calls),
                            hint: model.account == .signedOut ? "Accedi con Samsung in Generale per usare le chiamate." : nil)
             }
@@ -576,7 +577,7 @@ struct CallsPage: View {
             return .busy("Connessione persa, mi ricollego…",
                          detail: "Finché non torna la connessione le chiamate non squillano qui. Il Mac riprova da solo.")
         }
-        guard let readySince = calls.readySince else { return .busy("Collegamento a Samsung…", detail: "Può volerci qualche secondo.") }
+        guard let readySince = calls.readySince else { return nil } // the page says it is connecting
         if calls.phoneBook.needsAttention {
             return .problem("Rubrica non letta", detail: "Apri le impostazioni delle chiamate per vedere cosa serve.")
         }

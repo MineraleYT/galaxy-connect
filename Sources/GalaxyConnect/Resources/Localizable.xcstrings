@@ -4591,16 +4591,6 @@
         }
       }
     },
-    "Può volerci qualche secondo." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This can take a few seconds."
-          }
-        }
-      }
-    },
     "Qualcosa non funziona? Apri una issue su GitHub e descrivi il problema." : {
       "localizations" : {
         "en" : {
@@ -5417,6 +5407,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Turning messages off…"
+          }
+        }
+      }
+    },
+    "Spengo le chiamate…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turning calls off…"
           }
         }
       }
