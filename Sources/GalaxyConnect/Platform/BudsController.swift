@@ -203,7 +203,7 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
         let data = Data(bytes: dataPointer, count: dataLength)
         MainActor.assumeIsolated {
             for packet in decoder.append(data) {
-                if let status = packet.multipoint, DebugLog.verbose {
+                if let status = packet.multipoint {
                     Log.link.info("Buds status: background \(status.background, privacy: .public) stream \(status.stream, privacy: .public)")
                 }
             }

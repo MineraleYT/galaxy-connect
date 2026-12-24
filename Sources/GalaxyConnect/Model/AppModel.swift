@@ -1647,10 +1647,8 @@ enum Prefs {
     static let find = "feature.find"
     /// How a call ringing here is announced: CallsController.Alert, the pop-up unless changed.
     static let callAlert = "feature.calls.alert"
-    /// A call pauses what plays on this Mac; on unless turned off.
+    /// What plays on this Mac pauses during a call; on unless turned off.
     static let callPauseMedia = "feature.calls.pauseMedia"
-    /// What a call paused plays again once it is over; on unless turned off.
-    static let callResumeMedia = "feature.calls.resumeMedia"
     /// The side of the Mac each phone or tablet is on: [device id: MultiControlSide].
     static let multiControlSides = "feature.multiControl.sides"
     /// MultiControlShortcut.saved; empty means none.
@@ -1667,10 +1665,6 @@ enum Prefs {
     static let notifyImages = "general.notify.images"
     /// The name this Mac shows to phones and tablets; empty means the Mac's own name.
     static let deviceName = "general.deviceName"
-    /// Shows the app's log in Informazioni. GALAXY_CONNECT_DEBUG=1 turns it on for one run.
-    static let debugMode = "about.debugMode"
-    /// Debug mode also logs every packet exchanged with phones and tablets. GALAXY_CONNECT_DEBUG=2 for one run.
-    static let debugVerbose = "about.debugVerbose"
     /// Keeps Galaxy Connect out of the Dock and the app switcher, even with its window open.
     static let hideDockIcon = "general.hideDockIcon"
     static let notifyBattery = "general.notify.battery"
@@ -1691,7 +1685,7 @@ enum Prefs {
     static let onboardingStarted = "onboarding.started"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
-    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, texts, callAlert, callPauseMedia, callResumeMedia, multiControlSides, multiControlShortcut,
+    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, texts, callAlert, callPauseMedia, multiControlSides, multiControlShortcut,
                                      budsSwitch, budsDevice, phoneMedia, continueAppsOff, openWindowAtLaunch, appearance,
                                      notifyConnections, notifyImages, notifyBattery, notifyMissedCalls, notifyTexts, callPhoneBook, callContacts,
                                      hideDockIcon, defaultDevice, find]

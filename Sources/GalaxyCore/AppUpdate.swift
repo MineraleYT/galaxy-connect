@@ -97,6 +97,19 @@ public struct UpdateOffer: Equatable, Sendable {
         public let size: Int
         /// The image's Ed25519 signature (`UpdateSignature`).
         public let signature: URL
+
+        public init(url: URL, sha256: String, size: Int, signature: URL) {
+            self.url = url
+            self.sha256 = sha256
+            self.size = size
+            self.signature = signature
+        }
+    }
+
+    public init(version: AppVersion, page: URL, download: Download?) {
+        self.version = version
+        self.page = page
+        self.download = download
     }
 }
 

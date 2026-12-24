@@ -54,11 +54,14 @@ struct SettingsGroup<Content: View>: View {
 /// from outside the app (a caller's name, a device name, an error) or is already translated goes
 /// through the `Text` initializer as `Text(verbatim:)` instead: a name like `[x](https://…)` would
 /// otherwise become a link, and one that matched a key would get "translated".
+///
+/// A row whose detail or accessory changes with a state goes in a `Steady`, or what is below it jumps.
 struct SettingsRow<Leading: View, Accessory: View>: View {
     let title: Text
     var detail: Text?
     var leading: Leading
     var accessory: Accessory
+    @Environment(\.isSteady) private var isSteady
 
     init(title: Text, detail: Text? = nil, @ViewBuilder leading: () -> Leading, @ViewBuilder accessory: () -> Accessory) {
         self.title = title
@@ -75,19 +78,15 @@ struct SettingsRow<Leading: View, Accessory: View>: View {
     var body: some View {
         HStack(spacing: 14) {
             leading
-            VStack(alignment: .leading, spacing: 1) {
-                title.font(.rowTitle).foregroundStyle(Theme.foreground)
+            RowText(title: title) {
                 if let detail {
-                    detail.font(.rowDetail).foregroundStyle(Theme.mutedForeground)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if isSteady { FittedText(detail) } else { detail.fixedSize(horizontal: false, vertical: true) }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            accessory
+            // Its buttons are never cut short: the text beside them wraps instead.
+            accessory.layoutPriority(1)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(minHeight: 52)
+        .settingsRow()
     }
 }
 
@@ -117,13 +116,27 @@ struct SettingsToggleRow: View {
 
     var body: some View {
         SettingsRow(title, detail: detail) {
-            Toggle(title, isOn: $isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .tint(Theme.primary)
-                .disabled(disabled)
+            RowSwitch(title, isOn: $isOn).disabled(disabled)
         }
+    }
+}
+
+/// The small switch at the end of a row.
+struct RowSwitch: View {
+    let title: LocalizedStringKey
+    @Binding var isOn: Bool
+
+    init(_ title: LocalizedStringKey, isOn: Binding<Bool>) {
+        self.title = title
+        self._isOn = isOn
+    }
+
+    var body: some View {
+        Toggle(title, isOn: $isOn)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .tint(Theme.primary)
     }
 }
 

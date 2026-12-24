@@ -501,6 +501,8 @@ struct PageContainer: View {
             VStack(alignment: .leading, spacing: 24) {
                 PageContent(page: page)
             }
+            // A page almost as tall as the window would squeeze its rows to fit.
+            .fixedSize(horizontal: false, vertical: true)
             // Grows with the window up to a comfortable reading width, then stays centred.
             .frame(maxWidth: Self.readingWidth, alignment: .leading)
             .padding(.horizontal, 28)

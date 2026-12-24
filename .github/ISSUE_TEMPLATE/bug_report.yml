@@ -5,6 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        **About > Report** in the app opens this form with the versions and models filled in.
+
         Thanks for taking the time. The more of this form you fill in, the faster the bug can be found:
         most of these depend on the Mac, the phone or tablet, and what the log says.
 
@@ -85,24 +87,22 @@ body:
     validations:
       required: true
 
-  - type: dropdown
+  # A text field, not a list: the app fills it in (BugReport.form).
+  - type: input
     id: architecture
     attributes:
       label: Architecture
-      description: About > Architecture.
-      options:
-        - Apple Silicon (arm64)
-        - Intel (x86_64)
-        - Intel (x86_64) with Rosetta
+      description: Apple Silicon or Intel, from About > Version.
+      placeholder: Apple Silicon (arm64)
     validations:
       required: true
 
   - type: input
     id: macos
     attributes:
-      label: macOS version
+      label: macOS version and Mac model
       description: Apple menu > About This Mac.
-      placeholder: macOS 26.2
+      placeholder: macOS 26.2, MacBook Pro M4
     validations:
       required: true
 
@@ -124,10 +124,9 @@ body:
     attributes:
       label: Log
       description: |
-        Turn on **General > Debug mode** (and **Verbose log** for connection problems), make the bug happen,
-        then **Export…** the log and drag the file here, or paste the lines around the problem.
-        Tokens, keys and clipboard contents already show as `<private>`; still read it through before posting,
-        and remove anything you don't want public, such as device names.
+        Make the bug happen, click **About > Copy Log** before closing the app, and paste it here.
+        Names, addresses, accounts and IDs are already replaced (`<name-1>`, `<ip-1>`, `<private>`);
+        still read it through before posting, and remove anything you don't want public.
       render: text
     validations:
       required: false

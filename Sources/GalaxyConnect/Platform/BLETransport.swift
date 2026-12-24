@@ -264,7 +264,7 @@ extension BLETransport: CBCentralManagerDelegate {
         }
         guard let psm = context.cocPSM else {
             withoutPSM += 1
-            if DebugLog.verbose { Log.link.info("Account advertisement without CoC PSM") }
+            Log.link.info("Account advertisement without CoC PSM")
             return
         }
         guard memory.backoff.allows(psm: psm) else { heldBack += 1; return }

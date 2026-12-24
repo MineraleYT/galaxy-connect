@@ -9,25 +9,32 @@ struct NowPlayingView: View {
 
     var body: some View {
         let value = model.nowPlaying[device.id] ?? NowPlaying()
+        let duration = value.isEmpty ? 0 : value.duration ?? 0
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(Theme.hover)
                     .overlay(Image(systemName: "music.note").font(.system(size: 14)).foregroundStyle(Theme.mutedForeground))
                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.border))
-                    .frame(width: 36, height: 36)
+                    .frame(width: Self.artwork, height: Self.artwork)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(value.isEmpty ? String(localized: "Niente in riproduzione") : value.title)
                         .font(.rowTitle).foregroundStyle(Theme.foreground).lineLimit(1)
-                    Text(subtitle(value)).font(.rowDetail).foregroundStyle(Theme.mutedForeground).lineLimit(1)
+                    if let error {
+                        FittedText(.failure(error)).font(.system(size: 11))
+                    } else {
+                        Text(subtitle(value)).font(.rowDetail).foregroundStyle(Theme.mutedForeground).lineLimit(1)
+                    }
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if !value.isEmpty, let duration = value.duration, duration > 0 {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    ProgressLine(position: value.position(at: context.date) ?? 0, duration: duration)
-                }
+            .frame(height: Self.artwork)
+            // Its room stays while nothing plays or the length isn't known: the buttons don't move between songs.
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                ProgressLine(position: value.position(at: context.date) ?? 0, duration: max(duration, 1))
             }
+            .opacity(duration > 0 ? 1 : 0)
+            .accessibilityHidden(duration <= 0)
             HStack(spacing: 4) {
                 MediaButton(symbol: "backward.fill", label: "Precedente") { model.pressMedia(.previous, on: device) }
                 MediaButton(symbol: value.isPlaying ? "pause.fill" : "play.fill", label: value.isPlaying ? "Pausa" : "Riproduci", prominent: true) {
@@ -39,10 +46,17 @@ struct NowPlayingView: View {
                 MediaButton(symbol: "speaker.wave.3.fill", label: "Alza volume") { model.pressMedia(.volumeUp, on: device) }
             }
             .disabled(!device.connected)
-            if let error = model.mediaKeysError {
-                Text(error).font(.system(size: 11)).foregroundStyle(Theme.destructive).fixedSize(horizontal: false, vertical: true)
-            }
         }
+    }
+
+    /// Tall enough for a title and two lines about what went wrong.
+    private static let artwork: CGFloat = 46
+
+    /// Why the last button didn't work, or why the phone doesn't say what it plays.
+    private var error: String? {
+        if let error = model.mediaKeysError { return error }
+        if case .failed(let reason) = model.phoneMediaState[device.id] { return reason }
+        return nil
     }
 
     private func subtitle(_ value: NowPlaying) -> String {
@@ -54,7 +68,6 @@ struct NowPlayingView: View {
         }
         switch model.phoneMediaState[device.id] {
         case .connecting: return String(localized: "Collegamento a \(device.name)…")
-        case .failed(let reason): return reason
         default: return device.name
         }
     }

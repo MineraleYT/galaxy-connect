@@ -19,6 +19,15 @@ enum AppArchitecture {
         #endif
     }()
 
+    /// For a bug report.
+    var reportName: String {
+        switch self {
+        case .appleSilicon: "Apple Silicon (arm64)"
+        case .intel: "Intel (x86_64)"
+        case .rosetta: "Intel (x86_64) with Rosetta"
+        }
+    }
+
     /// For the log: the slice and how it runs.
     var logName: String {
         switch self {

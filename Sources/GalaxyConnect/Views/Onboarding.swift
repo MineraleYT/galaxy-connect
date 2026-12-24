@@ -152,7 +152,7 @@ struct OnboardingWaitingView: View {
             } else {
                 ProgressView().controlSize(.small)
                 Text("Carico l'account…").font(.system(size: 13, weight: .medium))
-                Text("Se macOS chiede la password del Portachiavi, consenti l'accesso a Galaxy Connect.")
+                Text("Se macOS chiede la password, consenti l'accesso.")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.6))
                     .multilineTextAlignment(.center)
@@ -205,7 +205,7 @@ private struct WelcomeStep: View {
                 .frame(maxWidth: 520)
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: "info.circle")
-                    Text("Galaxy Connect è un progetto indipendente: non è affiliato a Samsung né approvato da Samsung. Galaxy è un marchio di Samsung Electronics.")
+                    Text("Progetto indipendente, non affiliato a Samsung.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.system(size: 11.5))
@@ -263,14 +263,15 @@ private struct AccountStep: View {
                 VStack(spacing: 8) {
                     Text("Accedi con il tuo account Samsung")
                         .font(.system(size: 24, weight: .bold))
-                    Text("Usa lo stesso account del tuo telefono: così Galaxy Connect trova i tuoi telefoni e tablet. La password la inserisci solo sulla pagina di Samsung.")
+                    Text("Usa lo stesso account del telefono. La password la inserisci solo sulla pagina di Samsung.")
                         .font(.system(size: 13.5))
                         .foregroundStyle(.white.opacity(0.72))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 480)
-                state
+                // As tall in every state, or everything above would move: the page is centred.
+                Steady(AccountFace(account: model.account, error: model.accountError), among: AccountFace.all) { state($0) }
                     .frame(maxWidth: 440)
             }
             .foregroundStyle(.white)
@@ -290,8 +291,8 @@ private struct AccountStep: View {
         }
     }
 
-    @ViewBuilder private var state: some View {
-        switch model.account {
+    @ViewBuilder private func state(_ face: AccountFace) -> some View {
+        switch face.account {
         case .loading:
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
@@ -301,16 +302,14 @@ private struct AccountStep: View {
             VStack(spacing: 12) {
                 Button("Accedi con Samsung…") { model.signIn() }
                     .buttonStyle(OnboardingButtonStyle())
-                if let error = model.accountError {
-                    Text(error)
+                // The error takes the place of the advice.
+                if let error = face.error {
+                    failure(error)
+                } else {
+                    Label("Tieni acceso il Bluetooth del Mac.", systemImage: "dot.radiowaves.left.and.right")
                         .font(.system(size: 12))
-                        .foregroundStyle(Color(red: 1, green: 0.5, blue: 0.48))
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(.white.opacity(0.6))
                 }
-                Label("Tieni acceso il Bluetooth del Mac: serve per registrarlo sul tuo account.", systemImage: "dot.radiowaves.left.and.right")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.6))
                 Button("Continua senza accedere") { next() }
                     .buttonStyle(.plain)
                     .font(.system(size: 12.5))
@@ -322,11 +321,7 @@ private struct AccountStep: View {
             VStack(spacing: 12) {
                 Button("Riprova") { model.retryRestore() }
                     .buttonStyle(OnboardingButtonStyle())
-                Text(verbatim: error)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color(red: 1, green: 0.5, blue: 0.48))
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                failure(error)
             }
         case .signingIn(let text):
             HStack(spacing: 12) {
@@ -359,6 +354,12 @@ private struct AccountStep: View {
                 }
             }
         }
+    }
+
+    private func failure(_ error: String) -> some View {
+        FittedText(Text(verbatim: error).foregroundStyle(Color(red: 1, green: 0.5, blue: 0.48)))
+            .font(.system(size: 12))
+            .multilineTextAlignment(.center)
     }
 }
 
@@ -445,12 +446,7 @@ private struct DemoHub: View {
             .frame(maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { sky = $0 }
 
-            Text(hint)
-                .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.85))
-                .multilineTextAlignment(.center)
-                .contentTransition(.opacity)
-                .animation(.easeInOut(duration: 0.25), value: hint)
+            HubHint(text: hint)
                 .padding(.horizontal, 24)
                 .padding(.bottom, 12)
 
@@ -520,19 +516,23 @@ private struct DemoHub: View {
     }
 
     private var tray: some View {
-        HStack(alignment: .top, spacing: 28) {
-            ForEach(waiting) { device in
-                DemoTrayItem(device: device, lifted: drag?.id == device.id)
-                    .dragOrTap(in: Self.space) { tapped(device) } moved: { pickUp(device, at: $0) } ended: { trayDropped(device) }
-                    .accessibilityAction(named: Text("Connetti")) { land(device, at: dock(freeAngle(near: .pi * 0.75, excluding: device.id))) }
-                    .transition(.scale(scale: 0.5).combined(with: .opacity))
+        // As tall when its devices leave it.
+        Steady(waiting, among: devices.map { [$0] }) { waiting in
+            HStack(alignment: .top, spacing: 28) {
+                ForEach(waiting) { device in
+                    DemoTrayItem(device: device, lifted: drag?.id == device.id)
+                        .dragOrTap(in: Self.space) { tapped(device) } moved: { pickUp(device, at: $0) } ended: { trayDropped(device) }
+                        .accessibilityAction(named: Text("Connetti")) { land(device, at: dock(freeAngle(near: .pi * 0.75, excluding: device.id))) }
+                        .transition(.scale(scale: 0.5).combined(with: .opacity))
+                }
+                if waiting.isEmpty {
+                    Text("Tutti i dispositivi sono collegati.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
-            if waiting.isEmpty {
-                Text("Tutti i dispositivi sono collegati.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.5))
-                    .frame(maxWidth: .infinity, minHeight: 70)
-            }
+            .frame(maxWidth: .infinity)
         }
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity)

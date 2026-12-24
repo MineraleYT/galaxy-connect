@@ -30,7 +30,6 @@ public struct MediaPlayerState: Equatable, Sendable {
     private let settle: Duration
     private let grace: Duration
     private let shouldPause: () -> Bool
-    private let shouldResume: () -> Bool
     private var ringing = false
     private var busy = false
     private var paused: Set<String> = []
@@ -40,12 +39,11 @@ public struct MediaPlayerState: Equatable, Sendable {
     /// - grace: how long the line must stay free before resuming. A call answered on the phone stops
     ///   ringing here a moment before the network announces it as connected.
     public init(player: MediaPlayer, settle: Duration = .milliseconds(400), grace: Duration = .milliseconds(2500),
-                shouldPause: @escaping () -> Bool, shouldResume: @escaping () -> Bool) {
+                shouldPause: @escaping () -> Bool) {
         self.player = player
         self.settle = settle
         self.grace = grace
         self.shouldPause = shouldPause
-        self.shouldResume = shouldResume
     }
 
     /// Call on every change. `ringing`: a call is coming in; `busy`: any call, on this Mac or on the phone.
@@ -107,7 +105,7 @@ public struct MediaPlayerState: Equatable, Sendable {
         guard !Task.isCancelled, !busy else { return }
         let ours = paused
         paused = []
-        guard shouldResume(), let state, !state.isPlaying, let app = state.app, ours.contains(app) else { return }
+        guard let state, !state.isPlaying, let app = state.app, ours.contains(app) else { return }
         player.play()
     }
 }
