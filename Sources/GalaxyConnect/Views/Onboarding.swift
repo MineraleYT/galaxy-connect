@@ -777,13 +777,13 @@ private struct StarField: View {
 /// The last step: a star for the project, and where to report problems.
 private struct GitHubStep: View {
     private static let repository = URL(string: "https://github.com/MineraleYT/galaxy-connect")!
+    /// Goes up each time the star's animation should play.
+    @State private var plays = 0
 
     var body: some View {
         ScrollView {
             VStack(spacing: 22) {
-                Image(systemName: "star.fill")
-                    .font(.system(size: 40))
-                    .foregroundStyle(Color(red: 1, green: 0.8, blue: 0.35))
+                StarBurst(plays: plays)
                     .frame(width: 96, height: 96)
                     .background(Circle().fill(.black.opacity(0.3)))
                     .overlay(Circle().strokeBorder(.white.opacity(0.1)))
@@ -801,6 +801,7 @@ private struct GitHubStep: View {
                     Label("Metti una stella su GitHub", systemImage: "star")
                 }
                 .buttonStyle(OnboardingButtonStyle())
+                .onHover { if $0 { plays += 1 } }
                 VStack(spacing: 10) {
                     Text("Qualcosa non funziona? Apri una issue su GitHub e descrivi il problema.")
                         .font(.system(size: 12.5))
@@ -820,6 +821,98 @@ private struct GitHubStep: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .defaultScrollAnchor(.center)
+        .task {
+            // Once the step has slid in.
+            try? await Task.sleep(for: .seconds(0.5))
+            if !Task.isCancelled { plays += 1 }
+        }
+    }
+}
+
+/// A star being given, like on GitHub: the outline shrinks, then pops back filled
+/// in gold while a ring and sparks fly out. With Reduce Motion it is just the gold star.
+private struct StarBurst: View {
+    let plays: Int
+    @Environment(\.ambientMotion) private var motion
+
+    private struct Pose {
+        var scale = 1.0
+        var angle = 0.0
+        /// 0 outline, 1 gold.
+        var fill = 0.0
+        /// How far the ring and the sparks have gone, 0 to 1; they show only in between.
+        var burst = 0.0
+    }
+
+    private static let gold = Color(red: 1, green: 0.8, blue: 0.35)
+    private static let sparkColors = [gold, Color(red: 0.55, green: 0.65, blue: 1), Color(red: 1, green: 0.55, blue: 0.7)]
+
+    var body: some View {
+        if motion == .reduced {
+            star(Pose(fill: 1))
+        } else {
+            Color.clear
+                .keyframeAnimator(initialValue: Pose(), trigger: plays) { content, pose in
+                    content
+                        .overlay { sparks(pose.burst) }
+                        .overlay { star(pose) }
+                } keyframes: { _ in
+                    // Each track starts with a move, so a replay begins from the outline again.
+                    KeyframeTrack(\.scale) {
+                        MoveKeyframe(1)
+                        CubicKeyframe(0.45, duration: 0.18)
+                        SpringKeyframe(1, duration: 0.7, spring: .bouncy(duration: 0.4, extraBounce: 0.2))
+                    }
+                    KeyframeTrack(\.angle) {
+                        MoveKeyframe(0)
+                        CubicKeyframe(-36, duration: 0.18)
+                        SpringKeyframe(0, duration: 0.7, spring: .bouncy(duration: 0.45))
+                    }
+                    KeyframeTrack(\.fill) {
+                        MoveKeyframe(0)
+                        LinearKeyframe(0, duration: 0.16)
+                        LinearKeyframe(1, duration: 0.06)
+                    }
+                    KeyframeTrack(\.burst) {
+                        MoveKeyframe(0)
+                        LinearKeyframe(0, duration: 0.18)
+                        LinearKeyframe(1, duration: 0.65, timingCurve: .easeOut)
+                    }
+                }
+        }
+    }
+
+    private func star(_ pose: Pose) -> some View {
+        ZStack {
+            Image(systemName: "star").foregroundStyle(.white.opacity(0.7)).opacity(1 - pose.fill)
+            Image(systemName: "star.fill").foregroundStyle(Self.gold).opacity(pose.fill)
+        }
+        .font(.system(size: 40))
+        .scaleEffect(pose.scale)
+        .rotationEffect(.degrees(pose.angle))
+    }
+
+    /// Reaches past the circle around the star, without taking room in the layout.
+    private func sparks(_ progress: Double) -> some View {
+        let fade = 1 - progress
+        let diameter = 28 + 84 * progress
+        return ZStack {
+            Circle()
+                .stroke(Self.gold.opacity(0.7 * fade), lineWidth: 5 * fade)
+                .frame(width: diameter, height: diameter)
+            ForEach(0..<12, id: \.self) { index in
+                let long = index.isMultiple(of: 2)
+                let dot = (long ? 6 : 4) * fade
+                Circle()
+                    .fill(Self.sparkColors[index % 3].opacity(min(1, fade * 2)))
+                    .frame(width: dot, height: dot)
+                    .offset(y: -(22 + (long ? 54 : 40) * progress))
+                    .rotationEffect(.degrees(Double(index) * 30))
+            }
+        }
+        .frame(width: 170, height: 170)
+        .opacity(progress > 0 && progress < 1 ? 1 : 0)
+        .allowsHitTesting(false)
     }
 }
 
