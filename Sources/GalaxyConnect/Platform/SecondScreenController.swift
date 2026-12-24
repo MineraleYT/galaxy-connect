@@ -219,6 +219,9 @@ final class SecondScreenController {
             case .ended(let reason):
                 Log.link.error("Second screen: USB channel failed: \(reason, privacy: .public)")
                 link.stop()
+                // An earlier session over adb may still hold our ports on the
+                // tablet: the channel cannot open them until adb lets go.
+                await ADBBridge.releaseReverse([Self.rtspPort, Self.uibcPort])
             case .silent:
                 // A daemon restarted by Android reads nothing until the gadget binds again.
                 link.stop()
@@ -976,6 +979,15 @@ enum ADBBridge {
         for arguments in [["-d", "forward", "tcp:\(micePort)", "tcp:\(micePort)"]] + ports.map({ ["-d", "reverse", "tcp:\($0)", "tcp:\($0)"] }) {
             let (status, _) = await run(adb, arguments)
             Log.link.info("Second screen: adb \(arguments.joined(separator: " "), privacy: .public) -> \(status, privacy: .public)")
+        }
+    }
+
+    /// Removes the reverse forwards `prepare` made. They outlive the session, and the app.
+    static func releaseReverse(_ ports: [UInt16]) async {
+        guard let adb else { return }
+        for port in ports {
+            let (status, _) = await run(adb, ["-d", "reverse", "--remove", "tcp:\(port)"])
+            if status == 0 { Log.link.notice("Second screen: adb still held port \(port, privacy: .public) on the tablet, released") }
         }
     }
 
