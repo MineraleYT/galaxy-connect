@@ -232,6 +232,7 @@ struct GeneralPage: View {
                 AppDelegate.applyDockPreference()
                 model.defaultDeviceID = nil
                 model.findEnabled = false
+                model.callsController.contacts.preferenceReset()
                 for device in model.devices where model.phoneMediaOn(device) { model.setPhoneMedia(false, for: device) }
             }
         } message: {
@@ -553,6 +554,10 @@ struct CallsPage: View {
                     if calls.isOn {
                         CallsStatusRow(readySince: calls.readySince, reconnecting: calls.reconnecting)
                     }
+                    // macOS's permission prompt must not cover a ringing call.
+                    SettingsToggleRow("Mostra i nomi dei Contatti", detail: contactsDetail(calls.contacts),
+                                      isOn: Binding(get: { calls.contacts.isOn }, set: { calls.contacts.setOn($0) }),
+                                      disabled: calls.call?.isRinging == true)
                     SettingsRow("Avviso di chiamata in arrivo",
                                 detail: "Come il Mac ti mostra chi chiama. Il pop-up ha l'aspetto di una notifica, con Accetta e Rifiuta sempre visibili; nella notifica di sistema macOS li mette sotto Opzioni.") {
                         Picker("Avviso di chiamata in arrivo", selection: $callAlert) {
@@ -593,7 +598,7 @@ struct CallsPage: View {
                             VStack(spacing: 0) {
                                 ForEach(Array(calls.recentCalls.enumerated()), id: \.element.id) { index, call in
                                     if index > 0 { Rectangle().fill(Theme.borderSoft).frame(height: 1) }
-                                    RecentCallRow(call: call, now: context.date) {
+                                    RecentCallRow(call: call, caller: calls.contacts.identify(call.caller).label, now: context.date) {
                                         withAnimation(.smooth(duration: 0.25)) { calls.removeRecentCall(call) }
                                     }
                                 }
@@ -614,7 +619,16 @@ struct CallsPage: View {
                     .padding(.horizontal, 12)
             }
         }
-        .task { calls.recoverLeftover() }
+        .task {
+            calls.recoverLeftover()
+            calls.contacts.refreshAccess()
+        }
+    }
+
+    private func contactsDetail(_ contacts: CallerContacts) -> LocalizedStringKey {
+        contacts.isBlocked
+            ? "Consenti l'accesso a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Contatti."
+            : "Chi chiama compare con il nome che ha nei Contatti del Mac. I contatti restano sul Mac."
     }
 }
 
@@ -647,6 +661,8 @@ private struct CallsStatusRow: View {
 /// The caller is shown as given, never as Markdown.
 private struct RecentCallRow: View {
     let call: CallsController.RecentCall
+    /// Name and number to show; empty when hidden.
+    let caller: String
     let now: Date
     let remove: () -> Void
 
@@ -654,7 +670,7 @@ private struct RecentCallRow: View {
         HStack(spacing: 14) {
             IconTile(systemName: call.duration == nil ? "phone.down" : "phone.arrow.down.left")
             VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: call.caller.isEmpty ? String(localized: "Numero sconosciuto") : call.caller)
+                Text(verbatim: caller.isEmpty ? String(localized: "Numero sconosciuto") : caller)
                     .font(.rowTitle)
                     .foregroundStyle(Theme.foreground)
                     .lineLimit(1)
@@ -671,10 +687,10 @@ private struct RecentCallRow: View {
             // Same icon buttons as the clipboard history. Copy always takes the number
             // (also when a name is shown); a hidden number has nothing to copy.
             HStack(spacing: 6) {
-                if !call.number.isEmpty {
+                if !call.caller.number.isEmpty {
                     CopyButton(help: "Copia il numero") {
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(call.number, forType: .string)
+                        NSPasteboard.general.setString(call.caller.number, forType: .string)
                     }
                 }
                 Button(action: remove) {
@@ -709,7 +725,8 @@ private struct CallCard: View {
     let revision: Int
 
     private var title: String {
-        call.caller.label.isEmpty ? String(localized: "Numero sconosciuto") : call.caller.label
+        let caller = model.callsController.contacts.identify(call.caller).label
+        return caller.isEmpty ? String(localized: "Numero sconosciuto") : caller
     }
 
     var body: some View {

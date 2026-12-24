@@ -8,13 +8,16 @@ import SwiftUI
 /// (full-screen ones too) without taking focus from the app in use.
 @MainActor
 final class IncomingCallPanel {
-    /// Who is calling, as the network gave it. Either part may be empty.
-    struct Caller: Equatable {
+    /// Who is calling. Name and number may be empty.
+    struct Caller {
         var name: String
         var number: String
+        /// The contact's picture, instead of the monogram.
+        var photo: NSImage?
     }
 
     private var panel: NSPanel?
+    private var host: FirstClickHostingView<IncomingCallCard>?
     private var shownFrame: NSRect = .zero
     /// Bumped on every show and dismiss, so a slide-out that finishes late doesn't hide a newer card.
     private var generation = 0
@@ -31,6 +34,7 @@ final class IncomingCallPanel {
         let panel = panel ?? makePanel()
         let host = FirstClickHostingView(rootView: card)
         host.frame.size = host.fittingSize
+        self.host = host
         panel.contentView = host
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let size = host.fittingSize
@@ -56,6 +60,18 @@ final class IncomingCallPanel {
         }
     }
 
+    /// Changes who the card on screen names, in place: a click on its buttons under way still counts.
+    /// Does nothing once the card is closed.
+    func update(_ caller: Caller) {
+        guard isShown, let panel, let host else { return }
+        host.rootView.caller = caller
+        let height = host.fittingSize.height
+        guard height != shownFrame.height else { return }
+        shownFrame.origin.y += shownFrame.height - height // the top edge stays put
+        shownFrame.size.height = height
+        panel.setFrame(shownFrame, display: true)
+    }
+
     /// Slides the card out: the call stopped ringing here, or the close button was clicked.
     func dismiss() {
         guard let panel, isShown else { return }
@@ -74,6 +90,7 @@ final class IncomingCallPanel {
                 guard let self, self.generation == token else { return }
                 panel.orderOut(nil)
                 panel.contentView = nil
+                self.host = nil
             }
         }
     }
@@ -113,7 +130,7 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
 /// macOS's banners; it only hides the card (the call keeps ringing, and stays in the window).
 /// Caller text is shown as given, never as Markdown.
 private struct IncomingCallCard: View {
-    let caller: IncomingCallPanel.Caller
+    var caller: IncomingCallPanel.Caller
     let accept: () -> Void
     let decline: () -> Void
     let open: () -> Void
@@ -165,7 +182,7 @@ private struct IncomingCallCard: View {
     private var banner: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
-                CallerAvatar(name: caller.name)
+                CallerAvatar(name: caller.name, photo: caller.photo)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: title)
                         .font(.system(size: 13, weight: .semibold))
@@ -224,10 +241,11 @@ private struct BannerBackground: ViewModifier {
     }
 }
 
-/// The contact's monogram (a person without a name), grey like Contacts', with the app's
+/// The contact's picture, else the monogram (a person without a name), grey like Contacts', with the app's
 /// icon on its corner, as macOS shows communication notifications.
 private struct CallerAvatar: View {
     let name: String
+    let photo: NSImage?
 
     private static let size: CGFloat = 35
 
@@ -239,7 +257,13 @@ private struct CallerAvatar: View {
     var body: some View {
         ZStack {
             Circle().fill(LinearGradient(colors: [Color(white: 0.66), Color(white: 0.52)], startPoint: .top, endPoint: .bottom))
-            if initials.isEmpty {
+            if let photo {
+                Image(nsImage: photo)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: Self.size, height: Self.size)
+                    .clipShape(Circle())
+            } else if initials.isEmpty {
                 Image(systemName: "person.fill")
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(.white)

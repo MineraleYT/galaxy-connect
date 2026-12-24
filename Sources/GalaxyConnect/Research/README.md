@@ -42,7 +42,7 @@ DistributedNotificationCenter.default().postNotificationName(
 | `storage`, `storageStop` | `phone`, `tablet` or none | Phone files in Finder |
 | `multiControl`, `multiControlStop` | `phone`, `tablet` or none | Multi Control |
 | `hotspot`, `hotspotStop` | – | Auto Hotspot: ask the first connected phone and join it; leave it |
-| `callPopup`, `callNotification` | `<name>\|<number>` or none | Shows the incoming call pop-up or notification with an example caller |
+| `callPopup`, `callNotification` | `<name>\|<number>` or none; the pop-up also takes `\|<picture's path>` | Shows the incoming call pop-up or notification with an example caller. The pop-up looks the number up in Contacts, once calls were turned on |
 | `phoneMedia` | `<kind>:on` or `<kind>:off` | The device panel's Media control switch |
 | `showDevice` | `phone`, `tablet` | Opens that device's panel in the main window |
 | `nowPlaying` | – | Prints what the phone media switch shows (track, status, position, errors) to stdout |

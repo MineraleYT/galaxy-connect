@@ -25,12 +25,13 @@ extension AppModel {
             if let phone = model.devices.first(where: { $0.kind == .phone && $0.connected }) { model.connectToHotspot(on: phone) }
         }
         observe("hotspotStop") { model, _ in model.disconnectHotspot() }
-        // Object "<name>|<number>" (either may be empty): the incoming call pop-up, without a call.
+        // Object "<name>|<number>|<picture's path>" (each may be empty): the incoming call pop-up, without a call.
         observe("callPopup") { model, object in
             let parts = (object ?? "Mario Rossi|+39 333 123 4567").split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-            model.callsController.previewPopup(name: parts[0], number: parts.count > 1 ? parts[1] : "")
+            model.callsController.previewPopup(name: parts[0], number: parts.count > 1 ? parts[1] : "",
+                                               photo: parts.count > 2 ? parts[2] : nil)
         }
-        // Same object: the incoming call notification, without a call (its buttons only open the window).
+        // Object "<name>|<number>": the incoming call notification, without a call (its buttons only open the window).
         observe("callNotification") { _, object in
             let parts = (object ?? "Mario Rossi|+39 333 123 4567").split(separator: "|", omittingEmptySubsequences: false).map(String.init)
             Notifier.requestPermission { _ in

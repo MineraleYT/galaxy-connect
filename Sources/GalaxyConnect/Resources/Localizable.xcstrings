@@ -971,6 +971,16 @@
         }
       }
     },
+    "Chi chiama compare con il nome che ha nei Contatti del Mac. I contatti restano sul Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Callers show up with their name in the Mac's Contacts. Your contacts stay on this Mac."
+          }
+        }
+      }
+    },
     "Chiamata" : {
       "localizations" : {
         "en" : {
@@ -1557,6 +1567,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Allow Bluetooth for Galaxy Connect in System Settings > Privacy & Security > Bluetooth."
+          }
+        }
+      }
+    },
+    "Consenti l'accesso a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Contatti." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Galaxy Connect in System Settings > Privacy & Security > Contacts."
           }
         }
       }
@@ -3337,6 +3357,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Show Camera"
+          }
+        }
+      }
+    },
+    "Mostra i nomi dei Contatti" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show names from Contacts"
           }
         }
       }

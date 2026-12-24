@@ -1361,6 +1361,8 @@ enum Prefs {
     static let clipboardImages = "feature.clipboard.images"
     static let clipboardHistory = "feature.clipboard.history"
     static let calls = "feature.calls"
+    /// Callers are shown with their name in the Mac's Contacts; on unless turned off.
+    static let callContacts = "feature.calls.contacts"
     static let find = "feature.find"
     /// How a call ringing here is announced: CallsController.Alert, the pop-up unless changed.
     static let callAlert = "feature.calls.alert"
@@ -1401,7 +1403,7 @@ enum Prefs {
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, files, multiControl,
                                      budsSwitch, budsDevice, secondScreen, phoneMedia, openWindowAtLaunch, appearance,
-                                     notifyConnections, notifyImages, notifyBattery, notifyMissedCalls,
+                                     notifyConnections, notifyImages, notifyBattery, notifyMissedCalls, callContacts,
                                      hideDockIcon, defaultDevice, find]
 
     static func reset() {
