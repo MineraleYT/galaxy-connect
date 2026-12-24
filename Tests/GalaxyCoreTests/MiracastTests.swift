@@ -37,6 +37,47 @@ import Testing
         #expect(idr.contains(.keyFrameRequested))
     }
 
+    /// M4 for a sink with these `wfd2_video_formats`, and the codec agreed on.
+    private func m4(preferHEVC: Bool, formats: String?) throws -> (body: String, codec: WFDVideoCodec) {
+        var source = WFDSource()
+        source.preferHEVC = preferHEVC
+        source.hevcSize = (2960, 1848)
+        source.extraParameters = ["wfd2_video_formats: old", "x_other: 1"]
+        _ = source.start()
+        _ = try source.receive(Data("RTSP/1.0 200 OK\r\nCSeq: 1\r\n\r\n".utf8))
+        _ = try source.receive(Data("OPTIONS * RTSP/1.0\r\nCSeq: 1\r\nRequire: org.wfa.wfd1.0\r\n\r\n".utf8))
+        let caps = (formats.map { "wfd2_video_formats: \($0)\r\n" } ?? "") + "wfd_client_rtp_ports: RTP/AVP/UDP;unicast 19000 0 mode=play\r\n"
+        let output = try source.receive(Data("RTSP/1.0 200 OK\r\nCSeq: 2\r\nContent-Length: \(caps.utf8.count)\r\n\r\n\(caps)".utf8))
+        guard case .send(let data)? = output.first else { return ("", source.codec) }
+        return (String(decoding: data, as: UTF8.self), source.codec)
+    }
+
+    /// The formats a Galaxy Tab S9 lists: H.264 twice, then H.265.
+    private static let tabS9Formats = "00 01 01 0040 00000001bde1 0000c0300000 0000000003c0 00 0000 0000 0f 00, 01 02 0040 00000001bde1 0000c0300000 0000000003c0 00 0000 0000 0f 00, 02 01 0008 00000001bde1 0000c0300000 0000000003c0 00 0000 0000 0f 00"
+
+    @Test func hevcWhenPreferredAndListed() throws {
+        let (body, codec) = try m4(preferHEVC: true, formats: Self.tabS9Formats)
+        #expect(codec == .hevc)
+        #expect(body.contains("\r\nwfd2_video_formats: 00 02 01 0010 000000000000 000200000000 "))
+        #expect(body.contains("\r\nwfd_sec_sink_resolution: 2960x1848\r\n"))
+        // Ours replaces the one from the extra parameters; the others stay.
+        #expect(!body.contains("wfd2_video_formats: old") && body.contains("x_other: 1"))
+    }
+
+    @Test(arguments: [(false, tabS9Formats), (true, "none"), (true, nil),
+                      (true, "00 01 01 0040 00000001bde1 0000c0300000 0000000003c0 00 0000 0000 0f 00, 01 02 0040 000000000002 000000000000 000000000000 00 0000 0000 0f 00")] as [(Bool, String?)])
+    func h264Otherwise(preferHEVC: Bool, formats: String?) throws {
+        let (body, codec) = try m4(preferHEVC: preferHEVC, formats: formats)
+        #expect(codec == .h264)
+        #expect(!body.contains("wfd_sec_sink_resolution") && body.contains("wfd2_video_formats: old"))
+    }
+
+    @Test(arguments: [("SM-X710", 120), ("SM-X916B", 120), ("sm-x920", 120), ("SM-T870", 120), ("SM-T976B", 120),
+                      ("SM-T860", 60), ("SM-T733", 60), ("SM-X510", 60), ("SM-X210", 60), (nil, 60)] as [(String?, Int)])
+    func refreshRateByModel(model: String?, rate: Int) {
+        #expect(SecondScreen.refreshRate(model: model) == rate)
+    }
+
     /// A sink port beyond 65535 (in M3 or in the SETUP Transport) is ignored like a non-numeric one,
     /// so PLAY never hands out a port the app can't turn into a UInt16.
     @Test(arguments: [(m3: 70000, setup: 19000), (m3: 19000, setup: 70000), (m3: 70000, setup: 70000), (m3: 65536, setup: 65536)])
@@ -99,6 +140,78 @@ import Testing
             #expect(payload.count == 14 + 6 + au.count)
             #expect(payload.suffix(au.count) == au)
         }
+    }
+
+    /// HEVC: its own stream type in the PMT, and the delimiter after the frame.
+    @Test func hevcTransportStream() throws {
+        var packetizer = MPEGTSPacketizer()
+        packetizer.codec = .hevc
+        let au = Data([0, 0, 0, 1, 0x26, 0x01]) + Data(repeating: 0xAB, count: 100)
+        let ts = try #require(packetizer.packetize(accessUnit: au, pts90k: 90_000, keyFrame: true).first).dropFirst(12)
+        let packets = stride(from: ts.startIndex, to: ts.endIndex, by: 188).map { [UInt8](ts[$0..<($0 + 188)]) }
+        func pid(_ packet: [UInt8]) -> Int { Int(packet[1] & 0x1F) << 8 | Int(packet[2]) }
+        let pmt = try #require(packets.first { pid($0) == 0x100 })
+        // TS header (4), pointer (1), 12 bytes of section before the stream entry.
+        #expect(pmt[17] == 0x24)
+        let video = try #require(packets.first { pid($0) == 0x1011 })
+        #expect(Data(video).suffix(au.count + 7) == au + Data([0, 0, 0, 1, 0x46, 0x01, 0x50]))
+    }
+
+    // MARK: Pacing
+
+    /// Runs `count` frames at 120 fps captured from `start` on, each `transit` seconds on its way.
+    private func run(_ pacing: inout SinkPacing, from start: Double, count: Int, transit: (Int) -> Double = { _ in 0.005 },
+                     bytes: Int = 1000, isRepeat: Bool = false) -> [UInt64] {
+        (0..<count).map { index in
+            let captured = start + Double(index) / 120
+            return pacing.timestamp(captured: captured, sent: captured + transit(index), bytes: bytes, isRepeat: isRepeat)
+        }
+    }
+
+    @Test func pacingTakesANewReferenceOnceSettled() {
+        var pacing = SinkPacing(lead: 0.02)
+        // The first frame, a key frame, leaves 60 ms late.
+        let pts = run(&pacing, from: 100, count: 600) { $0 == 0 ? 0.06 : 0.005 }
+        let restarts = pts.indices.filter { pts[$0] == 0 }
+        #expect(restarts.count == 2 && restarts[0] == 0)
+        #expect((230...260).contains(restarts[1]))
+        // Then the times are even, whatever the way took, and `lead` after a frame's arrival.
+        let steady = pts[(restarts[1] + 2)...]
+        #expect(zip(steady, steady.dropFirst()).allSatisfy { abs(Int($1) - Int($0) - 750) <= 1 })
+        #expect(abs(pacing.delay - 0.025) < 0.001)
+    }
+
+    @Test func pacingIgnoresJitter() {
+        var pacing = SinkPacing(lead: 0.02)
+        let pts = run(&pacing, from: 100, count: 1200) { 0.005 + Double($0 % 7) * 0.0005 }
+        let steady = pts.suffix(600)
+        #expect(zip(steady, steady.dropFirst()).allSatisfy { abs(Int($1) - Int($0) - 750) <= 1 })
+    }
+
+    /// Heavy frames get more time at once; it goes back only after a while. Time never runs backwards.
+    @Test func pacingFollowsTheLoad() {
+        var pacing = SinkPacing(lead: 0.02)
+        _ = run(&pacing, from: 100, count: 480)
+        let light = pacing.delay
+        let heavy = run(&pacing, from: 104, count: 240, bytes: 40_000)
+        #expect(pacing.delay > light + 0.004)
+        #expect(zip(heavy, heavy.dropFirst()).allSatisfy { $0 < $1 })
+        let after = run(&pacing, from: 106, count: 600)
+        #expect(pacing.delay > light + 0.004)
+        #expect(zip(after, after.dropFirst()).allSatisfy { $0 < $1 })
+        _ = run(&pacing, from: 111, count: 1200)
+        #expect(abs(pacing.delay - light) < 0.001)
+    }
+
+    /// The reference is renewed every minute, and after 10 s already on a still screen.
+    @Test func pacingRenewsTheReference() {
+        var moving = SinkPacing(lead: 0.02)
+        let pts = run(&moving, from: 100, count: 120 * 70)
+        #expect(pts.filter { $0 == 0 }.count == 3)
+        var still = SinkPacing(lead: 0.02)
+        _ = run(&still, from: 100, count: 360)
+        let repeats = (0..<48).map { still.timestamp(captured: 103 + Double($0) / 4, sent: 103.01 + Double($0) / 4, bytes: 500, isRepeat: true) }
+        #expect(repeats.filter { $0 == 0 }.count == 1)
     }
 
     @Test func crcMatchesMPEG2() {

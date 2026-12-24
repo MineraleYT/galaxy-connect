@@ -1911,12 +1911,12 @@
         }
       }
     },
-    "Encoder H.264 non disponibile (%d)." : {
+    "Encoder video non disponibile (%d)." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "H.264 encoder not available (%d)."
+            "value" : "Video encoder not available (%d)."
           }
         }
       }

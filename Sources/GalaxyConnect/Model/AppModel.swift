@@ -796,7 +796,8 @@ final class AppModel {
         let sent = connection.requestSecondScreen(start: true, usb: true)
         Log.link.info("Second screen start requested over USB: \(sent, privacy: .public)")
         guard sent else { return }
-        secondScreenController.start(tabletIP: connection.peerIP)
+        let model = devices.first { connections[$0.id] === connection }?.model
+        secondScreenController.start(tabletIP: connection.peerIP, model: model)
     }
 
     func stopSecondScreen() {
