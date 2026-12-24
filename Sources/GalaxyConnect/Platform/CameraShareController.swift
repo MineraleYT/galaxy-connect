@@ -241,7 +241,7 @@ final class RTSPClient {
 
     init(host: String, port: UInt16) {
         connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
-        base = RTSPRequest.base(host: host, port: port)
+        base = "rtsp://\(host):\(port)/"
     }
 
     func describe() async throws -> H264SDP {
@@ -266,7 +266,7 @@ final class RTSPClient {
 
     func close() {
         if started, let session {
-            let request = RTSPRequest(method: "TEARDOWN", url: base, cseq: cseq, headers: [("Session", session)])
+            let request = RTSPMessage.request("TEARDOWN", base, cseq: cseq, headers: [("Session", session)])
             connection.send(content: request.encoded, completion: .contentProcessed { [connection] _ in connection.cancel() })
         } else {
             connection.cancel()
@@ -297,7 +297,7 @@ final class RTSPClient {
     }
 
     private func send(_ method: String, _ url: String, _ headers: [(String, String)] = []) async throws -> RTSPResponse {
-        let request = RTSPRequest(method: method, url: url, cseq: cseq, headers: headers)
+        let request = RTSPMessage.request(method, url, cseq: cseq, headers: headers)
         cseq += 1
         // Times out this request only: cancelled as soon as it is answered,
         // so it cannot fail a later request still waiting for its reply.

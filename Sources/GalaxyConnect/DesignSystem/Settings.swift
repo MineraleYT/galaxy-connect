@@ -40,9 +40,7 @@ struct SettingsGroup<Content: View>: View {
         VStack(spacing: 0) {
             Group(subviews: content) { subviews in
                 ForEach(Array(subviews.enumerated()), id: \.element.id) { index, subview in
-                    if index > 0 {
-                        Rectangle().fill(Theme.borderSoft).frame(height: 1)
-                    }
+                    if index > 0 { Hairline() }
                     subview
                 }
             }
@@ -138,6 +136,8 @@ struct IconTile: View {
             .foregroundStyle(Theme.mutedForeground)
             .frame(width: 28, height: 28)
             .background(Theme.hover, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            // The title beside it says what it is; VoiceOver would read the symbol's own name.
+            .accessibilityHidden(true)
     }
 }
 
@@ -146,7 +146,7 @@ struct BatteryLabel: View {
     let percent: Int
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: symbol)
+            Image(systemName: Self.symbol(for: percent))
                 .symbolRenderingMode(.palette)
                 .foregroundStyle(percent <= 20 ? Theme.destructive : Theme.success, Theme.mutedForeground)
             Text("\(percent)%").monospacedDigit()
@@ -157,7 +157,7 @@ struct BatteryLabel: View {
         .accessibilityLabel(Text("Batteria \(percent)%"))
     }
 
-    private var symbol: String {
+    static func symbol(for percent: Int) -> String {
         switch percent {
         case ..<13: return "battery.0percent"
         case ..<38: return "battery.25percent"
@@ -171,26 +171,14 @@ struct BatteryLabel: View {
 /// Bordered button matching T3's default/destructive outline buttons (28 pt tall).
 struct OutlineButtonStyle: ButtonStyle {
     var destructive = false
+    /// A square button for a single icon (its label stays for VoiceOver and the tooltip).
+    var iconOnly = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(destructive ? Theme.destructive : Theme.foreground)
-            .padding(.horizontal, 10)
-            .frame(height: Theme.rowHeight)
-            .background(configuration.isPressed ? Theme.hover : Theme.card,
-                        in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).strokeBorder(Theme.input))
-            .contentShape(Rectangle())
-    }
-}
-
-/// A square, bordered button for a single icon (its label stays for VoiceOver and the tooltip).
-struct IconButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(Theme.foreground)
-            .frame(width: Theme.rowHeight, height: Theme.rowHeight)
+            .padding(.horizontal, iconOnly ? 0 : 10)
+            .frame(width: iconOnly ? Theme.rowHeight : nil, height: Theme.rowHeight)
             .background(configuration.isPressed ? Theme.hover : Theme.card,
                         in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).strokeBorder(Theme.input))
@@ -289,7 +277,7 @@ struct RevealableText: View {
 struct SharePickerButton<Label: View>: View {
     let items: () -> [Any]
     @ViewBuilder let label: Label
-    @State private var anchor = ShareAnchor()
+    @State private var anchor = ViewAnchor()
 
     init(items: @escaping () -> [Any], @ViewBuilder label: () -> Label) {
         self.items = items
@@ -303,17 +291,17 @@ struct SharePickerButton<Label: View>: View {
             guard !shared.isEmpty else { return }
             NSSharingServicePicker(items: shared).show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
         } label: { label }
-        .background(ShareAnchorView(anchor: anchor))
+        .background(ViewAnchorView(anchor: anchor))
     }
 }
 
-/// Holds the AppKit view the share menu points at.
-final class ShareAnchor {
+/// Holds the AppKit view behind a SwiftUI one, so an AppKit menu can be placed next to it.
+final class ViewAnchor {
     weak var view: NSView?
 }
 
-private struct ShareAnchorView: NSViewRepresentable {
-    let anchor: ShareAnchor
+struct ViewAnchorView: NSViewRepresentable {
+    let anchor: ViewAnchor
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         anchor.view = view

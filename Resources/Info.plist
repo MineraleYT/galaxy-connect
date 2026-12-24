@@ -17,6 +17,7 @@
 	<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 	<key>NSBluetoothAlwaysUsageDescription</key><string>Galaxy Connect usa il Bluetooth per trovare e collegare il tuo telefono Galaxy.</string>
 	<key>NSMicrophoneUsageDescription</key><string>Galaxy Connect usa il microfono per le chiamate fatte e ricevute con il tuo telefono Galaxy.</string>
+	<key>NSContactsUsageDescription</key><string>Galaxy Connect usa i Contatti per mostrare il nome di chi chiama. I contatti restano sul Mac.</string>
 	<key>NSLocalNetworkUsageDescription</key><string>Galaxy Connect usa la rete locale per trasferire immagini e file con il tuo telefono Galaxy.</string>
 	<key>NSLocationUsageDescription</key><string>macOS richiede la posizione per cercare la rete Wi‑Fi dell'hotspot del telefono e, se attivi Samsung Find, per mostrare dove si trova il Mac sui tuoi Galaxy.</string>
 	<key>NSLocationWhenInUseUsageDescription</key><string>macOS richiede la posizione per cercare la rete Wi‑Fi dell'hotspot del telefono e, se attivi Samsung Find, per mostrare dove si trova il Mac sui tuoi Galaxy.</string>

@@ -330,7 +330,8 @@ public struct MPEGTSPacketizer: Sendable {
                                  UInt8((p >> 7) & 0xFF), UInt8(((p << 1) & 0xFE) | 1)]
         // Access unit delimiter first, as broadcast and WFD streams do.
         let header: [UInt8] = [0, 0, 1, 0xE0, 0, 0, 0x80, 0x80, 5] + ptsBytes
-        var data = [UInt8](header) + [0, 0, 0, 1, 0x09, 0xF0] + [UInt8](payload)
+        // A slice, so taking a packet off the front does not move the rest of the frame each time.
+        var data = (header + [0, 0, 0, 1, 0x09, 0xF0] + [UInt8](payload))[...]
 
         var packets: [Data] = []
         var first = true
@@ -367,7 +368,7 @@ public struct MPEGTSPacketizer: Sendable {
                 packet += adaptation
             }
             packet += data.prefix(room)
-            data.removeFirst(min(room, data.count))
+            data = data.dropFirst(room)
             packets.append(Data(packet))
             first = false
         }

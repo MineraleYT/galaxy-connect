@@ -95,6 +95,8 @@ final class VirtualCamera: NSObject {
             return startSink(sink, of: device)
         })?.0 else { return false }
         self.target = target
+        // Our own sink makes the camera "running" for CoreMediaIO, so OBS gives no usable signal.
+        guard target == .galaxy else { return true }
         poll = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkInUse() }
         }
@@ -172,14 +174,7 @@ final class VirtualCamera: NSObject {
     }
 
     private func checkInUse() {
-        let now: Bool
-        switch target {
-        case .galaxy: now = readRunning()
-        case .obs:
-            // Our own sink makes the camera "running" for CoreMediaIO, so OBS gives no usable signal.
-            return
-        case nil: return
-        }
+        let now = readRunning()
         guard now != inUse else { return }
         inUse = now
         Log.camera.info("Virtual camera in use: \(now, privacy: .public)")
@@ -189,65 +184,54 @@ final class VirtualCamera: NSObject {
     // MARK: CoreMediaIO lookups
 
     private func findDevice(uid wanted: String) -> CMIOObjectID? {
-        var address = CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices),
-                                                mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
-                                                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
-        var size: UInt32 = 0
-        guard CMIOObjectGetPropertyDataSize(CMIOObjectID(kCMIOObjectSystemObject), &address, 0, nil, &size) == noErr, size > 0 else { return nil }
-        var devices = [CMIOObjectID](repeating: 0, count: Int(size) / MemoryLayout<CMIOObjectID>.size)
-        var used: UInt32 = 0
-        guard CMIOObjectGetPropertyData(CMIOObjectID(kCMIOObjectSystemObject), &address, 0, nil, size, &used, &devices) == noErr else { return nil }
-        return devices.first { uid(of: $0) == wanted }
-    }
-
-    private func uid(of device: CMIOObjectID) -> String? {
-        var address = CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyDeviceUID),
-                                                mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
-                                                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
-        var value: Unmanaged<CFString>?
-        var used: UInt32 = 0
-        let status = withUnsafeMutablePointer(to: &value) {
-            CMIOObjectGetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<Unmanaged<CFString>?>.size), &used, $0)
-        }
-        guard status == noErr, let value else { return nil }
-        return value.takeRetainedValue() as String
+        objects(kCMIOHardwarePropertyDevices, of: CMIOObjectID(kCMIOObjectSystemObject))
+            .first { string(kCMIODevicePropertyDeviceUID, of: $0) == wanted }
     }
 
     /// The extension's sink: CoreMediaIO reports it with direction 0 (the source has 1).
     private func sinkStream(of device: CMIOObjectID) -> CMIOStreamID? {
-        var address = CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(kCMIODevicePropertyStreams),
-                                                mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
-                                                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
-        var size: UInt32 = 0
-        guard CMIOObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr, size > 0 else { return nil }
-        var streams = [CMIOStreamID](repeating: 0, count: Int(size) / MemoryLayout<CMIOStreamID>.size)
-        var used: UInt32 = 0
-        guard CMIOObjectGetPropertyData(device, &address, 0, nil, size, &used, &streams) == noErr else { return nil }
-        let input = streams.first { stream in
+        objects(kCMIODevicePropertyStreams, of: device).first { stream in
+            var address = CMIOObjectPropertyAddress(global: kCMIOStreamPropertyDirection)
             var direction: UInt32 = 0
-            var directionAddress = CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(kCMIOStreamPropertyDirection),
-                                                             mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
-                                                             mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
             var got: UInt32 = 0
-            return CMIOObjectGetPropertyData(stream, &directionAddress, 0, nil, 4, &got, &direction) == noErr && direction == 0
+            return CMIOObjectGetPropertyData(stream, &address, 0, nil, 4, &got, &direction) == noErr && direction == 0
         }
-        return input
     }
 
     /// The extension's 'srun' property: "1" while a video app reads the camera.
     private func readRunning() -> Bool {
-        guard device != 0 else { return false }
-        var address = CMIOObjectPropertyAddress(mSelector: CMIOObjectPropertySelector(0x7372_756E),  // 'srun'
-                                                mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
-                                                mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
-        guard CMIOObjectHasProperty(device, &address) else { return false }
+        let running = 0x7372_756E // 'srun'
+        var address = CMIOObjectPropertyAddress(global: running)
+        guard device != 0, CMIOObjectHasProperty(device, &address) else { return false }
+        return string(running, of: device) == "1"
+    }
+
+    /// A property that lists objects (devices, streams); empty when it cannot be read.
+    private func objects(_ selector: Int, of object: CMIOObjectID) -> [CMIOObjectID] {
+        var address = CMIOObjectPropertyAddress(global: selector)
+        var size: UInt32 = 0
+        guard CMIOObjectGetPropertyDataSize(object, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var list = [CMIOObjectID](repeating: 0, count: Int(size) / MemoryLayout<CMIOObjectID>.size)
+        var used: UInt32 = 0
+        return CMIOObjectGetPropertyData(object, &address, 0, nil, size, &used, &list) == noErr ? list : []
+    }
+
+    private func string(_ selector: Int, of object: CMIOObjectID) -> String? {
+        var address = CMIOObjectPropertyAddress(global: selector)
         var value: Unmanaged<CFString>?
         var used: UInt32 = 0
         let status = withUnsafeMutablePointer(to: &value) {
-            CMIOObjectGetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<Unmanaged<CFString>?>.size), &used, $0)
+            CMIOObjectGetPropertyData(object, &address, 0, nil, UInt32(MemoryLayout<Unmanaged<CFString>?>.size), &used, $0)
         }
-        guard status == noErr, let value else { return false }
-        return (value.takeRetainedValue() as String) == "1"
+        guard status == noErr, let value else { return nil }
+        return value.takeRetainedValue() as String
+    }
+}
+
+private extension CMIOObjectPropertyAddress {
+    init(global selector: Int) {
+        self.init(mSelector: CMIOObjectPropertySelector(selector), mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+                  mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
     }
 }
 

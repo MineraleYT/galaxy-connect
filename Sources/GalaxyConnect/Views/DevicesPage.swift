@@ -1,4 +1,5 @@
 import SwiftUI
+import GalaxyCore
 import AppKit
 
 /// The account's phones and tablets, laid out like One UI's device hub: this Mac
@@ -418,12 +419,13 @@ struct Orb: View {
     var glow: Double = 0.55
     var flare: Date = .distantPast
     @Environment(\.ambientMotion) private var motion
+    @Environment(\.ambientClock) private var clock
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motion.isPaused)) { context in
             // With Reduce Motion the light stays put and flares are left out.
             let still = motion == .reduced
-            let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
+            let t = still ? 0 : clock.time(at: context.date, motion: motion)
             let sinceFlare = context.date.timeIntervalSince(flare)
             let burst = !still && sinceFlare >= 0 && sinceFlare < 1.2 ? 1 - sinceFlare / 1.2 : 0
             ZStack {
@@ -607,10 +609,11 @@ struct Tether: Shape {
 /// Reduce Motion on, like the system's spinner; it only stops while the window is hidden.
 struct ConnectingArc: View {
     @Environment(\.ambientMotion) private var motion
+    @Environment(\.ambientClock) private var clock
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motion == .paused)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
+            let t = clock.time(at: context.date, motion: motion)
             Circle()
                 .trim(from: 0, to: 0.32)
                 .stroke(AngularGradient(colors: [Color(red: 0.2, green: 0.85, blue: 0.75), Color(red: 0.25, green: 0.45, blue: 1)], center: .center),
@@ -636,6 +639,7 @@ struct ParticleField: View {
     var flare: Date = .distantPast
 
     @Environment(\.ambientMotion) private var motion
+    @Environment(\.ambientClock) private var clock
 
     private struct Particle { var angle, start, period, phase, size, twinkle: Double }
 
@@ -656,7 +660,7 @@ struct ParticleField: View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motion.isPaused)) { context in
             // With Reduce Motion the specks stand still, gather or spread at once, and don't flare.
             let still = motion == .reduced
-            let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
+            let t = still ? 0 : clock.time(at: context.date, motion: motion)
             let sinceFlare = context.date.timeIntervalSince(flare)
             let burst = !still && sinceFlare >= 0 && sinceFlare < 1.5 ? 1 - sinceFlare / 1.5 : 0
             Canvas { canvas, size in
@@ -882,7 +886,7 @@ private struct TrayItem: View {
                 .foregroundStyle(.white.opacity(0.75))
         } else if let battery = device.battery {
             HStack(spacing: 3) {
-                Image(systemName: Self.batterySymbol(battery))
+                Image(systemName: BatteryLabel.symbol(for: battery))
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(battery <= 20 ? Color(red: 1, green: 0.42, blue: 0.4) : .white.opacity(0.85), .white.opacity(0.45))
                 Text("\(battery)%").monospacedDigit()
@@ -897,16 +901,6 @@ private struct TrayItem: View {
                 .foregroundStyle(.white.opacity(0.65))
                 .help(Device.autoHotspotHint)
                 .accessibilityLabel(Text(Device.autoHotspotHint))
-        }
-    }
-
-    private static func batterySymbol(_ percent: Int) -> String {
-        switch percent {
-        case ..<13: "battery.0percent"
-        case ..<38: "battery.25percent"
-        case ..<63: "battery.50percent"
-        case ..<88: "battery.75percent"
-        default: "battery.100percent"
         }
     }
 }
@@ -996,15 +990,40 @@ private struct DeviceSheet: View {
     @ViewBuilder private func rows(_ device: Device) -> some View {
         let multiHere = model.multiControlDeviceID == device.id
         // How to use it goes in the row itself while it is on, not in a note below.
+        let side = model.multiControlSide(of: device.id)
         let multiDetail: LocalizedStringKey = switch multiHere ? model.multiControl : .off {
-        case .ready: "Spingi il puntatore oltre il bordo destro dello schermo. Esc tre volte per tornare al Mac."
-        case .controlling: "Stai controllando \(device.name). Esc tre volte per tornare al Mac."
+        case .ready: side == .right
+            ? "Spingi il puntatore oltre il bordo destro dello schermo. Esc tre volte per tornare al Mac."
+            : "Spingi il puntatore oltre il bordo sinistro dello schermo. Esc tre volte per tornare al Mac."
+        case .controlling: if let shortcut = model.multiControlShortcut?.label {
+            "Stai controllando \(device.name). Esc tre volte o \(shortcut) per tornare al Mac."
+        } else {
+            "Stai controllando \(device.name). Esc tre volte per tornare al Mac."
+        }
         default: "Condividi tastiera e mouse"
         }
         FeatureRow(symbol: "cursorarrow.motionlines", title: "Multi Control", detail: multiDetail,
                    busy: multiHere && model.multiControl == .connecting,
                    isOn: multiHere && (model.multiControl == .ready || model.multiControl == .controlling)) { on in
             on ? model.connectMultiControl(on: device) : model.disconnectMultiControl()
+        }
+        SettingsRow(title: "Lato del Mac",
+                    detail: DockSide.current == side
+                        ? "Il Dock è su questo lato: per passare al dispositivo continua a spingere il puntatore contro il bordo."
+                        : "Da che parte tieni \(device.name)") {
+            // As in FeatureRow, to line up with the rows around it.
+            Image(systemName: "arrow.left.and.right")
+                .font(.system(size: 15))
+                .foregroundStyle(Theme.mutedForeground)
+                .frame(width: 22)
+        } accessory: {
+            Picker("Lato del Mac", selection: Binding(get: { side }, set: { model.setMultiControlSide($0, of: device.id) })) {
+                Text("Sinistra").tag(MultiControlSide.left)
+                Text("Destra").tag(MultiControlSide.right)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .fixedSize()
         }
         let storageHere = model.storageDeviceID == device.id
         let mountedURL: URL? = if storageHere, case .mounted(let url) = model.storage { url } else { nil }
@@ -1046,6 +1065,11 @@ private struct DeviceSheet: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
             }
+        }
+        FeatureRow(symbol: "arrow.up.forward.app", title: "Continua app",
+                   detail: "Apri sul Mac le pagine di Samsung Internet aperte su \(device.name)",
+                   isOn: model.continueAppsEnabled(for: device)) { on in
+            model.setContinueApps(on, for: device)
         }
         if device.kind == .tablet {
             let starting = { if case .starting = model.secondScreen { true } else { false } }()

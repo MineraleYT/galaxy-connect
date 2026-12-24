@@ -21,16 +21,30 @@ extension AppModel {
         observe("storageStop") { model, _ in model.disconnectStorage() }
         observe("multiControl") { model, object in model.connectMultiControl(on: model.debugDevice(object)) }
         observe("multiControlStop") { model, _ in model.disconnectMultiControl() }
+        // Continue apps: like clicking the first suggestion in the menu (object "phone" or "tablet" picks the device).
+        observe("continueApp") { model, object in
+            let kind = object.flatMap(Device.Kind.init(rawValue:))
+            guard let suggestion = model.continueSuggestions.first(where: { kind == nil || $0.deviceKind == kind }) else {
+                Log.link.info("Continue apps: no suggestion")
+                return
+            }
+            // The hook works with the menu closed too, when nothing has asked for a new page yet.
+            Task {
+                await model.loadPage(for: suggestion)
+                if let current = model.continueSuggestions.first(where: { $0.id == suggestion.id }) { model.continueApp(current) }
+            }
+        }
         observe("hotspot") { model, _ in
             if let phone = model.devices.first(where: { $0.kind == .phone && $0.connected }) { model.connectToHotspot(on: phone) }
         }
         observe("hotspotStop") { model, _ in model.disconnectHotspot() }
-        // Object "<name>|<number>" (either may be empty): the incoming call pop-up, without a call.
+        // Object "<name>|<number>|<picture's path>" (each may be empty): the incoming call pop-up, without a call.
         observe("callPopup") { model, object in
             let parts = (object ?? "Mario Rossi|+39 333 123 4567").split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-            model.callsController.previewPopup(name: parts[0], number: parts.count > 1 ? parts[1] : "")
+            model.callsController.previewPopup(name: parts[0], number: parts.count > 1 ? parts[1] : "",
+                                               photo: parts.count > 2 ? parts[2] : nil)
         }
-        // Same object: the incoming call notification, without a call (its buttons only open the window).
+        // Object "<name>|<number>": the incoming call notification, without a call (its buttons only open the window).
         observe("callNotification") { _, object in
             let parts = (object ?? "Mario Rossi|+39 333 123 4567").split(separator: "|", omittingEmptySubsequences: false).map(String.init)
             Notifier.requestPermission { _ in
@@ -88,7 +102,8 @@ extension AppModel {
             if let media = RemoteMedia.Kind(rawValue: type) { model.takeRemoteMedia(media, on: device) } else { model.cancelRemoteMedia() }
         }
         // Object "<kind>:<handler>:<command>:<kind 1|2|3>:<hex payload>", e.g. "phone:3:1:1:02"
-        // (Handoff GET_DATA for Samsung Notes). Both directions land in research-<kind>.log.
+        // (Handoff GET_DATA for Samsung Notes). Sent commands land in research-<kind>.log, and so do
+        // replies on handlers the app does not implement (`ResearchRecorder.unimplementedHandlers`).
         observe("rawCommand") { model, object in
             let parts = (object ?? "").split(separator: ":", omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 5, let device = Device.Kind(rawValue: parts[0]), let handler = UInt64(parts[1]),

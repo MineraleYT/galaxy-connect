@@ -456,11 +456,10 @@ public struct USBTunnelSession: Sendable {
         guard !ended else { return [.portFailed(port)] }
         if handleID(for: port) != nil { return isReady ? [.portOpened(port)] : [] }
         ports.append(port)
-        guard isReady else {
+        if !isReady {
             // Not attached yet: opened with the others. Attaching: join them now.
             guard !handles.isEmpty else { return [] }
             portsToOpen += 1
-            return [openPortRequest(port)]
         }
         return [openPortRequest(port)]
     }

@@ -6,7 +6,7 @@ import GalaxyCore
 /// Pages of the main window, in sidebar order.
 enum Page: String, CaseIterable, Identifiable, Hashable {
     case general, devices
-    case clipboard, calls, buds, find
+    case clipboard, calls, texts, buds, find
     case about
 
     var id: String { rawValue }
@@ -17,6 +17,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .devices: "Dispositivi"
         case .clipboard: "Appunti"
         case .calls: "Chiamate"
+        case .texts: "Messaggi"
         case .buds: "Buds"
         case .find: "Trova"
         case .about: "Informazioni"
@@ -29,6 +30,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .devices: "ipad.and.iphone"
         case .clipboard: "doc.on.clipboard"
         case .calls: "phone"
+        case .texts: "message"
         case .buds: "earbuds"
         case .find: "location.magnifyingglass"
         case .about: "info.circle"
@@ -37,9 +39,9 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
 
     /// Settings that apply to every device. Actions on one device (files, Multi Control,
     /// hotspot, second screen) live on that device's card in Dispositivi.
-    static let features: [Page] = [.clipboard, .calls, .buds, .find]
+    static let features: [Page] = [.clipboard, .calls, .texts, .buds, .find]
 
-    var badge: LocalizedStringKey? { self == .calls || self == .buds || self == .find ? "Beta" : nil }
+    var badge: LocalizedStringKey? { self == .calls || self == .texts || self == .buds || self == .find ? "Beta" : nil }
 }
 
 /// A Galaxy device registered to the signed-in account.
@@ -73,6 +75,27 @@ struct Device: Identifiable, Hashable {
         }
         self.init(id: peer.address.description, name: peer.name, model: peer.model, kind: kind)
     }
+}
+
+/// A web page open on a device that this Mac can continue (Handoff).
+struct ContinueSuggestion: Identifiable, Equatable {
+    let deviceID: String
+    var deviceName: String
+    var deviceKind: Device.Kind
+    var offer: OfferedPage
+    var opening = false
+
+    var id: String { deviceID }
+    var announcement: Handoff.Announcement { offer.announcement }
+    /// The page, once the device sent it for this announcement.
+    var page: URL? { offer.page }
+
+    var appName: String {
+        announcement.app == Handoff.App.samsungInternetBeta ? "Samsung Internet Beta" : "Samsung Internet"
+    }
+
+    /// The page's domain, once known; the previous page's while the device moves to another one.
+    var domain: String? { offer.domain }
 }
 
 /// One entry of the shared clipboard history: what was copied, on which device, and when.
@@ -158,6 +181,14 @@ final class AppModel {
     var devices: [Device] = []
     /// Clipboard history across all devices, this Mac included. Newest first.
     private(set) var recentClips: [ClipItem] = []
+    /// Pages the devices offer to continue here, one per device at most.
+    private(set) var continueSuggestions: [ContinueSuggestion] = []
+    @ObservationIgnored private var openedPages = OpenedPages()
+    /// Devices with "Continua app" switched off (it is on by default).
+    private(set) var continueAppsOff: Set<String> = Set(UserDefaults.standard.stringArray(forKey: Prefs.continueAppsOff) ?? []) {
+        // Demo devices aren't real: saving them would replace the user's real choice.
+        didSet { if !isDemo { UserDefaults.standard.set(continueAppsOff.sorted(), forKey: Prefs.continueAppsOff) } }
+    }
     @ObservationIgnored private var seenChangeCount = NSPasteboard.general.changeCount
     var page: Page = .devices
     /// Link state of every phone and tablet; they are all connected at once.
@@ -234,11 +265,41 @@ final class AppModel {
 
     @ObservationIgnored private let samsung = SamsungAccount(http: URLSessionHTTPClient(), store: KeychainCredentialStore(),
                                                                        deviceName: { MacName.current })
+    /// Calls and texts as the user left them, across launches.
+    @ObservationIgnored private lazy var serviceSwitches: ServiceSwitches = {
+        guard !isDemo else { return ServiceSwitches() }
+        func key(_ service: CMCService) -> String {
+            switch service {
+            case .calls: Prefs.calls
+            case .texts: Prefs.texts
+            }
+        }
+        return ServiceSwitches(load: { UserDefaults.standard.bool(forKey: key($0)) },
+                               save: { UserDefaults.standard.set($1, forKey: key($0)) })
+    }()
+    /// This Mac's one device on the phone line, for calls and texts.
+    @ObservationIgnored private lazy var cmcEnrollment: CMCEnrollment = {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let journal = FileCallingJournal(url: support.appendingPathComponent("Galaxy Connect/cmc-pending-cleanup.json"))
+        return CMCEnrollment(account: samsung, journal: journal, switches: serviceSwitches) { Log.calls.notice("\($0, privacy: .public)") }
+    }()
     @ObservationIgnored private(set) lazy var callsController: CallsController = {
-        let controller = CallsController(account: samsung)
+        let controller = CallsController(account: samsung, enrollment: cmcEnrollment)
         controller.onShowCall = { [weak self] in
             self?.page = .calls
             NotificationCenter.default.post(name: .showMainWindow, object: nil)
+        }
+        return controller
+    }()
+    @ObservationIgnored private(set) lazy var textsController: TextsController = {
+        let controller = TextsController(account: samsung, enrollment: cmcEnrollment)
+        controller.onShow = { [weak self] in
+            self?.page = .texts
+            NotificationCenter.default.post(name: .showMainWindow, object: nil)
+        }
+        controller.contactName = { [weak self] number in
+            guard let name = self?.callsController.identify(CallerID(number: number, name: "")).name, !name.isEmpty else { return nil }
+            return name
         }
         return controller
     }()
@@ -323,7 +384,11 @@ final class AppModel {
     /// The device chosen in General for features that don't name one (nil: automatic).
     var defaultDeviceID: String? = UserDefaults.standard.string(forKey: Prefs.defaultDevice).flatMap { $0.isEmpty ? nil : $0 } {
         // Not in demo mode: a demo device saved here would replace the user's real choice.
-        didSet { if !isDemo { UserDefaults.standard.set(defaultDeviceID ?? "", forKey: Prefs.defaultDevice) } }
+        didSet {
+            guard !isDemo else { return }
+            UserDefaults.standard.set(defaultDeviceID ?? "", forKey: Prefs.defaultDevice)
+            if profile != nil { applyPhoneBook() }
+        }
     }
 
     // MARK: Low battery
@@ -384,6 +449,7 @@ final class AppModel {
     @ObservationIgnored private let buds = BudsController()
     @ObservationIgnored private let storageShare = StorageShareController()
     @ObservationIgnored private let multi = MultiControlController()
+    @ObservationIgnored private let hotKey = GlobalHotKey()
     /// Multi Control session opened only for media keys, when Multi Control itself is off.
     @ObservationIgnored private let mediaKeys = MultiControlController(keysOnly: true)
     @ObservationIgnored private var mediaKeysDeviceID: String?
@@ -413,6 +479,8 @@ final class AppModel {
         watchPasteboard()
         buds.onState = { [weak self] state in self?.budsState = state }
         storageShare.onState = { [weak self] state in self?.storage = state }
+        hotKey.onPress = { [weak self] in self?.toggleMultiControl() }
+        applyMultiControlShortcut()
         multi.onState = { [weak self] state in self?.multiControl = state }
         mediaKeys.onState = { [weak self] state in
             guard let self else { return }
@@ -493,7 +561,65 @@ final class AppModel {
         // One Multi Control session per phone: the user's replaces the one for media keys.
         if mediaKeysDeviceID == id { mediaKeys.disconnect(); mediaKeysDeviceID = nil }
         multiControlDeviceID = id
-        multi.connect(using: connection, local: profile.localAddress, kind: devices.first { $0.id == id }?.kind ?? .phone)
+        multi.connect(using: connection, local: profile.localAddress, kind: devices.first { $0.id == id }?.kind ?? .phone,
+                      side: multiControlSide(of: id))
+    }
+
+    /// Where the user said each device is; those missing are on the right.
+    private var multiControlSides = (UserDefaults.standard.dictionary(forKey: Prefs.multiControlSides) as? [String: String] ?? [:])
+        .compactMapValues(MultiControlSide.init)
+
+    func multiControlSide(of id: String?) -> MultiControlSide { id.flatMap { multiControlSides[$0] } ?? .right }
+
+    func setMultiControlSide(_ side: MultiControlSide, of id: String) {
+        multiControlSides[id] = side
+        // Demo devices aren't real: saving them would replace the user's real choices.
+        guard !isDemo else { return }
+        UserDefaults.standard.set(multiControlSides.mapValues(\.rawValue), forKey: Prefs.multiControlSides)
+        if multiControlDeviceID == id { multi.setSide(side) }
+        if mediaKeysDeviceID == id { mediaKeys.setSide(side) }
+    }
+
+    /// Back to the right for every device, after the preferences were reset.
+    func resetMultiControlSides() {
+        multiControlSides = [:]
+        multi.setSide(.right)
+        mediaKeys.setSide(.right)
+    }
+
+    /// The global shortcut that goes to the device and back; nil until the user sets one.
+    var multiControlShortcut: MultiControlShortcut? = UserDefaults.standard.string(forKey: Prefs.multiControlShortcut).flatMap(MultiControlShortcut.init(saved:)) {
+        didSet {
+            guard !isDemo else { return }
+            UserDefaults.standard.set(multiControlShortcut?.saved ?? "", forKey: Prefs.multiControlShortcut)
+            applyMultiControlShortcut()
+        }
+    }
+    /// macOS didn't take the shortcut.
+    private(set) var multiControlShortcutRefused = false
+    /// General is waiting for a new shortcut: the current one is off meanwhile.
+    @ObservationIgnored var recordingShortcut = false { didSet { applyMultiControlShortcut() } }
+
+    private func applyMultiControlShortcut() {
+        guard !isDemo else { return }
+        let shortcut = recordingShortcut ? nil : multiControlShortcut
+        multiControlShortcutRefused = !hotKey.set(shortcut)
+        multi.shortcut = shortcut
+    }
+
+    /// The shortcut was pressed. A session that is on, with whatever device, is the
+    /// one it moves to; otherwise one starts with the default device.
+    private func toggleMultiControl() {
+        switch multiControl {
+        case .ready, .controlling, .connecting: multi.toggle()
+        case .off, .failed:
+            guard let device = preferredDevice else {
+                NSSound.beep()      // nothing to go to, and maybe no window to say it in
+                return
+            }
+            connectMultiControl(on: device)
+            multi.takeWhenReady()
+        }
     }
 
     func disconnectMultiControl() {
@@ -544,6 +670,12 @@ final class AppModel {
         }
     }
 
+    /// The phone whose contacts name the callers: the one chosen in General, else the first.
+    private func applyPhoneBook() {
+        let phones = devices.filter { $0.kind == .phone }
+        callsController.phoneBook.setPhone(phones.first { $0.id == defaultDeviceID } ?? phones.first)
+    }
+
     /// Play/pause, next, previous (over Multi Control) and volume (over AVRCP when it is up).
     func pressMedia(_ key: MultiControlWire.MediaKey, on device: Device) {
         let avrcp = mediaControllers[device.id].flatMap { phoneMediaState[device.id] == .ready ? $0 : nil }
@@ -566,7 +698,7 @@ final class AppModel {
         }
         mediaKeysError = nil
         switch mediaKeys.state {
-        case .off, .failed: mediaKeys.connect(using: connection, local: profile.localAddress)
+        case .off, .failed: mediaKeys.connect(using: connection, local: profile.localAddress, side: multiControlSide(of: device.id))
         default: break
         }
         mediaKeys.pressMedia(key)
@@ -712,6 +844,7 @@ final class AppModel {
         account = .signedIn(login: login)
         if let saved { apply(saved) }
         applyFind()
+        resumeCallsAndTexts()
         // Renew keys and the device list in the background.
         do {
             _ = try await renewProfile()
@@ -719,6 +852,20 @@ final class AppModel {
             if profile == nil { accountError = String(describing: error) }
         }
         scheduleKeyRenewal()
+    }
+
+    /// Turns on again what was on when the app was last open. With both off, a device the last run left on the
+    /// line would make the phone count on a Mac that is not listening: it is removed.
+    private func resumeCallsAndTexts() {
+        callsController.resume()
+        textsController.resume()
+        cmcEnrollment.recoverLeftoverInBackground()
+    }
+
+    /// Off, as the first time: the preferences were reset.
+    func turnOffCallsAndTexts() {
+        callsController.cancel()
+        textsController.cancel()
     }
 
     /// Downloads the account key and the device list again. False if it could not ask or the user signed out meanwhile.
@@ -833,6 +980,7 @@ final class AppModel {
                 apply(profile)
                 scheduleKeyRenewal()
                 applyFind()
+                resumeCallsAndTexts()
             } catch is CancellationError {
                 Log.account.info("Sign-in cancelled")
                 account = before
@@ -856,7 +1004,10 @@ final class AppModel {
         keyRenewal = nil
         // Calls belong to the account: hang up and remove this Mac from the line
         // (the lease it holds still carries its own tokens, so this works after the Keychain is cleared).
+        // Texts too: they share that device, and their texts belong to the account.
         callsController.cancel()
+        callsController.phoneBook.signedOut()
+        textsController.cancel()
         endSessions(keeping: [])
         connections.values.forEach { $0.stop() }
         connections = [:]
@@ -868,7 +1019,11 @@ final class AppModel {
         removeSavedAccount()
         profile = nil
         devices = []
+        // Or the panel left open would open again by itself at the next sign-in.
+        presentedDeviceID = nil
         recentClips = []
+        continueSuggestions = []
+        openedPages = OpenedPages()
         account = .signedOut
         applyPhoneMedia()
     }
@@ -877,12 +1032,14 @@ final class AppModel {
     /// and the calling registration belong to the real account on this Mac: never touched here.
     private func signOutDemo() {
         callsController.cancel() // pretends too in demo mode
+        textsController.cancel()
         multiControl = .off
         multiControlDeviceID = nil
         presentedDeviceID = nil
         links = [:]
         devices = []
         recentClips = []
+        continueSuggestions = []
         phoneMediaDevices = []
         nowPlaying = [:]
         phoneMediaState = [:]
@@ -928,12 +1085,14 @@ final class AppModel {
         }
         restartConnection()
         applyPhoneMedia()
+        applyPhoneBook()
     }
 
     private func restartConnection() {
         connections.values.forEach { $0.stop() }
         connections = [:]
         links = [:]
+        continueSuggestions = []
         guard let profile, profile.accountFingerprint != nil else { return }
         Log.link.info("Profile: \(profile.peers.count, privacy: .public) peers, types \(profile.peers.map { $0.deviceType ?? "?" }.joined(separator: ","), privacy: .public), connecting to \(self.devices.count, privacy: .public) devices, fingerprint \(profile.accountFingerprint?.count ?? 0, privacy: .public) bytes, revision \(profile.revision, privacy: .public)")
         // The phone first: it hosts the LAN announcement every device can reach.
@@ -975,6 +1134,8 @@ final class AppModel {
             owner.adoptHandedOver(link)
         }
         connection.onHotspot = { [weak self] credentials in self?.joinHotspot(credentials, from: id) }
+        connection.continueAppsEnabled = !continueAppsOff.contains(id)
+        connection.onHandoff = { [weak self] announcement in self?.handoffChanged(announcement, from: id) }
         let source = device.name
         connection.onRemoteMedia = { [weak self] update in self?.handleRemoteMedia(update, from: id, source: source) }
         connection.onImage = { [weak self] data, name in
@@ -1063,6 +1224,119 @@ final class AppModel {
             }
         }
         return false
+    }
+
+    // MARK: Continue apps
+
+    func continueAppsEnabled(for device: Device) -> Bool { !continueAppsOff.contains(device.id) }
+
+    func setContinueApps(_ on: Bool, for device: Device) {
+        if on { continueAppsOff.remove(device.id) } else { continueAppsOff.insert(device.id) }
+        connections[device.id]?.continueAppsEnabled = on
+    }
+
+    /// A device started or stopped offering an app. Only browsers make sense on a Mac:
+    /// Samsung Notes and third-party apps are ignored, and so is a page already opened here,
+    /// which the device announces again after a reconnection.
+    private func handoffChanged(_ announcement: Handoff.Announcement?, from id: String) {
+        guard let announcement, Handoff.App.isBrowser(announcement.app),
+              !openedPages.contains(announcement, from: id),
+              let device = devices.first(where: { $0.id == id }) else {
+            continueSuggestions.removeAll { $0.deviceID == id }
+            return
+        }
+        guard let index = continueSuggestions.firstIndex(where: { $0.deviceID == id }) else {
+            continueSuggestions.append(ContinueSuggestion(deviceID: id, deviceName: device.name, deviceKind: device.kind,
+                                                          offer: OfferedPage(announcement: announcement)))
+            return
+        }
+        var suggestion = continueSuggestions[index]
+        suggestion.offer.announce(announcement)
+        suggestion.opening = false
+        continueSuggestions[index] = suggestion
+        guard suggestion.offer.isChanging else { return }
+        // The request itself may take longer to give up, and is not sent while the menu is closed.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(OfferedPage.previousLifetime))
+            self?.forgetPreviousPage(for: suggestion)
+        }
+    }
+
+    private func forgetPreviousPage(for suggestion: ContinueSuggestion) {
+        guard let index = continueSuggestions.firstIndex(where: { $0.deviceID == suggestion.deviceID }) else { return }
+        continueSuggestions[index].offer.forgetPrevious(for: suggestion.announcement)
+    }
+
+    /// Asks the device for the page of a suggestion on screen, so it can show its domain.
+    /// Nothing is fetched while the suggestion is not shown, and the device is told the
+    /// page was used (`DATA_RECEIVED`) only once it is opened.
+    func loadPage(for suggestion: ContinueSuggestion) async {
+        guard suggestion.page == nil else { return }
+        if case .failure = await page(for: suggestion) { forgetPreviousPage(for: suggestion) }
+    }
+
+    /// Opens the device's page in the default browser. `current` is the suggestion as shown when it was
+    /// clicked: if the device moved on just then, the page opened is still the one whose domain was on screen.
+    /// While the domain shown is the previous page's, the click does nothing: that page is gone from the
+    /// device, and the new one is not what was clicked.
+    func continueApp(_ current: ContinueSuggestion) {
+        guard let live = continueSuggestions.first(where: { $0.id == current.id }), !live.opening,
+              !current.offer.isChanging else { return }
+        setOpening(true, for: current)
+        Task { [weak self] in
+            guard let self else { return }
+            let page = await self.page(for: current)
+            self.setOpening(false, for: current)
+            switch page {
+            case .success(let url):
+                guard NSWorkspace.shared.open(url) else {
+                    Notifier.post(title: current.deviceName, body: String(localized: "Nessun browser ha aperto la pagina."))
+                    return
+                }
+                Log.link.info("Continue apps: opened a page from \(current.deviceKind.rawValue, privacy: .public)")
+                self.connections[current.deviceID]?.acknowledgeHandoff(app: current.announcement.app)
+                self.openedPages.opened(current.announcement, from: current.deviceID)
+                self.continueSuggestions.removeAll { $0.deviceID == current.deviceID && $0.announcement == current.announcement }
+            case .failure(let reason):
+                Notifier.post(title: current.deviceName, body: reason.message)
+                if reason.drop { self.continueSuggestions.removeAll { $0.deviceID == current.deviceID && $0.announcement == current.announcement } }
+            }
+        }
+    }
+
+    private struct PageFailure: Error {
+        let message: String
+        /// The device no longer has this page: forget the suggestion.
+        var drop = true
+    }
+
+    /// The suggestion's page: the one already fetched, else asked to the device now.
+    private func page(for suggestion: ContinueSuggestion) async -> Result<URL, PageFailure> {
+        if let page = suggestion.page { return .success(page) }
+        guard let connection = connections[suggestion.deviceID], links[suggestion.deviceID] == .connected else {
+            return .failure(PageFailure(message: String(localized: "Il dispositivo non è collegato.")))
+        }
+        let result = await connection.fetchHandoff(suggestion.announcement)
+        switch result {
+        case .ok(let data):
+            guard let url = Handoff.webPage(data) else {
+                return .failure(PageFailure(message: String(localized: "Questa pagina non si può aprire sul Mac.")))
+            }
+            // Remember it while the device still offers the same page.
+            if let index = continueSuggestions.firstIndex(where: { $0.deviceID == suggestion.deviceID }) {
+                continueSuggestions[index].offer.loaded(url, for: suggestion.announcement)
+            }
+            return .success(url)
+        case .noData, .unknownApp:
+            return .failure(PageFailure(message: String(localized: "La pagina non è più aperta sul dispositivo.")))
+        case .failed, nil:
+            return .failure(PageFailure(message: String(localized: "Il dispositivo non ha risposto. Sbloccalo e riprova."), drop: false))
+        }
+    }
+
+    private func setOpening(_ opening: Bool, for suggestion: ContinueSuggestion) {
+        guard let index = continueSuggestions.firstIndex(where: { $0.deviceID == suggestion.deviceID && $0.announcement == suggestion.announcement }) else { return }
+        continueSuggestions[index].opening = opening
     }
 
     // MARK: Clipboard history
@@ -1252,11 +1526,12 @@ final class AppModel {
     }
 
     private func markConnected(_ id: String, _ connected: Bool) {
-        guard let index = devices.firstIndex(where: { $0.id == id }) else { return }
-        let changed = devices[index].connected != connected
+        // Writing the same value would still redraw every view that reads `devices`.
+        guard let index = devices.firstIndex(where: { $0.id == id }), devices[index].connected != connected else { return }
         devices[index].connected = connected
-        if changed, phoneMediaDevices.contains(id) { applyPhoneMedia() }
-        if changed, !connected { hotspotLinkLost(id) }
+        if phoneMediaDevices.contains(id) { applyPhoneMedia() }
+        if devices[index].kind == .phone { applyPhoneBook() }
+        if !connected { hotspotLinkLost(id) }
     }
 
     /// The phone asked for its hotspot dropped its link: the answer can no longer come, and an
@@ -1320,7 +1595,12 @@ final class AppModel {
             default: nil
             }
         }
-        callsController.loadDemo()
+        callsController.loadDemo(phone: devices.first)
+        textsController.loadDemo()
+        if ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO_OFF"] == "1" {
+            callsController.cancel()
+            textsController.cancel()
+        }
         phoneMediaDevices = ["phone"]
         var song = NowPlaying()
         song.title = "Clair de lune"
@@ -1332,6 +1612,11 @@ final class AppModel {
         song.status = .playing
         nowPlaying["phone"] = song
         phoneMediaState["phone"] = .ready
+        continueSuggestions = [
+            ContinueSuggestion(deviceID: "phone", deviceName: devices[0].name, deviceKind: .phone,
+                               offer: OfferedPage(announcement: .init(sequence: 1, app: Handoff.App.samsungInternet, version: 1),
+                                                  page: URL(string: "https://en.wikipedia.org/wiki/Clair_de_lune_(Debussy)"))),
+        ]
         // A colourful stand-in screenshot: a black symbol would vanish on the dark theme.
         let demoImage = NSImage(size: NSSize(width: 160, height: 100), flipped: false) { rect in
             NSGradient(colors: [.systemIndigo, .systemPurple, .systemOrange])?.draw(in: rect, angle: 35)
@@ -1350,11 +1635,30 @@ enum Prefs {
     static let clipboard = "feature.clipboard"
     static let clipboardImages = "feature.clipboard.images"
     static let clipboardHistory = "feature.clipboard.history"
+    /// Whether calls and texts are on (`ServiceSwitches`).
+    static let calls = "feature.calls"
+    static let texts = "feature.texts"
+    /// Callers are shown with their name in the phone's contacts, copied to this Mac: the phone's id, or nothing when off.
+    static let callPhoneBook = "feature.calls.phoneBook"
+    /// The phone refused its contacts: not asked again until the user says so.
+    static let callPhoneBookRefused = "feature.calls.phoneBook.refused"
+    /// Names the phone doesn't have come from the Mac's Contacts.
+    static let callContacts = "feature.calls.contacts"
     static let find = "feature.find"
     /// How a call ringing here is announced: CallsController.Alert, the pop-up unless changed.
     static let callAlert = "feature.calls.alert"
+    /// A call pauses what plays on this Mac; on unless turned off.
+    static let callPauseMedia = "feature.calls.pauseMedia"
+    /// What a call paused plays again once it is over; on unless turned off.
+    static let callResumeMedia = "feature.calls.resumeMedia"
+    /// The side of the Mac each phone or tablet is on: [device id: MultiControlSide].
+    static let multiControlSides = "feature.multiControl.sides"
+    /// MultiControlShortcut.saved; empty means none.
+    static let multiControlShortcut = "feature.multiControl.shortcut"
     static let budsSwitch = "feature.buds.autoSwitch"
     static let budsDevice = "feature.buds.device"
+    /// Device ids with "Continua app" off; every other device has it on.
+    static let continueAppsOff = "feature.continueApps.off"
     /// Ids of the phones whose media this Mac shows and controls.
     static let phoneMedia = "feature.phoneMedia"
     static let openWindowAtLaunch = "general.openWindowAtLaunch"
@@ -1371,6 +1675,8 @@ enum Prefs {
     static let hideDockIcon = "general.hideDockIcon"
     static let notifyBattery = "general.notify.battery"
     static let notifyMissedCalls = "general.notify.missedCalls"
+    /// A notification for every text that arrives while texts are on (Messages page). On unless turned off.
+    static let notifyTexts = "feature.texts.notify"
     /// The phone or tablet features use when none is chosen; empty means automatic.
     static let defaultDevice = "general.defaultDevice"
     /// A release build looks for updates by itself (Informazioni).
@@ -1385,9 +1691,9 @@ enum Prefs {
     static let onboardingStarted = "onboarding.started"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
-    private static let resettable = [clipboard, clipboardImages, clipboardHistory, callAlert,
-                                     budsSwitch, budsDevice, phoneMedia, openWindowAtLaunch, appearance,
-                                     notifyConnections, notifyImages, notifyBattery, notifyMissedCalls,
+    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, texts, callAlert, callPauseMedia, callResumeMedia, multiControlSides, multiControlShortcut,
+                                     budsSwitch, budsDevice, phoneMedia, continueAppsOff, openWindowAtLaunch, appearance,
+                                     notifyConnections, notifyImages, notifyBattery, notifyMissedCalls, notifyTexts, callPhoneBook, callContacts,
                                      hideDockIcon, defaultDevice, find]
 
     static func reset() {

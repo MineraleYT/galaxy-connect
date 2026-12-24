@@ -16,13 +16,48 @@ enum AmbientMotion {
     var isPaused: Bool { self != .running }
 }
 
+/// The time the ambient animations run on. It only advances while they are being drawn,
+/// so after a pause (window in the background, or another page open) they pick up from
+/// the frame they stopped at instead of jumping to where they would have been by now.
+@MainActor
+final class AmbientClock {
+    /// A longer gap than this between two frames is a pause, not a slow frame.
+    private static let longestFrame: TimeInterval = 0.25
+
+    /// For views outside any `ambientMotionGate()`.
+    nonisolated static let ungated = AmbientClock()
+
+    private var elapsed: TimeInterval = 0
+    private var lastFrame: Date?
+
+    nonisolated init() {}
+
+    /// The animation time for the frame drawn at `date`. Views sharing the clock may
+    /// all call it for the same frame: only the first one advances it.
+    func time(at date: Date, motion: AmbientMotion) -> TimeInterval {
+        guard let last = lastFrame else {
+            lastFrame = date
+            return elapsed
+        }
+        let step = date.timeIntervalSince(last)
+        // Also moves on from a date left in the future by a change of the system clock.
+        guard step > 0 || step < -Self.longestFrame else { return elapsed }
+        lastFrame = date
+        // A paused view can still be redrawn, when its data changes.
+        if motion != .paused, step > 0, step <= Self.longestFrame { elapsed += step }
+        return elapsed
+    }
+}
+
 extension EnvironmentValues {
     @Entry var ambientMotion: AmbientMotion = .running
+    @Entry var ambientClock = AmbientClock.ungated
 }
 
 extension View {
     /// Sets `ambientMotion` for this window from Reduce Motion, whether the window
-    /// is active, and whether any of it is visible on screen.
+    /// is active, and whether any of it is visible on screen, and gives the window
+    /// its `ambientClock`.
     func ambientMotionGate() -> some View {
         modifier(AmbientMotionGate())
     }
@@ -32,10 +67,12 @@ private struct AmbientMotionGate: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
     @State private var onScreen = true
+    @State private var clock = AmbientClock()
 
     func body(content: Content) -> some View {
         content
             .environment(\.ambientMotion, reduceMotion ? .reduced : appearsActive && onScreen ? .running : .paused)
+            .environment(\.ambientClock, clock)
             .background(WindowOcclusionReader(onScreen: $onScreen))
     }
 }

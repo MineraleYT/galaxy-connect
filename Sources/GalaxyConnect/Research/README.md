@@ -42,11 +42,12 @@ DistributedNotificationCenter.default().postNotificationName(
 | `storage`, `storageStop` | `phone`, `tablet` or none | Phone files in Finder |
 | `multiControl`, `multiControlStop` | `phone`, `tablet` or none | Multi Control |
 | `hotspot`, `hotspotStop` | – | Auto Hotspot: ask the first connected phone and join it; leave it |
-| `callPopup`, `callNotification` | `<name>\|<number>` or none | Shows the incoming call pop-up or notification with an example caller |
+| `callPopup`, `callNotification` | `<name>\|<number>` or none; the pop-up also takes `\|<picture's path>` | Shows the incoming call pop-up or notification with an example caller. The pop-up looks the number up in the contacts the app has read |
 | `phoneMedia` | `<kind>:on` or `<kind>:off` | The device panel's Media control switch |
 | `showDevice` | `phone`, `tablet` | Opens that device's panel in the main window |
 | `nowPlaying` | – | Prints what the phone media switch shows (track, status, position, errors) to stdout |
 | `mediaKey` | `<kind>:<key>`, key `playPause`, `next`, `previous`, `volumeUp`, `volumeDown` | Phone media control: the key as the Now playing buttons send it |
+| `continueApp` | `phone`, `tablet` or none | Continue apps: opens the first suggestion, like a click in the menu |
 | `remoteMedia` | `phone:1` photo, `phone:4` scan, `phone:0` cancel | Take photo / scan document |
 | `rawCommand` | `<kind>:<handler>:<command>:<1 req, 2 resp, 3 event>:<hex>` | Sends any command |
 
@@ -87,7 +88,7 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 |---|---|---|
 | 1 | AutoSwitch | Buds switching between devices: `BUDS_SWITCH` request/response, auto resume, device state, calls (`CmcConnect`). Not implemented (the app switches Buds over RFCOMM itself). Media state is only "playing or not" (see Phone media control) |
 | 2 | CopyPaste | clipboard, implemented |
-| 3 | Handoff | "continue apps": see below. Not implemented |
+| 3 | Handoff | "continue apps": see below. Implemented for Samsung Internet (`GalaxyCore/Handoff.swift`) |
 | 4 | KeyboardShare | tablet cover keyboard shared with the phone over Bluetooth HID. Not applicable |
 | 5 | Context | device found/lost/updated |
 | 6 | Client | SDK features (Multi Control, Storage Share, Camera share, hotspot), implemented |
@@ -119,15 +120,248 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 
 ### Handoff (handler 3)
 
-- The device announces a continuable app in its context (BLE advertisement),
-  LTV type 2: `03 <event seq> <app code> <version>`; the version grows with
-  every change. App codes: 1 Samsung Internet, 2 Samsung Notes, 3 Samsung
-  Internet beta, 0x81+ third parties.
+- The device announces a continuable app in its context (BLE advertisement,
+  and the extended context of its commands), LTV type 2:
+  `03 <event seq> <app code> <version>`. App codes: 1 Samsung Internet,
+  2 Samsung Notes, 3 Samsung Internet beta, 0x81+ third parties. In Samsung
+  Internet both the event sequence and the version move at every page change
+  (seen: `42 03 1a 01 00` → `42 03 1d 01 03` → `42 03 1e 01 07`…).
+- Between two pages the item can be missing from one or two advertisements
+  (~2 s), so the app withdraws a suggestion only after 4 s without it, or
+  after 2 min without any context confirming it. Leaving the app removes the item
+  (seen on a Galaxy S26 Ultra: back on the Home screen, the suggestion goes away).
+- At a page change the old and the new announcement alternate for a while, 1.6 s in one log (version
+  13, 12, 13, 12…: advertisements still going around). For 10 s after a new announcement the app
+  ignores the ones that come before it. Versions start over after 15 (seen: 14, 15, 0, 1).
+- After a reconnection the device announces the page still open again. The app remembers the
+  announcement (sequence, app, version) of the last page opened from each device and does not offer
+  it again; only in memory, so it does after a restart of the Mac app. On a Galaxy S26 Ultra
+  the opened page did not come back after Bluetooth was turned off and on.
 - `GET_DATA`: command 1 request `[app code]` → response `[app code, result
-  (1 ok, 2 no data, 4 unknown app)] + UTF-8 data`. Samsung Notes answers JSON
-  (`sdoc_uuid`, cursor, page, zoom); Samsung Internet should answer the URL
-  (untested).
-- `DATA_RECEIVED`: command 2 event `[app code]` acknowledges.
+  (1 ok, 2 no data, 4 unknown app)] + UTF-8 data`. Verified on Galaxy S26 Ultra
+  (One UI 8): asked while the item is missing → `01 02`; unknown app `05` → `05 04`.
+  - Samsung Internet answers JSON, not a bare URL:
+    `{"handoffDataType":1,"handoffDataUrl":"https:\/\/…","handoffDataWebState":"…"}`,
+    where `handoffDataWebState` is itself JSON:
+    `{"web_state":{"current_url":…,"node_in_view":{"scrollY":0,"scroll_to_text":"<text in view>","is_image":false,"is_media":false,"media_url":"",…}}}`.
+    No page title. The reply takes ~60 ms over Bluetooth.
+  - Samsung Notes answers JSON (`sdoc_uuid`, cursor, page, zoom, `app_id`
+    `com.samsung.android.app.notes`). Ignored: there is no Notes app on macOS.
+- `DATA_RECEIVED`: command 2 event `[app code]` acknowledges. The device sends
+  no answer, and its context does not change.
+- What the app does: the suggestion appears in the menu bar menu as soon as the
+  item is announced. The menu asks `GET_DATA` only while the suggestion is on
+  screen (to show the domain); a click opens `handoffDataUrl` (only `http`/`https`)
+  with `NSWorkspace`, then sends `DATA_RECEIVED`. When the page changes, the previous domain stays
+  until the answer comes (2 s at most), and clicks are ignored meanwhile. Windows sends `GET_DATA` only on
+  the click.
+
+### Caller names from the phone's contacts
+
+Calls bring a number, rarely a name. Where can the phone's own contacts come from? Studied on
+24 December 2026. "Read in the source" is AOSP's branch `android16-release`; "tried" is a Galaxy S26 Ultra
+(One UI 9, Android 17) with macOS 27.3. Names show on real calls.
+
+| Route | On the phone | Verdict |
+|---|---|---|
+| Bluetooth PBAP | allow access to contacts once | **implemented, works on the S26 Ultra** |
+| Samsung account and calling service (CMC) | – | no source of contacts found |
+| Own Android app (PR #229) | install an APK, one more permission | fallback |
+
+#### Tried on the phone
+
+- One UI offers PBAP on RFCOMM channel 19, shows AOSP's request (`BluetoothPermissionActivity`) and remembers
+  the yes: later connections go straight through.
+- CONNECT and a GET of `telecom/pb.vcf` with a maximum of 0 entries (count only) work, 5 to 7 s from start to end,
+  most of it bringing up the classic link.
+- The app reads all the contacts (over 300) and saves its encrypted copy. With the properties asked for, the copy is about 60 bytes
+  a contact.
+- **`performSDPQuery` never answers while only the BLE link is up.** `IOBluetoothDevice.isConnected()` is true
+  for the BLE link too, so macOS returns success, opens no classic link and never calls back. `openConnection` before it
+  does not help. `openL2CAPChannelAsync` does bring the classic link up, so the app opens SDP (PSM 1)
+  and asks by itself (`PhoneBookSearch`).
+- With the channels closed macOS drops the classic link in about 4 s. `closeConnection()` is not
+  needed, and `isConnected()` can't tell when it would be.
+- The continuity link stayed up in the three runs that closed their channels before quitting. It dropped once, for 2 s, during
+  runs of a test tool that quit right after closing its channel; the cause was not confirmed.
+
+#### Read in the source
+
+**PBAP, the phone's side** (`packages/modules/Bluetooth`, `com.android.bluetooth.pbap`).
+- The server listens on RFCOMM and on L2CAP, both "secure": the other side must be paired and the
+  link encrypted (`ObexServerSockets`). Its SDP record (service `0x112F`) carries the RFCOMM channel.
+- It does not look at the client's device class or SDP record. `checkOrGetPhonebookPermission` looks
+  only at the permission saved for that device: allowed, refused, or unknown.
+- *Unknown*: Settings shows a dialog if its Bluetooth page is open, else a notification. Without an answer
+  within 30 s the connection is refused and nothing is saved, so the next one asks again.
+- *Answered*: `BluetoothPermissionActivity` saves both yes and no. After a no the phone does not
+  ask again; a switch for contacts then appears in the device's Bluetooth settings
+  (`BluetoothDetailsProfilesController`). Unpairing clears it.
+- Refused, or not answered, looks the same to the client: OBEX CONNECT answers `0xD3`. The same code to a GET
+  means the phone was not unlocked since it started.
+- No OBEX password. CONNECT needs only the PBAP target UUID. A GET of `telecom/pb.vcf` (type
+  `x-bt/phonebook`) returns every contact with a number; entry 0 is the phone's own number.
+  The property selector drops what isn't asked for (photos, notes, addresses). Packets are 8 KB at most.
+
+**PBAP, the Mac's side.** macOS has no PBAP client API, only the service UUIDs. The public
+IOBluetooth has what a client needs: L2CAP and RFCOMM channels (the app already uses both) and
+`IOBluetoothOBEXSession`. We write OBEX ourselves: three kinds of packet, testable without Bluetooth.
+
+**Samsung account and CMC.** The incoming INVITE has the number in the From display name and a
+token as SIP user. The device enrollment has services for calls, messages and their logs, none for
+contacts. PR #182 read `MdecService` and found no store of contacts among its paths either
+(`msgstore`, `logstore`, `contentstore`). Samsung's
+[support page](https://www.samsung.com/in/support/mobile-devices/using-call-and-text-on-other-devices)
+tells tablet owners to sync contacts through their Samsung or Google account to see them there: the
+tablet uses its own contacts, not ones sent with the call. No endpoint was called to look for more.
+
+#### Hypotheses, still to check on a phone
+
+- Some thousands of contacts take seconds, not minutes.
+- Samsung Cloud syncs contacts for Samsung's own apps, but whether this Mac's sign-in could read them is
+  unknown. It would also hold only the contacts saved in the Samsung account.
+
+#### Prototype
+
+`GalaxyCore/PhoneBook.swift` (OBEX, vCard, encrypted copy), `Platform/PhoneBookReader.swift`
+(Bluetooth), `Model/PhoneBook.swift` (when to read).
+
+- Needs the phone paired with the Mac in System Settings > Bluetooth, as for Media control.
+- Off until the user turns it on. Read then, and again once a day when the phone is linked. Never during a call:
+  one that starts ringing stops the reading.
+- After a refusal the app deletes its copy and does not ask again by itself.
+- The copy has names and numbers only, in a file encrypted with AES-GCM; the key is in the Keychain.
+  Turning the switch off, signing out, resetting preferences or a different phone deletes both.
+- Order of names: phone, the Mac's Contacts if turned on, the call's own name, the number.
+
+#### The Android app as a fallback
+
+PR #229 plans a small app with its own encrypted channel to the Mac. With `READ_CONTACTS`, a normal
+runtime permission, it could send names and numbers and say when they change, without Bluetooth
+classic. But it has to be installed from outside the store, which One UI's Auto
+Blocker stops by default, and one more sensitive permission on an app that reads notifications is a lot to
+ask. Worth it only for those who install it anyway, or if PBAP fails on One UI.
+
+### Texts on other devices (CMC message sync, NMS)
+
+Implemented in `GalaxyCore/TextMessages.swift` (requests), `TextInbox.swift` (conversations, what to
+read) and `CMCEnrollment.swift` (the device). Observed on a Tab S9 (One UI 9, `MdecService` 9.1.00.15) as the
+secondary device of an S26 Ultra: logcat (`[NMS2]` lines log every request and
+response body, tokens masked) and the decompiled `MdecService`.
+
+**Not SIP.** Texts never touch the P-CSCF used for calls (`dumpsys secims` shows
+only REGISTER/SUBSCRIBE/NOTIFY). They go through Samsung's Network Message Store, a
+REST store in the style of OMA NMS. Samsung Messages hands a text to `MdecService`
+through the `cmcopenapi.INmsService` AIDL (`CMC_OPEN_CMD_SEND_RELAY_SMS`), and
+`MdecService` posts it to the store; the phone picks it up and sends the real SMS.
+
+**Gates.** A secondary device gets the `message` service only when the phone's own
+`cmc_activation_info.message_activation` is 1 (Settings > Connected devices > Call &
+text on other devices > Texts, on the phone) and its own switch is on
+(`ActiveServices`: local switch && active on PD && allowed by PD). Until then texts
+sent on the tablet wait in its outbox, and they go out by themselves once the
+service comes up. The enrollment must declare it too: the tablet has
+`active_services ["message","msglogv2","callforking","calllogv2"]` and
+`cmc_service_type.message_sync.supported = true` (`CallingAccount.enrollment`).
+
+**Server.** `nms_address` in `configurations` of the `deviceconfiguration` answer
+(next to `pcscf_address_list`, which the Mac already reads), e.g.
+`nms-m0-ec1.samsungmdec.com`. Paths, with `<box>` = `box:<line id>`:
+- `/nms/v1/msgstore/<box>/objects`: POST one message; answers 201 with
+  `reference.resourceURL` (`…/objects/<uuid>`). GET `…/objects/<uuid>` reads one.
+- `/nms/v2/msgstore/<box>/subscriptions`: POST `nmsSubscription` (below).
+- `/nms/v1/msgstore/<box>/objects/operations/search`, `…/bulkUpdate`,
+  `…/bulkDelete`, `…/bulkCreation`; `/relayrequest`; `/notifications/operations/…`
+  (`msgAppSetting` answers gzip+base64).
+- `/nms/v1/msgstore/<box>/push/<pushId>?objectType=message&subId=<id>`: the events
+  of a push too large for FCM (`nmsEventList`).
+- `/nms/v2/logstore/<box>/…`: the same for call and message logs (`x-call-log`,
+  `x-msg-log`).
+
+**Headers.** The same as the Mac's calling requests (`Access-Token`,
+`Auth-Server-Url`, `x-osp-appid`, `x-osp-clientmodel`, `x-osp-clientosversion`,
+`x-osp-packagename` `com.samsung.android.mdecservice`, `x-osp-packageversion`) plus
+`X-Device-ID` (the device's CMC id). The Phone client's token (`8f9l37bswj`), the
+one the Mac uses for calls, works here too.
+
+**Tried from the Mac** (`tools/textprobe`, `GalaxyCore/TextMessages.swift`): a second
+`pc_` device enrolled with `device_type` `PC`, `active_services ["message","msglogv2"]`
+and `message_sync` true is accepted, and the phone relays its texts at once, with no
+switch to turn on for it. It sent an SMS through the phone and read it back as
+incoming, by polling `objects/operations/search` (`ObjectType` `message`, `minDate`,
+pages of 100 with `cursor`/`fromCursor`). Removing the device is a `DELETE` of
+`…/devices/<id>` like the calling one.
+
+**One device for calls and texts.** The app enrolls this Mac's one `pc_` device with the
+services that are on (`CMCEnrollment`, `SamsungAccount.enrollDevice`), like a tablet:
+`["callforking","calllogv2"]` for calls, `["message","msglogv2"]` for texts, with
+`call_activation`/`message_activation` to match. Turning one on or off updates the
+enrolled device in place with `PUT …/devices/<id>` (same body as the POST,
+`Auth-Device-Id` = the device; `UpdateDeviceInformation` in `MdecService`); tried live
+both ways, and Samsung then lists exactly the new `active_services`. The last one off
+removes the device.
+
+**Sending a text** (`POST …/objects`):
+```
+{"object":{"correlationTag":"<16 hex>","flags":{"flag":["\\Pending"]},
+ "attributes":{"attribute":[
+  {"name":"Direction","value":["OUT"]},
+  {"name":"Message-Context","value":["pager-message"]},
+  {"name":"DeviceId","value":["<own CMC device id>"]},
+  {"name":"From","value":["<line number>"]},
+  {"name":"To","value":["<recipient>"]},
+  {"name":"TextContent","value":["<text>"]},
+  {"name":"Date","value":["2026-12-12T10:24:11.760Z"]},
+  {"name":"SdSimIndex","value":["0"]},{"name":"SimIndex","value":["-1"]},
+  {"name":"NotificationStatus","value":["3"]},
+  {"name":"ThreadId","value":["<local thread>"]}, … ]}}}
+```
+The tablet sends every attribute of `MessageAttribute`, most empty, plus lowercase
+copies (`date`, `recipientslist`, `rowid`, `thread_id`, `txtcontent`). The log
+masks `From`, `To` and `TextContent` (it prints them as `"[+*****414]"` and `"XXX"`),
+so their exact shape is not in it. `Message-Context` is `pager-message` for SMS, `multimedia-message` for MMS.
+
+**Receiving a text.** The phone posts it; the store pushes
+`{"nmsEventList":{"callbackData":"eventTypeMessage","index":N,"nmsEvent":[{"changedObject":{…}}]}}`
+and the device GETs the object: same attributes with `Direction` `IN`, `From` the
+sender, a `Conversation-ID`/`Contribution-ID`, flags `\Recent`, and `lastModSeq`.
+A matching log entry lands in the logstore (`Message-Context` `x-msg-log`,
+`Call-Type` `sms`, `sec_msg_id` = the message's `correlationTag`). Other event kinds:
+`deletedObject`, `stateMsg`, `relayData`, `relayResponse` (answers to `relayRequest`,
+e.g. RCS capabilities).
+
+**Subscription** (secondary device):
+```
+{"nmsSubscription":{"clientCorrelator":"message-sim0-<device id>","duration":86400,
+ "pushReference":{"push_token":"<FCM token>","push_type":"GCM","callbackData":"eventTypeMessage"},
+ "filter":{"criterion":[{"type":"PresetSearch","name":"Push_capability",
+  "value":"relayResponse,NonDeleted,contactRCSCapa,groupChat,msgAppSetting,ddmMsg,stateMsg,ftUploadStatus,mmsnotiMsg,sseMsg,rcsnotiMsg,chatbot,icon"}]}}}
+```
+The answer adds `resourceURL` (`…/subscriptions/<subId>`) and `index`.
+
+**Push is FCM only.** Firebase project `cmcnms-9c5ad` (sender `504363609517`, app id
+and API key in `FcmProfile`). Small events come inside the FCM message; large ones
+as a `pushId` to fetch. `NMS_SSE_MSG_POSTFIX` (`/nms/v1/ssemsg/`) and `OkSseController`
+exist but nothing uses them. A Mac client needs either an FCM registration of its
+own or polling `objects/operations/search`.
+
+**Sent and delivered.** The phone keeps the posted object and changes its flag from
+`\Pending` to `\Delivered` once the SMS is delivered; incoming texts read on the
+phone carry `\Seen`. The tablet got no push for those flag changes, a search shows
+them.
+
+**What the Mac assumes** (written to be safe either way, not seen live):
+- `minDate` may compare the text's own date, not when the store last changed it. The phone can
+  also upload a text late. So each read goes back 10 minutes, up to an hour while a sent text is
+  still `\Pending`, and a whole day every 10 minutes (`TextSync`).
+- A refused token answers 401 or 403. Reads and sends then retry once with a new one, which is
+  also asked for 2 minutes before the known expiry.
+- An MMS comes from the same search with `multimedia-message`; the Mac shows that it is there,
+  with its text if `TextContent` has it.
+- `\Seen` on an incoming text means it was read on the phone: it stops being unread on the Mac.
+
+**Open.** Read state set from the secondary device (`bulkUpdate`?); how a failed send looks; the
+attributes of an MMS and its files (`/nms/v1/contentstore/`); how long the store keeps objects.
 
 ### Phone media control
 
@@ -195,6 +429,19 @@ Events supported: 1, 2, 5, 8, 9, 0x0A, 0x0B.
   random 7-digit numbers (e.g. `9610190`). Not implemented.
 - Two channels opened back to back (or within a second of the previous close) may
   close at once; one long-lived channel is fine.
+
+**Multi Control layout.** `DEVICE_LAYOUT_CHANGED` lists both screens in one plane, y down;
+the Mac stays at (0, 0). The phone's log (`adb logcat`, `MultiControl@…`) shows what
+`inputshare` 2.8 does with it:
+- `InputInjector: [startShare] startPoint` is the X, Y of FOCUS_DEVICE_CHANGED minus the
+  phone's own LEFT, TOP, in signed arithmetic: a phone-local X sent while LEFT was the
+  Mac's width gave `startPoint : -2876, 1019`, with no error.
+- `FocusChangeDetector: [startDetecting] in [LEFT]`: the edge that hands the focus back is
+  the one that touches the Mac in the layout. It is a few pixels wide (`Rect(0, -5 - 6, 2345)`).
+
+So a phone on the left goes at LEFT = -width, RIGHT = 0, and is entered near its right
+edge. galaxy-continuity-mac lays it out the same way. **The left side has not been tried on a
+device yet**: to check, look for `startDetecting] in [RIGHT]` and a positive `startPoint`.
 
 **Multi Control keys (works).** The phone's Multi Control service
 (`com.samsung.android.inputshare` 2.8) writes the 16-bit code of a `K` packet

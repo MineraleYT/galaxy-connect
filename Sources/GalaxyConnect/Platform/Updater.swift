@@ -38,7 +38,7 @@ final class Updater {
 
     /// The full version ("0.2.0-beta"): GalaxyConnectVersion, else CFBundleShortVersionString.
     let currentVersionString = Updater.installedVersionString
-    private static let installedVersionString: String = {
+    static let installedVersionString: String = {
         let info = Bundle.main.infoDictionary ?? [:]
         return (info["GalaxyConnectVersion"] as? String) ?? (info["CFBundleShortVersionString"] as? String) ?? "0.0.0"
     }()

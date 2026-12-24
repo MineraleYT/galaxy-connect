@@ -468,6 +468,7 @@ struct PageContainer: View {
     /// The margin around the hub, the same on every side: at the top the hub runs up
     /// under the transparent title bar, and the title bar's controls sit inside it.
     static let hubInset: CGFloat = 8
+    private static let readingWidth: CGFloat = 860
 
     @Environment(AppModel.self) private var model
     let page: Page
@@ -481,6 +482,15 @@ struct PageContainer: View {
                 .padding(Self.hubInset)
                 .ignoresSafeArea(edges: .top)
                 .background(Theme.ground)
+        } else if page.fillsWindow {
+            // A `ContentPage`: it scrolls inside its box. Same margins as the other pages.
+            PageContent(page: page)
+                .frame(maxWidth: Self.readingWidth, maxHeight: .infinity, alignment: .top)
+                .padding(.horizontal, 28)
+                .padding(.top, 10)
+                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity)
+                .background(Theme.ground)
         } else {
             scrolling
         }
@@ -492,7 +502,7 @@ struct PageContainer: View {
                 PageContent(page: page)
             }
             // Grows with the window up to a comfortable reading width, then stays centred.
-            .frame(maxWidth: 860, alignment: .leading)
+            .frame(maxWidth: Self.readingWidth, alignment: .leading)
             .padding(.horizontal, 28)
             .padding(.top, 10)
             .padding(.bottom, 24)
@@ -511,6 +521,11 @@ struct PageContainer: View {
     }
 }
 
+private extension Page {
+    /// Whether the page has something to look at, in a box as tall as the window, and not only settings.
+    var fillsWindow: Bool { self == .calls || self == .texts || self == .clipboard }
+}
+
 private struct PageContent: View {
     let page: Page
 
@@ -521,6 +536,7 @@ private struct PageContent: View {
         case .clipboard: ClipboardPage()
         case .buds: BudsPage()
         case .calls: CallsPage()
+        case .texts: TextsPage()
         case .find: FindPage()
         case .about: AboutPage()
         }
