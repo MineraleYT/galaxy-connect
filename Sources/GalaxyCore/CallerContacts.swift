@@ -138,6 +138,11 @@ public struct ContactDirectory: Sendable {
         /// As the address book has it.
         public var number: String
         public var id: String { name + "\n" + number }
+
+        public init(name: String, number: String) {
+            self.name = name
+            self.number = number
+        }
     }
 
     private struct Entry: Sendable {

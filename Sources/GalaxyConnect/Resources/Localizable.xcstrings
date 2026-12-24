@@ -2441,6 +2441,16 @@
         }
       }
     },
+    "Ieri" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yesterday"
+          }
+        }
+      }
+    },
     "Il Bluetooth è spento." : {
       "localizations" : {
         "en" : {
@@ -2927,6 +2937,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't download the update's signature: %@"
+          }
+        }
+      }
+    },
+    "Impostazioni dei messaggi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Message settings"
           }
         }
       }
@@ -3581,16 +3601,6 @@
         }
       }
     },
-    "Mostra i messaggi precedenti" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Show earlier messages"
-          }
-        }
-      }
-    },
     "Mostra i nomi della rubrica del telefono" : {
       "localizations" : {
         "en" : {
@@ -3901,12 +3911,12 @@
         }
       }
     },
-    "Nome o numero di telefono" : {
+    "Nome o numero" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Name or phone number"
+            "value" : "Name or number"
           }
         }
       }
@@ -4131,12 +4141,32 @@
         }
       }
     },
+    "Nuovo messaggio" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New message"
+          }
+        }
+      }
+    },
     "Nuovo tentativo di connessione tra %lld s…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Trying to connect again in %lld s…"
+          }
+        }
+      }
+    },
+    "Oggi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Today"
           }
         }
       }
@@ -4891,6 +4921,16 @@
         }
       }
     },
+    "Scegli una conversazione o cerca un contatto." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a conversation or search for a contact."
+          }
+        }
+      }
+    },
     "Schermo virtuale non trovato da ScreenCaptureKit." : {
       "localizations" : {
         "en" : {
@@ -4937,16 +4977,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bluetooth write failed."
-          }
-        }
-      }
-    },
-    "Scrivi" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Write"
           }
         }
       }
