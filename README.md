@@ -16,8 +16,6 @@
   <img src="docs/media/galaxy-connect-tour.webp" alt="A tour of Galaxy Connect: drag the phone onto the Mac, Multi Control, the device panel, the shared clipboard, messages and calls">
   <br>
   <a href="docs/media/galaxy-connect-tour.mp4">Watch the full video with sound</a>
-  <br>
-  <sub>3D models: <a href="https://sketchfab.com/3d-models/f6b0b940fb6a4286b18a674ef32af2d3">MacBook Pro 14"</a> by akshatmittal and <a href="https://sketchfab.com/3d-models/9cdcd5cff5e9496e88820d306acf4455">Galaxy S25 Ultra</a> by Roberto Domínguez, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, screens and materials changed.</sub>
 </p>
 
 ## What it does
@@ -255,6 +253,11 @@ The protocol knowledge comes from the reverse engineering in
 [galaxy-continuity-mac](https://github.com/barnabe-jouanard/galaxy-continuity-mac)
 by Barnabé Jouanard (MIT). The design follows
 [T3 Code](https://github.com/pingdotgg/t3code). See [NOTICE.md](NOTICE.md).
+
+The tour uses two 3D models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with
+their screens and materials changed:
+[MacBook Pro 14"](https://sketchfab.com/3d-models/f6b0b940fb6a4286b18a674ef32af2d3) by akshatmittal and
+[Galaxy S25 Ultra](https://sketchfab.com/3d-models/9cdcd5cff5e9496e88820d306acf4455) by Roberto Domínguez.
 
 Not affiliated with Samsung. Galaxy is a trademark of Samsung Electronics.
 
