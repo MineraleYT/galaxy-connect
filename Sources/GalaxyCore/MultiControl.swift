@@ -10,10 +10,7 @@ public enum MultiControlWire {
     public static let appID: UInt8 = 1
 
     /// Java `String.hashCode()` of the lower-case address, as a decimal string.
-    public static func deviceID(_ address: BluetoothAddress) -> String {
-        let hash = address.description.lowercased().utf16.reduce(Int32(0)) { ($0 &* 31) &+ Int32($1) }
-        return String(hash)
-    }
+    public static func deviceID(_ address: BluetoothAddress) -> String { String(SecondScreen.deviceID(address)) }
 
     public static func message(_ name: String, _ parameters: [String: Any] = [:], from: String) throws -> Data {
         try JSONSerialization.data(withJSONObject: ["MSG": name, "PARAM": parameters, "FROM": from], options: [.sortedKeys]) + Data([10])

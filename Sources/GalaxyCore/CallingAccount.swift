@@ -152,33 +152,13 @@ extension SamsungAccount {
 
     private func authorizePhone(_ account: SamsungCredentials, status: Status) async throws -> String {
         status("Chiedo a Samsung l'autorizzazione per le chiamate…")
-        let verifier = SignInCrypto.randomURLSafe(bytes: 32)
-        var target = URLComponents(string: account.authServer + "/auth/oauth2/v2/authorize")!
         // No scope: the Phone client has its own registered defaults and refuses offline.access.
-        target.queryItems = [
-            "response_type": "code", "serviceType": "M", "client_id": Self.phoneClient,
-            "code_challenge": SignInCrypto.pkceChallenge(verifier), "code_challenge_method": "S256",
-            "childAccountSupported": "Y", "userauth_token": account.masterToken,
-            "physical_address_text": account.deviceID, "login_id": account.loginID,
-        ].sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
-        let authorization: [String: Any]
-        do {
-            authorization = try await json(target.url!)
-        } catch let error as SamsungHTTPError where [400, 401, 403].contains(error.status) {
-            throw GalaxyError.rejected("L'accesso Samsung è scaduto. Accedi di nuovo.")
-        }
-        guard let code = authorization["code"] as? String, !code.isEmpty else {
-            throw GalaxyError.rejected("Samsung Phone richiede un'autorizzazione aggiuntiva: nessun dispositivo è stato registrato.")
-        }
-        let token = try await json(URL(string: account.authServer + "/auth/oauth2/token")!, form: [
-            "grant_type": "authorization_code", "code": code, "client_id": Self.phoneClient, "client_secret": "",
-            "physical_address_text": account.deviceID, "code_verifier": verifier,
-        ])
+        let token = try await authorize(client: Self.phoneClient, scope: nil, account: account,
+                                        refusal: "Samsung Phone richiede un'autorizzazione aggiuntiva: nessun dispositivo è stato registrato.")
         guard let access = token["access_token"] as? String, !access.isEmpty else {
             throw GalaxyError.rejected("Samsung non ha rilasciato l'autorizzazione per le chiamate.")
         }
-        let seconds = (token["expires_in"] as? NSNumber)?.doubleValue ?? Double(token["expires_in"] as? String ?? "") ?? 3600
-        phoneToken = (access, now().addingTimeInterval(seconds), account.userID, account.deviceID)
+        phoneToken = (access, tokenExpiry(token), account.userID, account.deviceID)
         return access
     }
 

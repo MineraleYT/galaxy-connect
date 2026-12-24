@@ -523,6 +523,7 @@ private struct PageContent: View {
         case .buds: BudsPage()
         case .calls: CallsPage()
         case .texts: TextsPage()
+        case .find: FindPage()
         case .about: AboutPage()
         }
     }

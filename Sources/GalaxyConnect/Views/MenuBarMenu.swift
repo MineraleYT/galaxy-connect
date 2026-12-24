@@ -179,7 +179,7 @@ private struct ClipRow: View {
                 preview
                 VStack(alignment: .leading, spacing: 1) {
                     Text(clip.title).lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.foreground)
-                    Text(subtitle).font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.mutedForeground).lineLimit(1)
+                    Text(clip.subtitle(at: now)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.mutedForeground).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
@@ -209,15 +209,6 @@ private struct ClipRow: View {
                 .frame(width: 26, height: 26)
         }
     }
-
-    private var subtitle: String {
-        let source = clip.source ?? String(localized: "Questo Mac")
-        let elapsed = now.timeIntervalSince(clip.receivedAt)
-        let when = elapsed < 60
-            ? String(localized: "adesso")
-            : clip.receivedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
-        return "\(source) · \(when)"
-    }
 }
 
 /// A device in the menu. Clicking it opens its actions in a native menu to the
@@ -227,7 +218,7 @@ private struct DeviceMenuRow: View {
     @Environment(\.openWindow) private var openWindow
     let device: Device
     @State private var hovering = false
-    @State private var anchor = MenuAnchor()
+    @State private var anchor = ViewAnchor()
 
     var body: some View {
         Button { showMenu() } label: {
@@ -249,7 +240,7 @@ private struct DeviceMenuRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(MenuAnchorView(anchor: anchor))
+        .background(ViewAnchorView(anchor: anchor))
         .onHover { hovering = $0 }
     }
 
@@ -325,22 +316,6 @@ private struct DeviceMenuRow: View {
         let point = NSPoint(x: view.bounds.maxX + 6, y: view.isFlipped ? view.bounds.minY - 4 : view.bounds.maxY + 4)
         menu.popUp(positioning: nil, at: point, in: view)
     }
-}
-
-/// Holds the AppKit view behind a SwiftUI row, so a menu can be placed next to it.
-@MainActor
-private final class MenuAnchor {
-    weak var view: NSView?
-}
-
-private struct MenuAnchorView: NSViewRepresentable {
-    let anchor: MenuAnchor
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        anchor.view = view
-        return view
-    }
-    func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
 }
 
 /// Menu items that run a closure.

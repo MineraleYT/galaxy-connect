@@ -121,6 +121,11 @@ final class MultiControlController {
     private func endMediaFocus() {
         guard mediaFocus else { return }
         mediaFocus = false
+        releaseFocus()
+    }
+
+    /// Gives the input back to the Mac, telling the phone.
+    private func releaseFocus() {
         guard var session, let out = try? session.release() else { return }
         self.session = session
         perform(out)
@@ -222,10 +227,7 @@ final class MultiControlController {
 
     func disconnect() {
         attempt += 1
-        if var session, let out = try? session.release() {
-            self.session = session
-            perform(out)
-        }
+        releaseFocus()
         endMedia()
         stopCapture()
         removeEdgeMonitor()
@@ -575,10 +577,7 @@ final class MultiControlController {
         escapes = escapes.filter { now.timeIntervalSince($0) < 1 } + [now]
         guard escapes.count >= 3 else { return false }
         escapes = []
-        if var session, let out = try? session.release() {
-            self.session = session
-            perform(out)
-        }
+        releaseFocus()
         stopCapture()
         state = .ready
         flashEdgeBar()

@@ -201,6 +201,16 @@
         }
       }
     },
+    "Accedi con Samsung in Generale per usare Samsung Find." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in with Samsung in General to use Samsung Find."
+          }
+        }
+      }
+    },
     "Accedi con Samsung in Generale per usare i messaggi." : {
       "localizations" : {
         "en" : {
@@ -561,6 +571,16 @@
         }
       }
     },
+    "Aprendo il Mac in Samsung Find vedi dove si trova e quanta batteria ha. Il Mac risponde solo mentre è acceso e Galaxy Connect è aperto." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open this Mac in Samsung Find to see where it is and how much battery it has. The Mac answers only while it is on and Galaxy Connect is open."
+          }
+        }
+      }
+    },
     "Apri" : {
       "localizations" : {
         "en" : {
@@ -697,6 +717,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Turned on for this run by GALAXY_CONNECT_DEBUG=2."
+          }
+        }
+      }
+    },
+    "Attivo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On"
           }
         }
       }
@@ -937,6 +967,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Screen capture stopped: %@"
+          }
+        }
+      }
+    },
+    "Cerca nelle vicinanze" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search nearby"
           }
         }
       }
@@ -1577,6 +1617,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Allow Galaxy Connect to use the microphone in System Settings > Privacy & Security > Microphone."
+          }
+        }
+      }
+    },
+    "Consenti la posizione a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Localizzazione, altrimenti Samsung Find non vede dove si trova il Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Location for Galaxy Connect in System Settings > Privacy & Security > Location Services, otherwise Samsung Find cannot see where this Mac is."
           }
         }
       }
@@ -2361,12 +2411,42 @@
         }
       }
     },
+    "Il Mac compare in Samsung Find sui tuoi telefoni e tablet Galaxy, con posizione e batteria." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac shows up in Samsung Find on your Galaxy phones and tablets, with its location and battery."
+          }
+        }
+      }
+    },
     "Il Mac non è collegato a una rete: la foto arriva via Wi-Fi." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "The Mac isn't on a network: the photo arrives over Wi-Fi."
+          }
+        }
+      }
+    },
+    "Il Mac suona per 30 secondi. Samsung Find non mostra la distanza: macOS non permette di inviare il segnale Bluetooth che usa." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Mac plays a sound for 30 seconds. Samsung Find shows no distance: macOS does not allow sending the Bluetooth signal it uses."
+          }
+        }
+      }
+    },
+    "Il Mac è visibile in Samsung Find." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac is visible in Samsung Find."
           }
         }
       }
@@ -2437,6 +2517,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The call server closed the connection."
+          }
+        }
+      }
+    },
+    "Il suono si ferma da solo dopo 30 secondi." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The sound stops by itself after 30 seconds."
           }
         }
       }
@@ -2717,6 +2807,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't copy the update next to the app: %@"
+          }
+        }
+      }
+    },
+    "Impossibile creare un file temporaneo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't create a temporary file."
           }
         }
       }
@@ -3237,6 +3337,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Verbose log"
+          }
+        }
+      }
+    },
+    "Mac spento o in stop" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac off or asleep"
           }
         }
       }
@@ -3831,6 +3941,16 @@
         }
       }
     },
+    "Non è trovabile: la ricerca offline richiede il firmware dei Galaxy Book." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It cannot be found: offline finding needs Galaxy Book firmware."
+          }
+        }
+      }
+    },
     "Notifica di sistema" : {
       "localizations" : {
         "en" : {
@@ -3967,6 +4087,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pop-up"
+          }
+        }
+      }
+    },
+    "Posizione e batteria" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Location and battery"
+          }
+        }
+      }
+    },
+    "Posizione non consentita" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Location not allowed"
           }
         }
       }
@@ -4197,6 +4337,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Registration removed."
+          }
+        }
+      }
+    },
+    "Registro questo Mac…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adding this Mac…"
           }
         }
       }
@@ -4447,6 +4597,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Saved in Downloads (%@)."
+          }
+        }
+      }
+    },
+    "Samsung Find" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samsung Find"
+          }
+        }
+      }
+    },
+    "Samsung Find lo mostra tra pochi secondi." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samsung Find shows it in a few seconds."
+          }
+        }
+      }
+    },
+    "Samsung Find non risponde, riprovo tra poco" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samsung Find is not responding, trying again shortly"
+          }
+        }
+      }
+    },
+    "Samsung Find sta cercando questo Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samsung Find is looking for this Mac"
           }
         }
       }
@@ -4977,6 +5167,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The image transfer timed out."
+          }
+        }
+      }
+    },
+    "Trova" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find"
+          }
+        }
+      }
+    },
+    "Trova questo Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find this Mac"
           }
         }
       }

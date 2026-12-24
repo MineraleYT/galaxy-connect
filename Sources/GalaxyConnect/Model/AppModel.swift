@@ -6,7 +6,7 @@ import GalaxyCore
 /// Pages of the main window, in sidebar order.
 enum Page: String, CaseIterable, Identifiable, Hashable {
     case general, devices
-    case clipboard, calls, texts, buds
+    case clipboard, calls, texts, buds, find
     case about
 
     var id: String { rawValue }
@@ -19,6 +19,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .calls: "Chiamate"
         case .texts: "Messaggi"
         case .buds: "Buds"
+        case .find: "Trova"
         case .about: "Informazioni"
         }
     }
@@ -31,20 +32,21 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .calls: "phone"
         case .texts: "message"
         case .buds: "earbuds"
+        case .find: "location.magnifyingglass"
         case .about: "info.circle"
         }
     }
 
     /// Settings that apply to every device. Actions on one device (files, Multi Control,
     /// hotspot, second screen) live on that device's card in Dispositivi.
-    static let features: [Page] = [.clipboard, .calls, .texts, .buds]
+    static let features: [Page] = [.clipboard, .calls, .texts, .buds, .find]
 
     /// Features whose protocol work is not finished yet. Shown with a badge,
     /// and their pages explain that instead of offering controls that do nothing.
     var inDevelopment: Bool { false }
 
     var badge: LocalizedStringKey? {
-        if self == .calls || self == .texts || self == .buds { return "Beta" }
+        if self == .calls || self == .texts || self == .buds || self == .find { return "Beta" }
         return inDevelopment ? "Presto" : nil
     }
 }
@@ -167,7 +169,6 @@ final class AppModel {
     var devices: [Device] = []
     /// Clipboard history across all devices, this Mac included. Newest first.
     private(set) var recentClips: [ClipItem] = []
-    @ObservationIgnored private var pasteboardTimer: Timer?
     @ObservationIgnored private var seenChangeCount = NSPasteboard.general.changeCount
     var page: Page = .devices
     /// Link state of every phone and tablet; they are all connected at once.
@@ -256,6 +257,33 @@ final class AppModel {
     }()
     @ObservationIgnored private(set) lazy var textsController = TextsController(account: samsung, enrollment: cmcEnrollment)
     @ObservationIgnored private let browser = SignInBrowser()
+
+    // MARK: Samsung Find (Beta)
+
+    /// This Mac shows up in Samsung Find with its position and battery while the app runs.
+    var findEnabled: Bool = UserDefaults.standard.bool(forKey: Prefs.find) {
+        didSet {
+            guard findEnabled != oldValue else { return }
+            UserDefaults.standard.set(findEnabled, forKey: Prefs.find)
+            if findEnabled { applyFind() } else if !isDemo { findController.stopAndRemove() }
+        }
+    }
+    private(set) var findState: FindController.State = .off
+    /// Kept up to date by the controller, so the page follows an answer given in System Settings.
+    private(set) var findLocationAllowed = true
+    @ObservationIgnored private lazy var findController: FindController = {
+        let controller = FindController(account: samsung)
+        controller.onChange = { [weak self] in self?.findState = $0 }
+        controller.onLocationChange = { [weak self, weak controller] in
+            guard let self, let controller else { return }
+            self.findLocationAllowed = controller.locationAllowed
+        }
+        return controller
+    }()
+
+    private func applyFind() {
+        if findEnabled, isSignedIn, !isDemo { findController.start() } else { findController.stop() }
+    }
     @ObservationIgnored private var profile: AccountProfile?
     /// One connection per phone and tablet of the account, all live at once.
     @ObservationIgnored private var connections: [String: PhoneConnection] = [:]
@@ -697,18 +725,64 @@ final class AppModel {
         let saved = await Task.detached(priority: .userInitiated, operation: { ProfileStore.load() }).value
         account = .signedIn(login: login)
         if let saved { apply(saved) }
+        applyFind()
         // Renew keys and the device list in the background.
-        guard let address = MacBluetooth.address() else { return }
-        let signOuts = self.signOuts
         do {
-            let fresh = try await samsung.refresh(bluetoothAddress: address)
-            guard signOuts == self.signOuts else { return discardRefresh() }
-            await Task.detached(priority: .utility) { try? ProfileStore.save(fresh) }.value
-            guard signOuts == self.signOuts else { return discardRefresh() }
-            if fresh != profile { apply(fresh) }
+            _ = try await renewProfile()
         } catch {
-            guard signOuts == self.signOuts else { return discardRefresh() }
             if profile == nil { accountError = String(describing: error) }
+        }
+        scheduleKeyRenewal()
+    }
+
+    /// Downloads the account key and the device list again. False if it could not ask or the user signed out meanwhile.
+    private func renewProfile() async throws -> Bool {
+        guard let address = MacBluetooth.address() else { return false }
+        let signOuts = self.signOuts
+        let fresh: AccountProfile
+        do {
+            fresh = try await samsung.refresh(bluetoothAddress: address)
+        } catch {
+            guard signOuts == self.signOuts else { discardRefresh(); return false }
+            throw error
+        }
+        guard signOuts == self.signOuts else { discardRefresh(); return false }
+        await Task.detached(priority: .utility) { try? ProfileStore.save(fresh) }.value
+        guard signOuts == self.signOuts else { discardRefresh(); return false }
+        if let profile, fresh.sameDevices(as: profile) {
+            self.profile = fresh
+            connections.values.forEach { $0.renew(fresh) }
+        } else {
+            apply(fresh)
+        }
+        return true
+    }
+
+    @ObservationIgnored private var keyRenewal: Task<Void, Never>?
+
+    /// Renews the account key each time it expires, for as long as the app is open.
+    private func scheduleKeyRenewal() {
+        keyRenewal?.cancel()
+        keyRenewal = Task { [weak self] in
+            var failures = 0
+            while !Task.isCancelled, let expiresAt = self?.profile?.expiresAt {
+                let wait = KeyRenewal.wait(expiresAt: expiresAt, failures: failures)
+                if wait > 0 {
+                    // At most an hour at a time: the Mac's clock may be changed meanwhile.
+                    try? await Task.sleep(for: .seconds(min(wait, 3_600)))
+                    if wait > 3_600 { continue }
+                }
+                guard !Task.isCancelled, let self else { return }
+                do {
+                    guard try await self.renewProfile() else { failures += 1; continue }
+                    Log.account.notice("Account key expired and renewed")
+                    failures = 0
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    failures += 1
+                    Log.account.error("Renewing the account key failed (\(failures, privacy: .public)): \(LoggableError.describe(error), privacy: .public)")
+                }
+            }
         }
     }
 
@@ -723,7 +797,7 @@ final class AppModel {
     /// Bumped by `signOut()`, so a refresh that was in flight does not bring the account back.
     @ObservationIgnored private var signOuts = 0
 
-    /// The user signed out while `restore()` was renewing keys: the refresh may have saved
+    /// The user signed out while `renewProfile()` was renewing keys: the refresh may have saved
     /// credentials and a profile again. Remove them, unless the user has signed in again since.
     private func discardRefresh() {
         guard account == .signedOut else { return }
@@ -754,6 +828,8 @@ final class AppModel {
             accountError = String(localized: "Accendi il Bluetooth: serve per registrare questo Mac sul tuo account.")
             return
         }
+        // Signing in again over a saved account (expired access): cancelled or failed, it stays signed in.
+        let before: Account = if case .signedIn = account { account } else { .signedOut }
         account = .signingIn(String(localized: "Preparo l'accesso…"))
         let browser = self.browser
         signInTask = Task {
@@ -769,12 +845,14 @@ final class AppModel {
                 try ProfileStore.save(profile)
                 account = .signedIn(login: (try? await samsung.signedInLogin()) ?? "")
                 apply(profile)
+                scheduleKeyRenewal()
+                applyFind()
             } catch is CancellationError {
                 Log.account.info("Sign-in cancelled")
-                account = .signedOut
+                account = before
             } catch {
                 Log.account.error("Sign-in failed: \(LoggableError.describe(error), privacy: .public)")
-                account = .signedOut
+                account = before
                 accountError = String(describing: error)
             }
         }
@@ -788,6 +866,8 @@ final class AppModel {
     func signOut() {
         guard !isDemo else { return signOutDemo() }
         signOuts += 1
+        keyRenewal?.cancel()
+        keyRenewal = nil
         // Calls belong to the account: hang up and remove this Mac from the line
         // (the lease it holds still carries its own tokens, so this works after the Keychain is cleared).
         // Texts too: they share that device, and their texts belong to the account.
@@ -799,6 +879,8 @@ final class AppModel {
         links = [:]
         secondScreenController.stop()
         secondScreen = .off
+        // The removal needs the account's tokens: read them before they leave the Keychain.
+        if findController.isRunning { findController.stopAndRemove(credentials: try? KeychainCredentialStore().load()) }
         removeSavedAccount()
         profile = nil
         devices = []
@@ -1031,24 +1113,15 @@ final class AppModel {
     /// Adds what is copied on this Mac to the history. Writes made by the devices are
     /// already there, and concealed items (password managers) are never recorded.
     private func watchPasteboard() {
-        pasteboardTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkMacCopy() }
+        MacClipboard.shared.accepts = { count in
+            !PasteboardWrites.contains(count) && UserDefaults.standard.object(forKey: Prefs.clipboard) as? Bool ?? true
         }
-    }
-
-    private func checkMacCopy() {
-        let pasteboard = NSPasteboard.general
-        guard pasteboard.changeCount != seenChangeCount else { return }
-        seenChangeCount = pasteboard.changeCount
-        guard !PasteboardWrites.contains(pasteboard.changeCount),
-              UserDefaults.standard.object(forKey: Prefs.clipboard) as? Bool ?? true else { return }
-        let types = pasteboard.types ?? []
-        guard !types.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")),
-              !types.contains(NSPasteboard.PasteboardType("org.nspasteboard.TransientType")) else { return }
-        if let text = pasteboard.string(forType: .string), !text.isEmpty {
-            remember(ClipItem(content: .text(text, html: pasteboard.string(forType: .html)), source: nil))
-        } else if let (data, name) = PhoneConnection.pasteboardImage(pasteboard) {
-            remember(ClipItem(content: .image(data, name: name), source: nil))
+        MacClipboard.shared.add(self) { [weak self] content, count in
+            guard let self, count != self.seenChangeCount else { return }
+            switch content {
+            case .text(let text, let html): self.remember(ClipItem(content: .text(text, html: html), source: nil))
+            case .image(let data, let name): self.remember(ClipItem(content: .image(data, name: name), source: nil))
+            }
         }
     }
 
@@ -1122,6 +1195,13 @@ final class AppModel {
         }
         do {
             try data.write(to: url, options: .withoutOverwriting)
+            // It comes from another device: let Gatekeeper treat it like a download.
+            var values = URLResourceValues()
+            values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String,
+                                           kLSQuarantineAgentNameKey as String: "Galaxy Connect"]
+            do { try url.setResourceValues(values) } catch {
+                Log.link.error("Remote media not quarantined: \(error.localizedDescription, privacy: .public)")
+            }
             return url
         } catch {
             Log.link.error("Remote media not saved: \(error.localizedDescription, privacy: .public)")
@@ -1159,7 +1239,12 @@ final class AppModel {
     }
 
     private func joinHotspot(_ credentials: AutoHotspot.Credentials, from id: String) {
-        hotspotDeviceID = id
+        // Only the answer we are waiting for: after the timeout the user was already told it
+        // failed, after "Scollega" they left on purpose, and another phone was not asked.
+        guard hotspot == .requesting, id == hotspotDeviceID else {
+            Log.hotspot.info("Hotspot credentials nobody asked for (late or from another phone): ignored")
+            return
+        }
         guard credentials.usable, let ssid = credentials.ssid else {
             hotspotTask.cancel()
             hotspot = .failed(HotspotJoiner.failureText(credentials.mhsfailed_reason))
@@ -1185,10 +1270,26 @@ final class AppModel {
     }
 
     private func markConnected(_ id: String, _ connected: Bool) {
-        guard let index = devices.firstIndex(where: { $0.id == id }) else { return }
-        let changed = devices[index].connected != connected
+        // Writing the same value would still redraw every view that reads `devices`.
+        guard let index = devices.firstIndex(where: { $0.id == id }), devices[index].connected != connected else { return }
         devices[index].connected = connected
-        if changed, phoneMediaDevices.contains(id) { applyPhoneMedia() }
+        if phoneMediaDevices.contains(id) { applyPhoneMedia() }
+        if !connected { hotspotLinkLost(id) }
+    }
+
+    /// The phone asked for its hotspot dropped its link: the answer can no longer come, and an
+    /// error is about a link that is gone. Joining or joined stays: the Wi-Fi connection does not
+    /// depend on the Bluetooth link.
+    private func hotspotLinkLost(_ id: String) {
+        guard id == hotspotDeviceID else { return }
+        switch hotspot {
+        case .requesting, .failed:
+            hotspotTask.cancel()
+            hotspot = .idle
+            hotspotDeviceID = nil
+        case .idle, .joining, .joined:
+            break
+        }
     }
 
     // MARK: Demo
@@ -1269,6 +1370,7 @@ enum Prefs {
     static let clipboardImages = "feature.clipboard.images"
     static let clipboardHistory = "feature.clipboard.history"
     static let calls = "feature.calls"
+    static let find = "feature.find"
     /// How a call ringing here is announced: CallsController.Alert, the pop-up unless changed.
     static let callAlert = "feature.calls.alert"
     static let files = "feature.files"
@@ -1311,7 +1413,7 @@ enum Prefs {
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, files, multiControl,
                                      budsSwitch, budsDevice, secondScreen, phoneMedia, openWindowAtLaunch, appearance,
                                      notifyConnections, notifyImages, notifyBattery, notifyMissedCalls, notifyTexts,
-                                     hideDockIcon, defaultDevice]
+                                     hideDockIcon, defaultDevice, find]
 
     static func reset() {
         resettable.forEach { UserDefaults.standard.removeObject(forKey: $0) }

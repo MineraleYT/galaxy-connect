@@ -36,11 +36,11 @@ final class SIPTLSTransport: SIPTransport, @unchecked Sendable {
     /// Connects and returns once TLS is established. Use as the registrar's `SIPConnector`.
     /// The handlers stay installed afterwards: a connection that fails, or whose path stays unviable, is
     /// cancelled, so the pending `receive()` throws and the registrar learns the connection is gone.
-    static func connect(_ server: String) async throws -> SIPTransport {
+    static func connect(_ server: String) async throws -> SIPTLSTransport {
         let transport = try SIPTLSTransport(server: server)
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (pending: CheckedContinuation<Void, Error>) in
-                let finished = Flag()
+                let finished = OneShot()
                 transport.connection.stateUpdateHandler = { [weak transport] state in
                     switch state {
                     case .ready: if finished.set() { pending.resume() }
@@ -68,6 +68,11 @@ final class SIPTLSTransport: SIPTransport, @unchecked Sendable {
         let giveUp = DispatchWorkItem { [weak self] in self?.connection.cancel() }
         unviable = giveUp
         queue.asyncAfter(deadline: .now() + Self.viabilityGrace, execute: giveUp)
+    }
+
+    /// Gives the connection up now if its path is unusable, without waiting for `viabilityGrace`.
+    func closeIfUnviable() {
+        queue.async { if self.unviable != nil { self.connection.cancel() } }
     }
 
     func send(_ data: Data) async throws {
@@ -98,11 +103,11 @@ final class SIPTLSTransport: SIPTransport, @unchecked Sendable {
     }
 
     func close() { connection.cancel() }
+}
 
-    /// One-shot flag so a continuation is resumed exactly once.
-    private final class Flag: @unchecked Sendable {
-        private let lock = NSLock()
-        private var done = false
-        func set() -> Bool { lock.withLock { if done { return false }; done = true; return true } }
-    }
+/// True only the first time it is set, so a continuation is resumed exactly once.
+final class OneShot: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func set() -> Bool { lock.withLock { if done { return false }; done = true; return true } }
 }

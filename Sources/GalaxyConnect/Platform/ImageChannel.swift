@@ -21,7 +21,7 @@ final class ImageChannel {
     /// A remote media channel ended: nil when every file arrived, else why it failed.
     var onMediaEnd: ((String?) -> Void)?
 
-    private let profile: AccountProfile
+    var profile: AccountProfile
     private var listener: NWListener?
     private var pending: [String: (purpose: Purpose, expires: Date)] = [:]
     private var connections: [ObjectIdentifier: ImageConnection] = [:]
@@ -65,17 +65,17 @@ final class ImageChannel {
             MainActor.assumeIsolated { self?.accept(connection) }
         }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let once = ResumeOnce(continuation)
+            let finished = OneShot()
             // Runs on the main queue (see start(queue:)).
             listener.stateUpdateHandler = { [weak self, weak listener] state in
                 switch state {
                 case .ready:
-                    once.resume(nil)
+                    if finished.set() { continuation.resume() }
                 case .failed(let error):
-                    once.resume(error)
+                    if finished.set() { continuation.resume(throwing: error) }
                     MainActor.assumeIsolated { if let listener { self?.ended(listener) } }
                 case .cancelled:
-                    once.resume(CancellationError())
+                    if finished.set() { continuation.resume(throwing: CancellationError()) }
                     MainActor.assumeIsolated { if let listener { self?.ended(listener) } }
                 default:
                     break
@@ -197,7 +197,7 @@ private final class ImageConnection {
                 if let data, !data.isEmpty {
                     self.reader.append(data)
                     do {
-                        while let frame = try self.reader.next() { try self.handle(frame) }
+                        while !self.finished, let frame = try self.reader.next() { try self.handle(frame) }
                     } catch {
                         self.fail(error)
                         return
@@ -344,19 +344,5 @@ enum LocalNetworks {
         var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
         getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
         return String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-    }
-}
-
-/// Resumes a continuation at most once.
-private final class ResumeOnce: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Void, Error>?
-    init(_ continuation: CheckedContinuation<Void, Error>) { self.continuation = continuation }
-    func resume(_ error: Error?) {
-        lock.lock()
-        let pending = continuation
-        continuation = nil
-        lock.unlock()
-        if let error { pending?.resume(throwing: error) } else { pending?.resume() }
     }
 }

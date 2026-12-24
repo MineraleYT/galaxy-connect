@@ -38,7 +38,7 @@ final class Updater {
 
     /// The full version ("0.2.0-beta"): GalaxyConnectVersion, else CFBundleShortVersionString.
     let currentVersionString = Updater.installedVersionString
-    private static let installedVersionString: String = {
+    static let installedVersionString: String = {
         let info = Bundle.main.infoDictionary ?? [:]
         return (info["GalaxyConnectVersion"] as? String) ?? (info["CFBundleShortVersionString"] as? String) ?? "0.0.0"
     }()
@@ -128,6 +128,8 @@ final class Updater {
         }
         let previous = status
         if !quietly { status = .checking }
+        // An automatic check may still be running: only the newest check reports.
+        checkTask?.cancel()
         checkTask = Task {
             do {
                 var request = URLRequest(url: UpdateFeed.releasesAPI, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
@@ -140,6 +142,8 @@ final class Updater {
                                       ? String(localized: "GitHub ha limitato le richieste: riprova tra un po'.")
                                       : String(localized: "GitHub ha risposto con l'errore \(code)."))
                 }
+                // Cancelled by a newer check or by install(): the status is no longer ours.
+                guard !Task.isCancelled else { return }
                 let offer = try UpdateFeed.newest(in: data, newerThan: currentVersion, betas: receiveBetas)
                 lastCheck = Date()
                 if let offer {
@@ -151,6 +155,7 @@ final class Updater {
                     status = .upToDate
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 let message = (error as? UpdateError)?.message ?? error.localizedDescription
                 Self.log.error("Update check failed: \(message, privacy: .public)")
                 // An automatic check that fails keeps what was shown before.
@@ -176,6 +181,10 @@ final class Updater {
 
     func install() {
         guard case .available(let offer) = status, let download = offer.download, canInstall else { return }
+        // An automatic check that finished now would put the status back to .available while
+        // this downloads, and a second click would start another install over the same bundle.
+        checkTask?.cancel()
+        checkTask = nil
         status = .downloading(offer, progress: 0)
         installTask = Task {
             let work = FileManager.default.temporaryDirectory.appendingPathComponent("galaxy-update-\(UUID().uuidString)")
@@ -360,17 +369,25 @@ final class Updater {
     // MARK: Helpers
 
     private nonisolated static func run(_ tool: String, _ arguments: [String], timeout: TimeInterval) async -> (ok: Bool, output: String) {
-        await withCheckedContinuation { continuation in
+        // The output goes to a file, not a pipe: a pipe read only after the tool ends would fill up
+        // (64 KB) and block the tool until the timeout killed it.
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("galaxy-update-\(UUID().uuidString).log")
+        guard FileManager.default.createFile(atPath: log.path, contents: nil),
+              let output = try? FileHandle(forWritingTo: log) else {
+            return (false, String(localized: "Impossibile creare un file temporaneo."))
+        }
+        return await withCheckedContinuation { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: tool)
             process.arguments = arguments
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = pipe
+            process.standardOutput = output
+            process.standardError = output
             let finished = OSAllocatedUnfairLock(initialState: false)
             process.terminationHandler = { process in
                 guard finished.withLock({ let was = $0; $0 = true; return !was }) else { return }
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                try? output.close()
+                let data = (try? Data(contentsOf: log)) ?? Data()
+                try? FileManager.default.removeItem(at: log)
                 let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                 // hdiutil warns that its commands are deprecated: not the reason anything failed.
                 let firstLine = text.split(separator: "\n").first { !$0.contains("WARNING:") }.map(String.init) ?? ""
@@ -380,6 +397,8 @@ final class Updater {
                 try process.run()
             } catch {
                 finished.withLock { $0 = true }
+                try? output.close()
+                try? FileManager.default.removeItem(at: log)
                 return continuation.resume(returning: (false, error.localizedDescription))
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {

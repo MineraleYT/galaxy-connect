@@ -38,13 +38,7 @@ struct GeneralPage: View {
                             .buttonStyle(PrimaryButtonStyle())
                     }
                 case .unreadable(let error):
-                    HStack(spacing: 14) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Non riesco a leggere l'account").font(.rowTitle).foregroundStyle(Theme.foreground)
-                            Text(verbatim: error).font(.rowDetail).foregroundStyle(Theme.mutedForeground)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    SettingsRow(title: Text("Non riesco a leggere l'account"), detail: Text(verbatim: error)) {
                         HStack(spacing: 10) {
                             Button("Esci…") { confirmSignOut = true }
                                 .buttonStyle(OutlineButtonStyle())
@@ -52,9 +46,6 @@ struct GeneralPage: View {
                                 .buttonStyle(PrimaryButtonStyle())
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .frame(minHeight: 52)
                 case .signingIn(let step):
                     SettingsRow(title: Text("Accesso in corso"), detail: Text(verbatim: step)) {
                         HStack(spacing: 10) {
@@ -240,6 +231,7 @@ struct GeneralPage: View {
                 ThemeSwitcher.applySaved()
                 AppDelegate.applyDockPreference()
                 model.defaultDeviceID = nil
+                model.findEnabled = false
                 for device in model.devices where model.phoneMediaOn(device) { model.setPhoneMedia(false, for: device) }
             }
         } message: {
@@ -333,7 +325,7 @@ private struct ClipHistoryRow: View {
                     .foregroundStyle(Theme.foreground)
                     .lineLimit(2)
                     .truncationMode(.tail)
-                Text(verbatim: subtitle)
+                Text(verbatim: clip.subtitle(at: now))
                     .font(.rowDetail)
                     .foregroundStyle(Theme.mutedForeground)
                     .monospacedDigit()
@@ -350,7 +342,7 @@ private struct ClipHistoryRow: View {
                 .help("Togli dalla cronologia")
             }
             .labelStyle(.iconOnly)
-            .buttonStyle(IconButtonStyle())
+            .buttonStyle(OutlineButtonStyle(iconOnly: true))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -404,13 +396,70 @@ private struct ClipHistoryRow: View {
                 .frame(width: 36)
         }
     }
+}
 
-    private var subtitle: String {
-        let source = clip.source ?? String(localized: "Questo Mac")
-        let when = now.timeIntervalSince(clip.receivedAt) < 60
+extension ClipItem {
+    /// Where it was copied and how long ago.
+    func subtitle(at now: Date) -> String { "\(source ?? String(localized: "Questo Mac")) · \(receivedAt.ago(at: now))" }
+}
+
+private extension Date {
+    /// "adesso" in the first minute, then "5 min fa".
+    func ago(at now: Date) -> String {
+        now.timeIntervalSince(self) < 60
             ? String(localized: "adesso")
-            : clip.receivedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
-        return "\(source) · \(when)"
+            : formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
+    }
+}
+
+struct FindPage: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        SettingsSection(title: "Samsung Find") {
+            SettingsGroup {
+                SettingsToggleRow("Trova questo Mac",
+                                  detail: "Il Mac compare in Samsung Find sui tuoi telefoni e tablet Galaxy, con posizione e batteria.",
+                                  isOn: Binding(get: { model.findEnabled }, set: { model.findEnabled = $0 }),
+                                  disabled: !model.isSignedIn)
+                if model.findEnabled, let status {
+                    SettingsRow(title: status.title, detail: status.detail) {
+                        if model.findState == .starting { ProgressView().controlSize(.small) }
+                        // Signing in over the saved account keeps this Mac's ID: signing out first would
+                        // leave this entry behind in Samsung Find.
+                        if case .failed = model.findState { Button("Accedi…") { model.signIn() } }
+                    }
+                }
+            }
+            if !model.isSignedIn {
+                Text("Accedi con Samsung in Generale per usare Samsung Find.")
+                    .font(.rowDetail).foregroundStyle(Theme.mutedForeground).padding(.horizontal, 12)
+            }
+        }
+        SettingsSection(title: "Come funziona") {
+            SettingsGroup {
+                SettingsRow("Posizione e batteria",
+                            detail: "Aprendo il Mac in Samsung Find vedi dove si trova e quanta batteria ha. Il Mac risponde solo mentre è acceso e Galaxy Connect è aperto.") { EmptyView() }
+                SettingsRow("Cerca nelle vicinanze",
+                            detail: "Il Mac suona per 30 secondi. Samsung Find non mostra la distanza: macOS non permette di inviare il segnale Bluetooth che usa.") { EmptyView() }
+                SettingsRow("Mac spento o in stop",
+                            detail: "Non è trovabile: la ricerca offline richiede il firmware dei Galaxy Book.") { EmptyView() }
+            }
+        }
+    }
+
+    /// What is happening, or why it does not work.
+    private var status: (title: Text, detail: Text)? {
+        switch model.findState {
+        case .off: return nil
+        case .starting: return (Text("Registro questo Mac…"), Text("Samsung Find lo mostra tra pochi secondi."))
+        // The reason comes from the server or the network: shown as is.
+        case .failed(let reason): return (Text("Samsung Find non risponde, riprovo tra poco"), Text(verbatim: reason))
+        case .active:
+            return model.findLocationAllowed
+                ? (Text("Attivo"), Text("Il Mac è visibile in Samsung Find."))
+                : (Text("Posizione non consentita"), Text("Consenti la posizione a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Localizzazione, altrimenti Samsung Find non vede dove si trova il Mac."))
+        }
     }
 }
 
@@ -615,7 +664,7 @@ private struct RecentCallRow: View {
                     .monospacedDigit()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(verbatim: when)
+            Text(verbatim: call.endedAt.ago(at: now))
                 .font(.rowDetail)
                 .foregroundStyle(Theme.mutedForeground)
                 .monospacedDigit()
@@ -634,7 +683,7 @@ private struct RecentCallRow: View {
                 .help("Togli dalla cronologia")
             }
             .labelStyle(.iconOnly)
-            .buttonStyle(IconButtonStyle())
+            .buttonStyle(OutlineButtonStyle(iconOnly: true))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -648,12 +697,6 @@ private struct RecentCallRow: View {
         }
         let seconds = Int(duration)
         return String(localized: "Risposta su questo Mac · \(String(format: "%d:%02d", seconds / 60, seconds % 60))")
-    }
-
-    private var when: String {
-        now.timeIntervalSince(call.endedAt) < 60
-            ? String(localized: "adesso")
-            : call.endedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
     }
 }
 

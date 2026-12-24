@@ -191,8 +191,24 @@ private struct LegacyKeychain: LegacyKeychainInteraction {
 /// Samsung tokens and enrollment state.
 struct KeychainCredentialStore: CredentialStore {
     private let item = KeychainItem<SamsungCredentials>(account: "samsung-account")
-    func load() throws -> SamsungCredentials? { try item.load() }
-    func save(_ credentials: SamsungCredentials) throws { try item.save(credentials) }
+    /// Not a secret, and it must outlive the Keychain item that signing out deletes.
+    private static let deviceIDKey = "account.deviceID"
+
+    func load() throws -> SamsungCredentials? {
+        let credentials = try item.load()
+        remember(credentials)
+        return credentials
+    }
+    func save(_ credentials: SamsungCredentials) throws {
+        try item.save(credentials)
+        remember(credentials)
+    }
+    var lastDeviceID: String? { UserDefaults.standard.string(forKey: Self.deviceIDKey).flatMap { $0.isEmpty ? nil : $0 } }
+
+    private func remember(_ credentials: SamsungCredentials?) {
+        guard let id = credentials?.deviceID, !id.isEmpty, id != lastDeviceID else { return }
+        UserDefaults.standard.set(id, forKey: Self.deviceIDKey)
+    }
     func delete() throws { try item.delete() }
 }
 

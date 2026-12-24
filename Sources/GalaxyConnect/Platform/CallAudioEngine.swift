@@ -197,6 +197,9 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
         observeConfigurationChanges()
         do {
             try startEngine(voiceProcessing: false)
+            // Nothing played during the rebuild while the call went on: without this, what piled up
+            // would keep the other person that much behind until the end of the call.
+            playback.clear()
             Log.calls.info("Call audio rebuilt without voice processing after a route change")
         } catch {
             Log.calls.error("Call audio restart after a route change failed, the call has no audio: \(LoggableError.describe(error), privacy: .public)")

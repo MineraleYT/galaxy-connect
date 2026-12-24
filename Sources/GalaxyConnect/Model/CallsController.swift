@@ -1,5 +1,6 @@
 import AppKit
 import CoreWLAN
+import Network
 import GalaxyCore
 
 /// Calls on this Mac. Nothing happens without an explicit click: calls are turned on from the Calls page,
@@ -79,6 +80,11 @@ final class CallsController {
     /// Cleanup of a leftover enrollment, started when the Calls page opens.
     @ObservationIgnored private var recovery: Task<Void, Never>?
     @ObservationIgnored private var connectionLost = false
+    /// Ends the wait of `waitForLostConnection`.
+    @ObservationIgnored private var lossSignal: AsyncStream<Void>.Continuation?
+    @ObservationIgnored private weak var transport: SIPTLSTransport?
+    /// How long a connection may take to recover once the Mac has a network again.
+    private static let networkGrace: Duration = .seconds(3)
     @ObservationIgnored private let mediaQueue = DispatchQueue(label: "calls.media", qos: .userInteractive)
     @ObservationIgnored private var socket: UDPSocket?
     @ObservationIgnored private var media: CallMediaControl?
@@ -227,11 +233,16 @@ final class CallsController {
 
     private func register(_ context: CallingAccountContext) async throws {
         let account = self.account
-        let registrar = SIPRegistrar(context: context, wlanNodeID: Self.wifiNodeID(), connector: { try await SIPTLSTransport.connect($0) },
+        let registrar = SIPRegistrar(context: context, wlanNodeID: Self.wifiNodeID(), connector: { [weak self] server in
+                                         let transport = try await SIPTLSTransport.connect(server)
+                                         await self?.opened(transport)
+                                         return transport
+                                     },
                                      contextProvider: { try await account.callingContext() })
         registrar.onClosed = { [weak self] error in
             Task { @MainActor in
                 self?.connectionLost = true
+                self?.lossSignal?.finish()
                 self?.note(String(localized: "Connessione al server chiamate persa."))
                 Log.calls.error("Registration connection lost: \(LoggableError.describe(error), privacy: .public)")
             }
@@ -243,22 +254,24 @@ final class CallsController {
             self.activity = Self.describe(registrar)
         }
         registrar.onIncomingCall = { [weak self, weak registrar] call in self?.incoming(call, next: { registrar?.nextRingingCall }) }
+        let pacer = ReconnectPacer()
+        let network = watchNetwork(pacer)
+        defer { network.cancel() }
         do {
             try await registrar.connectAndRegister { [weak self] text in self?.note(text) }
             note(String(localized: "Registrazione SIP riuscita (scadenza \(registrar.expires) s, GRUU: \(registrar.publicGruu != nil ? "sì" : "no"))."))
             note(String(localized: "Pronto: le chiamate in arrivo squillano anche su questo Mac."))
             readySince = .now
-            var backoff = ReconnectBackoff()
             // Calls stay on until turned off: a lost connection (sleep, a new network, a failed refresh or
             // keepalive) is followed by a new registration, retried with a growing pause until it works.
             while !Task.isCancelled {
-                while !Task.isCancelled, !connectionLost { try? await Task.sleep(nanoseconds: 300_000_000) }
+                await waitForLostConnection()
                 guard !Task.isCancelled else { break }
-                backoff.connectionLost(after: readySince.map { Date.now.timeIntervalSince($0) } ?? 0)
+                pacer.connectionLost(after: readySince.map { Date.now.timeIntervalSince($0) } ?? 0)
                 readySince = nil
                 lineCalls = []
                 reconnecting = true
-                try await reconnect(registrar, backoff: &backoff)
+                try await reconnect(registrar, pacer: pacer)
                 reconnecting = false
             }
             report(registrar)
@@ -274,14 +287,52 @@ final class CallsController {
         registrar.onIncomingCall = nil
     }
 
-    /// Registers again after a lost connection, waiting longer after each failed attempt. Returns once
-    /// registered or when calls are turned off. A token the server still refuses after a refresh ends calls
-    /// with that error: retrying it would never work.
-    private func reconnect(_ registrar: SIPRegistrar, backoff: inout ReconnectBackoff) async throws {
+    /// Returns once the connection is lost, or the task is cancelled. Calls can stay on for days: this
+    /// sleeps until then instead of looking several times a second.
+    private func waitForLostConnection() async {
+        guard !connectionLost else { return }
+        let (loss, signal) = AsyncStream<Void>.makeStream()
+        lossSignal = signal
+        for await _ in loss {}
+    }
+
+    private func opened(_ transport: SIPTLSTransport) { self.transport = transport }
+
+    /// Reports to `pacer` each time the Mac gets a network, or moves to another one.
+    private func watchNetwork(_ pacer: ReconnectPacer) -> NWPathMonitor {
+        let monitor = NWPathMonitor()
+        var last: String??
+        monitor.pathUpdateHandler = { [weak self] path in
+            let network = path.status == .satisfied ? "\(path.availableInterfaces.map(\.name)) \(path.gateways)" : nil
+            MainActor.assumeIsolated {
+                defer { last = .some(network) }
+                // The first report is the network calls were turned on with.
+                guard let last, network != nil, network != last else { return }
+                Log.calls.info("Network available or changed")
+                pacer.networkReturned()
+                self?.dropStaleConnection()
+            }
+        }
+        monitor.start(queue: .main)
+        return monitor
+    }
+
+    /// A connection left on the network the Mac moved from is given up soon. Not during a call, which ends
+    /// with the connection and may still recover if that network comes back.
+    private func dropStaleConnection() {
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.networkGrace)
+            guard let self, self.call == nil else { return }
+            self.transport?.closeIfUnviable()
+        }
+    }
+
+    /// Registers again after a lost connection, waiting longer after each failed attempt until the network
+    /// comes back. Returns once registered or when calls are turned off. A token the server still refuses
+    /// after a refresh ends calls with that error: retrying it would never work.
+    private func reconnect(_ registrar: SIPRegistrar, pacer: ReconnectPacer) async throws {
         while !Task.isCancelled {
-            let delay = backoff.nextDelay()
-            note(String(localized: "Nuovo tentativo di connessione tra \(Int(delay)) s…"))
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            await pacer.wait { note(String(localized: "Nuovo tentativo di connessione tra \(Int($0)) s…")) }
             guard !Task.isCancelled else { return }
             connectionLost = false
             do {

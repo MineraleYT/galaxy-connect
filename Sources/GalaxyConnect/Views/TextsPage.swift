@@ -226,7 +226,7 @@ private struct ConversationView: View {
                     NSPasteboard.general.setString(party, forType: .string)
                 }
                 .labelStyle(.iconOnly)
-                .buttonStyle(IconButtonStyle())
+                .buttonStyle(OutlineButtonStyle(iconOnly: true))
             }
             .padding(.horizontal, 12)
 

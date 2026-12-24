@@ -160,6 +160,11 @@ public struct JitterBuffer {
     public private(set) var duplicates = 0
     public private(set) var lost = 0
     public private(set) var dropped = 0
+    /// Frames skipped to win back the delay a network stall left behind (see `catchUp`).
+    public private(set) var skipped = 0
+    /// Smallest depth and number of pops since the last frame skipped.
+    private var lowestDepth = Int.max
+    private var popsSinceSkip = 0
     /// Times the buffer started over on a new stream (new SSRC or sequence jump).
     public private(set) var resyncs = 0
 
@@ -204,6 +209,8 @@ public struct JitterBuffer {
         started = false
         consecutiveUnderruns = 0
         consecutiveLate = 0
+        lowestDepth = .max
+        popsSinceSkip = 0
         resyncs += 1
     }
 
@@ -218,7 +225,7 @@ public struct JitterBuffer {
             cursor &+= 1
             next = cursor
             consecutiveUnderruns = 0
-            return (frame, false)
+            return (catchUp(from: frame), false)
         }
         if frames.isEmpty {
             consecutiveUnderruns += 1
@@ -229,6 +236,33 @@ public struct JitterBuffer {
         cursor &+= 1
         next = cursor
         return (nil, true)
+    }
+}
+
+private extension JitterBuffer {
+    /// After a stall the late frames arrive together and one is played every 20 ms, so without this the
+    /// buffer would stay that much deeper, and the caller that much later, until the call ends. Once it
+    /// has not gone below the prefill for half a second one frame is skipped: a quiet one if there is one within
+    /// two seconds, any one after that.
+    mutating func catchUp(from frame: [Int16]) -> [Int16] {
+        lowestDepth = min(lowestDepth, frames.count)
+        popsSinceSkip += 1
+        guard popsSinceSkip >= 25 else { return frame }
+        guard lowestDepth > prefill else {
+            lowestDepth = .max
+            popsSinceSkip = 0
+            return frame
+        }
+        let quiet = !frame.contains { abs(Int($0)) > 500 }
+        guard quiet || popsSinceSkip >= 100, let cursor = next, let following = frames.removeValue(forKey: cursor) else { return frame }
+        next = cursor &+ 1
+        skipped += 1
+        lowestDepth = .max
+        popsSinceSkip = 0
+        // Fade from one into the other: a hard cut would click.
+        guard following.count == frame.count else { return following }
+        let n = frame.count
+        return (0..<n).map { Int16((Int(frame[$0]) * (n - $0) + Int(following[$0]) * $0) / n) }
     }
 }
 
