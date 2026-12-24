@@ -13,9 +13,9 @@
 > [Issues](https://github.com/MineraleYT/galaxy-connect/issues).
 
 <p align="center">
-  <img src="docs/media/galaxy-connect-tour.gif" alt="A tour of Galaxy Connect: drag the phone onto the Mac, Multi Control, the device panel and the shared clipboard">
+  <img src="docs/media/galaxy-connect-tour.webp" alt="A tour of Galaxy Connect: drag the phone onto the Mac, Multi Control, the device panel, the shared clipboard, messages and calls">
   <br>
-  <a href="https://github.com/user-attachments/assets/2e5a6a4f-e881-43eb-91a4-932c1b5988c1">Watch the full video with sound</a>
+  <a href="docs/media/galaxy-connect-tour.mp4">Watch the full video with sound</a>
 </p>
 
 ## What it does
@@ -253,6 +253,11 @@ The protocol knowledge comes from the reverse engineering in
 [galaxy-continuity-mac](https://github.com/barnabe-jouanard/galaxy-continuity-mac)
 by Barnabé Jouanard (MIT). The design follows
 [T3 Code](https://github.com/pingdotgg/t3code). See [NOTICE.md](NOTICE.md).
+
+The tour uses two 3D models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with
+their screens and materials changed:
+[MacBook Pro 14"](https://sketchfab.com/3d-models/f6b0b940fb6a4286b18a674ef32af2d3) by akshatmittal and
+[Galaxy S25 Ultra](https://sketchfab.com/3d-models/9cdcd5cff5e9496e88820d306acf4455) by Roberto Domínguez.
 
 Not affiliated with Samsung. Galaxy is a trademark of Samsung Electronics.
 
