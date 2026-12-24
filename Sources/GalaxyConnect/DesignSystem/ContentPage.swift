@@ -41,6 +41,8 @@ struct ContentPage<Settings: View, Content: View>: View {
                     .popover(isPresented: $showsSettings, arrowEdge: .bottom) {
                         SettingsGroup { settings }
                             .frame(width: 420)
+                            // Without it the popover cuts the last lines of the longer texts.
+                            .fixedSize(horizontal: false, vertical: true)
                             .padding(14)
                     }
             }
