@@ -891,6 +891,16 @@
         }
       }
     },
+    "Cambia la scorciatoia %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change the shortcut %@"
+          }
+        }
+      }
+    },
     "Cambio automatico" : {
       "localizations" : {
         "en" : {
@@ -2841,6 +2851,16 @@
         }
       }
     },
+    "Imposta…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set…"
+          }
+        }
+      }
+    },
     "In attesa · %@" : {
       "localizations" : {
         "en" : {
@@ -3411,6 +3431,16 @@
         }
       }
     },
+    "Mouse e tastiera sul telefono · Esc 3 volte o %@ per tornare" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mouse and keyboard on the phone · Esc 3 times or %@ to come back"
+          }
+        }
+      }
+    },
     "Mouse e tastiera sul telefono · Esc 3 volte per tornare" : {
       "localizations" : {
         "en" : {
@@ -3871,6 +3901,16 @@
         }
       }
     },
+    "Passa al dispositivo e torna al Mac da qualsiasi app. Se Multi Control è spento, lo attiva con il dispositivo predefinito." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Goes to the device and back to the Mac from any app. If Multi Control is off, turns it on with the default device."
+          }
+        }
+      }
+    },
     "Passaggio %lld di %lld" : {
       "localizations" : {
         "en" : {
@@ -3967,6 +4007,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Previous"
+          }
+        }
+      }
+    },
+    "Premi i tasti…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Press the keys…"
           }
         }
       }
@@ -4601,6 +4651,16 @@
         }
       }
     },
+    "Scorciatoia per Multi Control" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Multi Control shortcut"
+          }
+        }
+      }
+    },
     "Scrittura Bluetooth non riuscita." : {
       "localizations" : {
         "en" : {
@@ -4677,6 +4737,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "It's needed to recognize your Galaxy devices. You enter your password only on Samsung's page."
+          }
+        }
+      }
+    },
+    "Servono almeno due tasti fra ⌃ ⌥ ⇧ ⌘, con ⌃ o ⌘, più un altro tasto." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It needs at least two of ⌃ ⌥ ⇧ ⌘, including ⌃ or ⌘, plus another key."
           }
         }
       }
@@ -4811,6 +4881,16 @@
         }
       }
     },
+    "Stai controllando %@. Esc tre volte o %@ per tornare al Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You're controlling %1$@. Press Esc three times or %2$@ to come back to the Mac."
+          }
+        }
+      }
+    },
     "Stai controllando %@. Esc tre volte per tornare al Mac." : {
       "localizations" : {
         "en" : {
@@ -4907,6 +4987,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Keep the Mac's Bluetooth on: it's needed to register the Mac with your account."
+          }
+        }
+      }
+    },
+    "Togli" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove"
           }
         }
       }
@@ -5057,6 +5147,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Use %@ as a display for the Mac, with a USB cable"
+          }
+        }
+      }
+    },
+    "Usa almeno due tasti fra ⌃ ⌥ ⇧ ⌘, con ⌃ o ⌘, più un altro tasto. Esc per annullare." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use at least two of ⌃ ⌥ ⇧ ⌘, including ⌃ or ⌘, plus another key. Esc to cancel."
           }
         }
       }
@@ -5271,6 +5371,16 @@
         }
       }
     },
+    "macOS non ha accettato questa scorciatoia: scegline un'altra." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS didn't accept this shortcut: choose another one."
+          }
+        }
+      }
+    },
     "macOS non ha aperto la pagina di accesso Samsung." : {
       "localizations" : {
         "en" : {
@@ -5337,6 +5447,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "macOS couldn't mount the phone's files (%d)."
+          }
+        }
+      }
+    },
+    "macOS usa già %@: scegline un'altra." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS already uses %@: choose another one."
           }
         }
       }

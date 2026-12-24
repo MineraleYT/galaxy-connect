@@ -992,7 +992,11 @@ private struct DeviceSheet: View {
         case .ready: side == .right
             ? "Spingi il puntatore oltre il bordo destro dello schermo. Esc tre volte per tornare al Mac."
             : "Spingi il puntatore oltre il bordo sinistro dello schermo. Esc tre volte per tornare al Mac."
-        case .controlling: "Stai controllando \(device.name). Esc tre volte per tornare al Mac."
+        case .controlling: if let shortcut = model.multiControlShortcut?.label {
+            "Stai controllando \(device.name). Esc tre volte o \(shortcut) per tornare al Mac."
+        } else {
+            "Stai controllando \(device.name). Esc tre volte per tornare al Mac."
+        }
         default: "Condividi tastiera e mouse"
         }
         FeatureRow(symbol: "cursorarrow.motionlines", title: "Multi Control", detail: multiDetail,

@@ -393,6 +393,7 @@ final class AppModel {
     @ObservationIgnored private let buds = BudsController()
     @ObservationIgnored private let storageShare = StorageShareController()
     @ObservationIgnored private let multi = MultiControlController()
+    @ObservationIgnored private let hotKey = GlobalHotKey()
     /// Multi Control session opened only for media keys, when Multi Control itself is off.
     @ObservationIgnored private let mediaKeys = MultiControlController(keysOnly: true)
     @ObservationIgnored private var mediaKeysDeviceID: String?
@@ -422,6 +423,8 @@ final class AppModel {
         watchPasteboard()
         buds.onState = { [weak self] state in self?.budsState = state }
         storageShare.onState = { [weak self] state in self?.storage = state }
+        hotKey.onPress = { [weak self] in self?.toggleMultiControl() }
+        applyMultiControlShortcut()
         multi.onState = { [weak self] state in self?.multiControl = state }
         mediaKeys.onState = { [weak self] state in
             guard let self else { return }
@@ -526,6 +529,41 @@ final class AppModel {
         multiControlSides = [:]
         multi.setSide(.right)
         mediaKeys.setSide(.right)
+    }
+
+    /// The global shortcut that goes to the device and back; nil until the user sets one.
+    var multiControlShortcut: MultiControlShortcut? = UserDefaults.standard.string(forKey: Prefs.multiControlShortcut).flatMap(MultiControlShortcut.init(saved:)) {
+        didSet {
+            guard !isDemo else { return }
+            UserDefaults.standard.set(multiControlShortcut?.saved ?? "", forKey: Prefs.multiControlShortcut)
+            applyMultiControlShortcut()
+        }
+    }
+    /// macOS didn't take the shortcut.
+    private(set) var multiControlShortcutRefused = false
+    /// General is waiting for a new shortcut: the current one is off meanwhile.
+    @ObservationIgnored var recordingShortcut = false { didSet { applyMultiControlShortcut() } }
+
+    private func applyMultiControlShortcut() {
+        guard !isDemo else { return }
+        let shortcut = recordingShortcut ? nil : multiControlShortcut
+        multiControlShortcutRefused = !hotKey.set(shortcut)
+        multi.shortcut = shortcut
+    }
+
+    /// The shortcut was pressed. A session that is on, with whatever device, is the
+    /// one it moves to; otherwise one starts with the default device.
+    private func toggleMultiControl() {
+        switch multiControl {
+        case .ready, .controlling, .connecting: multi.toggle()
+        case .off, .failed:
+            guard let device = preferredDevice else {
+                NSSound.beep()      // nothing to go to, and maybe no window to say it in
+                return
+            }
+            connectMultiControl(on: device)
+            multi.takeWhenReady()
+        }
     }
 
     func disconnectMultiControl() {
@@ -1391,6 +1429,8 @@ enum Prefs {
     static let multiControl = "feature.multiControl"
     /// The side of the Mac each phone or tablet is on: [device id: MultiControlSide].
     static let multiControlSides = "feature.multiControl.sides"
+    /// MultiControlShortcut.saved; empty means none.
+    static let multiControlShortcut = "feature.multiControl.shortcut"
     static let budsSwitch = "feature.buds.autoSwitch"
     static let budsDevice = "feature.buds.device"
     static let secondScreen = "feature.secondScreen"
@@ -1424,7 +1464,7 @@ enum Prefs {
     static let onboardingStarted = "onboarding.started"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
-    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, files, multiControl, multiControlSides,
+    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, files, multiControl, multiControlSides, multiControlShortcut,
                                      budsSwitch, budsDevice, secondScreen, phoneMedia, openWindowAtLaunch, appearance,
                                      notifyConnections, notifyImages, notifyBattery, notifyMissedCalls,
                                      hideDockIcon, defaultDevice, find]

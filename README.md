@@ -27,7 +27,7 @@ Control, or click it to open its panel with everything it can do.
 
 | Feature | What you get | Status |
 |---|---|---|
-| Multi Control | The Mac's mouse and keyboard on the phone or tablet: move the pointer off the left or right edge of the screen, whichever side the device is on | Working |
+| Multi Control | The Mac's mouse and keyboard on the phone or tablet: move the pointer off the left or right edge of the screen, whichever side the device is on, or press a shortcut you choose in General | Working |
 | Shared clipboard | Copy on one, paste on the other. Text and images, both ways, with a history on the Mac | Working |
 | Phone files in Finder | The phone's storage as a drive in Finder | Working |
 | Auto Hotspot | Join the phone's hotspot from the Mac without typing a password | Working |

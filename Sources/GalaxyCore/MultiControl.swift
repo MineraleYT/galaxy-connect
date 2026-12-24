@@ -208,9 +208,6 @@ public struct MultiControlSession: Sendable {
 
     /// Move input focus to the phone; `entry` is the vertical position (0...1) on the edge that touches the Mac.
     public mutating func takeControl(entry: Double = 0.5) throws -> [Output] {
-        guard let phoneID else { throw GalaxyError.rejected("Aspetto le informazioni sullo schermo del telefono.") }
-        sequence += 1
-        controlling = true
         // Coordinates are in the shared layout (see `layout()`). Enter 2 px inside
         // the edge that touches the Mac: that edge itself already counts as
         // leaving the phone.
@@ -219,6 +216,20 @@ public struct MultiControlSession: Sendable {
         let y = origin.y + Int(Double(max(0, phoneSize.height - 1)) * fraction)
         let inset = min(2, max(0, phoneSize.width - 1))
         let x = side == .right ? origin.x + inset : origin.x + phoneSize.width - 1 - inset
+        return try focusPhone(x: x, y: y)
+    }
+
+    /// Move input focus to the middle of the phone's screen: the pointer didn't
+    /// cross an edge, and next to one it would be easy to leave again by mistake.
+    public mutating func takeControlAtCenter() throws -> [Output] {
+        let origin = phoneOrigin
+        return try focusPhone(x: origin.x + phoneSize.width / 2, y: origin.y + phoneSize.height / 2)
+    }
+
+    private mutating func focusPhone(x: Int, y: Int) throws -> [Output] {
+        guard let phoneID else { throw GalaxyError.rejected("Aspetto le informazioni sullo schermo del telefono.") }
+        sequence += 1
+        controlling = true
         return [.send(try MultiControlWire.message("FOCUS_DEVICE_CHANGED", ["TARGET": phoneID, "X": x, "Y": y, "SEQ": sequence], from: ownID))]
     }
 
@@ -325,6 +336,9 @@ public enum ScanCodes {
     ]
     private static let capsLock: UInt16 = 0x39
 
+    /// The shared flag bit of a modifier key; nil for other keys.
+    static func modifier(ofKeyCode code: UInt16) -> UInt64? { modifierMasks[code]?.shared }
+
     /// Reads from the event's flags whether the modifier `keyCode` went down or
     /// up; nil for keys that are not modifiers. Keyboards that leave the per-key
     /// bits empty are read from the shared bit instead.
@@ -354,6 +368,16 @@ public enum MultiControlEdge {
         let beyond = CGPoint(x: side == .right ? screen.maxX + margin : screen.minX - margin, y: point.y)
         guard !screens.indices.contains(where: { $0 != index && contains(screens[$0], beyond) }) else { return nil }
         return index
+    }
+
+    /// The screen behind whose edge the phone is for someone at `point`, anywhere on
+    /// a screen: that screen, or the outermost one if another continues it on `side`.
+    public static func nearestEdgeScreen(to point: CGPoint, side: MultiControlSide, among screens: [CGRect]) -> Int? {
+        for screen in screens where screen.contains(point) {
+            let edge = CGPoint(x: side == .right ? screen.maxX - 1 : screen.minX, y: point.y)
+            if let index = edgeScreen(at: edge, side: side, among: screens) { return index }
+        }
+        return outermostScreen(on: side, among: screens)
     }
 
     /// The index of the screen furthest out on `side`.

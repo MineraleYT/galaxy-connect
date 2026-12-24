@@ -118,6 +118,7 @@ struct GeneralPage: View {
                         .labelsHidden()
                         .fixedSize()
                     }
+                    MultiControlShortcutRow()
                 }
             }
         }
@@ -231,6 +232,7 @@ struct GeneralPage: View {
                 ThemeSwitcher.applySaved()
                 AppDelegate.applyDockPreference()
                 model.resetMultiControlSides()
+                model.multiControlShortcut = nil
                 model.defaultDeviceID = nil
                 model.findEnabled = false
                 for device in model.devices where model.phoneMediaOn(device) { model.setPhoneMedia(false, for: device) }
