@@ -238,7 +238,7 @@ final class CallsController {
             do {
                 let ctx = try await enrollment.connect(.calls, pacer: pacer, onRetry: { [weak self] error in
                     Log.calls.error("Enrollment failed, trying again: \(LoggableError.describe(error), privacy: .public)")
-                    self?.note(String(localized: "Connessione non riuscita: \(String(describing: error))"))
+                    self?.note(String(localized: "Connessione non riuscita: \(LoggableError.describe(error))"))
                 }) { [weak self] text in
                     Task { @MainActor in self?.note(text) }
                 }
@@ -375,7 +375,7 @@ final class CallsController {
             } catch {
                 if isFirst, ServiceFailure.isPermanentRegistration(error) { throw error }
                 Log.calls.error("Reconnect failed: \(LoggableError.describe(error), privacy: .public)")
-                note(String(localized: "Connessione non riuscita: \(String(describing: error))"))
+                note(String(localized: "Connessione non riuscita: \(LoggableError.describe(error))"))
             }
         }
     }
@@ -627,6 +627,8 @@ final class CallsController {
         }
     }
 
+    /// `text` goes to the log as public: errors in it pass through `LoggableError`, or a failed request
+    /// would write its whole address there, with the account's sign-in name.
     private func note(_ text: String) {
         lines.append(text)
         // Calls can stay on for days, and offline every reconnect attempt adds a few lines.
