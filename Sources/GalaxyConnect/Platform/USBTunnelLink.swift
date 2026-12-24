@@ -42,6 +42,12 @@ final class USBTunnelLink: @unchecked Sendable {
     private var portWaiters: [Port: [(Bool) -> Void]] = [:]
     private var finished = false
     private var reportedDrops = 0
+    /// Bytes the tablet has not confirmed yet, for `isBehind` (read from the capture queue).
+    private let unconfirmed = OSAllocatedUnfairLock(initialState: 0)
+    /// About 30 ms of video at the ~13 MB/s the tablet's daemon takes.
+    private static let behindThreshold = 400 * 1024
+    /// So much is waiting that another video frame would only arrive late.
+    var isBehind: Bool { unconfirmed.withLock { $0 > Self.behindThreshold } }
 
     /// Large enough for many messages per read; the daemon batches small ones.
     private static let readSize = 64 * 1024
@@ -302,6 +308,7 @@ final class USBTunnelLink: @unchecked Sendable {
                 finish(reason)
             }
         }
+        unconfirmed.withLock { [inFlight = session.inFlight] in $0 = inFlight }
         write()
     }
 

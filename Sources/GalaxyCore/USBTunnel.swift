@@ -179,8 +179,10 @@ public struct USBTunnelSession: Sendable {
     public private(set) var ports: [Port]
     /// Unacknowledged bytes allowed in flight before TCP data waits.
     public var window = 256 * 1024
-    /// Above this many unacknowledged bytes, video datagrams are dropped.
-    public var datagramWindow = 1024 * 1024
+    /// Above this many unacknowledged bytes, video datagrams are dropped, which breaks the picture
+    /// until the next key frame. A last resort: the sender already waits when `inFlight` grows, but
+    /// a full-screen change can be over 1 MB per frame, with a few frames in the encoder.
+    public var datagramWindow = 16 * 1024 * 1024
     public private(set) var deviceVersion: String?
     public private(set) var isReady = false
     public private(set) var droppedDatagrams = 0
@@ -199,7 +201,8 @@ public struct USBTunnelSession: Sendable {
     private var streams: [StreamID: Stream] = [:]
     /// Streams with queued data, in the order they asked to send.
     private var waiting: [StreamID] = []
-    private var inFlight = 0
+    /// Bytes sent and not acknowledged yet.
+    public private(set) var inFlight = 0
     private var unansweredKeepAlives = 0
     private var ended = false
     private var attached = false

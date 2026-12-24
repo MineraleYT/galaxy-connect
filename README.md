@@ -37,7 +37,7 @@ Control, or click it to open its panel with everything it can do.
 | Take photo, scan document | From the menu bar: the phone takes it, the result lands in the clipboard and Downloads | Working |
 | Calls | Calls to the phone ring on the Mac too, with the caller's name from the phone's contacts; answer and talk through the Mac. Music and videos on the Mac pause during the call | Beta |
 | Messages | Read and send the phone's text messages (SMS) from the Mac. No MMS or RCS chats | Beta |
-| Second screen | A Galaxy Tab as a second display, over a USB cable | Beta |
+| Second screen | A Galaxy Tab as a second display, over a USB cable. Up to 120 Hz on Galaxy Tab S models that have it | Beta |
 | Media control | What the phone plays, with play/pause, next, previous and volume, in the app and the menu bar | Beta |
 | Galaxy Buds | Buds switch to the Mac by themselves when it starts playing audio | Beta |
 | Find | The Mac in Samsung Find on your Galaxy devices, with its location and battery; "Search nearby" makes it play a sound | Beta |
