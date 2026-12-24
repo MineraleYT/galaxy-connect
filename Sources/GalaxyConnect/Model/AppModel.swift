@@ -1262,11 +1262,11 @@ final class AppModel {
     }
 
     private func markConnected(_ id: String, _ connected: Bool) {
-        guard let index = devices.firstIndex(where: { $0.id == id }) else { return }
-        let changed = devices[index].connected != connected
+        // Writing the same value would still redraw every view that reads `devices`.
+        guard let index = devices.firstIndex(where: { $0.id == id }), devices[index].connected != connected else { return }
         devices[index].connected = connected
-        if changed, phoneMediaDevices.contains(id) { applyPhoneMedia() }
-        if changed, !connected { hotspotLinkLost(id) }
+        if phoneMediaDevices.contains(id) { applyPhoneMedia() }
+        if !connected { hotspotLinkLost(id) }
     }
 
     /// The phone asked for its hotspot dropped its link: the answer can no longer come, and an

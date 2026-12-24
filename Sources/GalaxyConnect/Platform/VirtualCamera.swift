@@ -95,6 +95,8 @@ final class VirtualCamera: NSObject {
             return startSink(sink, of: device)
         })?.0 else { return false }
         self.target = target
+        // Our own sink makes the camera "running" for CoreMediaIO, so OBS gives no usable signal.
+        guard target == .galaxy else { return true }
         poll = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkInUse() }
         }
@@ -172,14 +174,7 @@ final class VirtualCamera: NSObject {
     }
 
     private func checkInUse() {
-        let now: Bool
-        switch target {
-        case .galaxy: now = readRunning()
-        case .obs:
-            // Our own sink makes the camera "running" for CoreMediaIO, so OBS gives no usable signal.
-            return
-        case nil: return
-        }
+        let now = readRunning()
         guard now != inUse else { return }
         inUse = now
         Log.camera.info("Virtual camera in use: \(now, privacy: .public)")

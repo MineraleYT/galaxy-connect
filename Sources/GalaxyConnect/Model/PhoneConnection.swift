@@ -1045,8 +1045,12 @@ final class PhoneConnection {
                 upload(channel: channel, endpoints: endpoints, sequence: sequence, data: data, via: route ?? .bluetooth)
             }
         }
-        UserDefaults.standard.set(Int(engine.localSequence), forKey: Self.localSequenceKey)
-        UserDefaults.standard.set(Int(engine.contextSequence), forKey: Self.contextSequenceKey)
+        // Runs for every advertisement too, which rarely changes them.
+        let defaults = UserDefaults.standard
+        for (key, value) in [(Self.localSequenceKey, Int(engine.localSequence)), (Self.contextSequenceKey, Int(engine.contextSequence))]
+        where defaults.object(forKey: key) as? Int != value {
+            defaults.set(value, forKey: key)
+        }
     }
 }
 

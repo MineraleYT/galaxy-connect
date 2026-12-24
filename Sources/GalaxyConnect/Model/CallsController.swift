@@ -79,6 +79,8 @@ final class CallsController {
     /// Cleanup of a leftover enrollment, started when the Calls page opens.
     @ObservationIgnored private var recovery: Task<Void, Never>?
     @ObservationIgnored private var connectionLost = false
+    /// Ends the wait of `waitForLostConnection`.
+    @ObservationIgnored private var lossSignal: AsyncStream<Void>.Continuation?
     @ObservationIgnored private weak var transport: SIPTLSTransport?
     /// How long a connection may take to recover once the Mac has a network again.
     private static let networkGrace: Duration = .seconds(3)
@@ -244,6 +246,7 @@ final class CallsController {
         registrar.onClosed = { [weak self] error in
             Task { @MainActor in
                 self?.connectionLost = true
+                self?.lossSignal?.finish()
                 self?.note(String(localized: "Connessione al server chiamate persa."))
                 Log.calls.error("Registration connection lost: \(LoggableError.describe(error), privacy: .public)")
             }
@@ -266,7 +269,7 @@ final class CallsController {
             // Calls stay on until turned off: a lost connection (sleep, a new network, a failed refresh or
             // keepalive) is followed by a new registration, retried with a growing pause until it works.
             while !Task.isCancelled {
-                while !Task.isCancelled, !connectionLost { try? await Task.sleep(nanoseconds: 300_000_000) }
+                await waitForLostConnection()
                 guard !Task.isCancelled else { break }
                 pacer.connectionLost(after: readySince.map { Date.now.timeIntervalSince($0) } ?? 0)
                 readySince = nil
@@ -286,6 +289,15 @@ final class CallsController {
         }
         registrar.onNotify = nil
         registrar.onIncomingCall = nil
+    }
+
+    /// Returns once the connection is lost, or the task is cancelled. Calls can stay on for days: this
+    /// sleeps until then instead of looking several times a second.
+    private func waitForLostConnection() async {
+        guard !connectionLost else { return }
+        let (loss, signal) = AsyncStream<Void>.makeStream()
+        lossSignal = signal
+        for await _ in loss {}
     }
 
     private func opened(_ transport: SIPTLSTransport) { self.transport = transport }
