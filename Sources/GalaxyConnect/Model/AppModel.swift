@@ -1665,7 +1665,7 @@ enum Prefs {
     static let notifyImages = "general.notify.images"
     /// The name this Mac shows to phones and tablets; empty means the Mac's own name.
     static let deviceName = "general.deviceName"
-    /// Shows the app's log in Informazioni. GALAXY_CONNECT_DEBUG=1 turns it on for one run.
+    /// Shows the app's log in Informazioni, with every packet exchanged with phones and tablets. GALAXY_CONNECT_DEBUG=1 turns it on for one run.
     static let debugMode = "about.debugMode"
     /// Keeps Galaxy Connect out of the Dock and the app switcher, even with its window open.
     static let hideDockIcon = "general.hideDockIcon"

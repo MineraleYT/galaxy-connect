@@ -44,6 +44,10 @@ final class DebugLog {
     nonisolated static let enabledByEnvironment = ["1", "true", "yes"].contains(environmentValue)
     let fromEnvironment = DebugLog.enabledByEnvironment
 
+    /// Debug mode also logs every packet exchanged with phones and tablets and other chatty lines.
+    /// Read from any thread by the code that logs them.
+    nonisolated static var isOn: Bool { enabledByEnvironment || UserDefaults.standard.bool(forKey: Prefs.debugMode) }
+
     var enabledInSettings = UserDefaults.standard.bool(forKey: Prefs.debugMode) {
         didSet {
             UserDefaults.standard.set(enabledInSettings, forKey: Prefs.debugMode)

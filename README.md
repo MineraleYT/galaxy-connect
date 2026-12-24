@@ -211,7 +211,8 @@ with it on and the log printed in Terminal:
 GALAXY_CONNECT_DEBUG=1 "dist/Galaxy Connect.app/Contents/MacOS/GalaxyConnect"
 ```
 
-The same messages are in the system log:
+The log includes every packet exchanged with phones and tablets (type and size, not the
+contents). The same messages are in the system log:
 `log show --last 10m --predicate 'subsystem == "io.github.mineraleyt.galaxyconnect"' --info`.
 Anything private (tokens, keys, clipboard contents) shows as `<private>`.
 

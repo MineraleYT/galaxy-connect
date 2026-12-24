@@ -341,6 +341,12 @@ final class PhoneConnection {
     // MARK: Incoming commands (any route)
 
     private func process(_ packet: CommandPacket, _ command: Command, via route: Route) throws {
+        let routeName: String
+        switch route {
+        case .wifi: routeName = "wifi"
+        case .bluetooth: routeName = "ble"
+        }
+        if DebugLog.isOn { Log.link.info("RX[\(self.logTag, privacy: .public)/\(routeName, privacy: .public)] handler \(packet.handler, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)") }
         heardSinceStatusRequest = true
         settleOfflineCopy(context: packet.extendedContext, fromAdvertisement: false)
 
@@ -442,6 +448,12 @@ final class PhoneConnection {
     /// Sends on `route`, or on Wi-Fi when available, else Bluetooth.
     private func send(_ handler: CommandPacket.Handler, _ command: Command, via route: Route? = nil) {
         let context = engine.nextContext()
+        let via: String = switch route {
+        case .some(.wifi(let link)) where link.ready: "wifi"
+        case .some(.bluetooth): "ble"
+        default: readyWifi != nil ? "wifi" : "ble"
+        }
+        if DebugLog.isOn { Log.link.info("TX[\(self.logTag, privacy: .public)/\(via, privacy: .public)] handler \(handler.rawValue, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)") }
         switch route {
         case .some(.wifi(let link)) where link.ready:
             link.send(handler, command, context: context)
