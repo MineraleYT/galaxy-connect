@@ -76,7 +76,8 @@ Control, or click it to open its panel with everything it can do.
    `xattr -dr com.apple.quarantine "/Applications/Galaxy Connect.app"` in Terminal, then
    open it again.
 3. The welcome screens walk you through signing in with your Samsung account and let you
-   try the device hub. You can see them again from **General > Advanced > Introduction**.
+   try the device hub, then link to the project on GitHub. You can see them again from
+   **General > Advanced > Introduction**.
 
 You need a Mac with macOS 15 or later and Bluetooth, and a Galaxy phone or tablet signed in
 to the same Samsung account. The app is in English and Italian: it follows the system

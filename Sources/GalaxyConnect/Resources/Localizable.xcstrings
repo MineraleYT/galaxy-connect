@@ -631,6 +631,16 @@
         }
       }
     },
+    "Apri una issue" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open an Issue"
+          }
+        }
+      }
+    },
     "Architettura" : {
       "localizations" : {
         "en" : {
@@ -2301,6 +2311,16 @@
         }
       }
     },
+    "Galaxy Connect è gratuito e open source. Se ti piace, metti una stella al progetto su GitHub: aiuta altre persone a trovarlo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect is free and open source. If you like it, star the project on GitHub: it helps other people find it."
+          }
+        }
+      }
+    },
     "Galaxy Connect è un progetto indipendente: non è affiliato a Samsung né approvato da Samsung. Galaxy è un marchio di Samsung Electronics." : {
       "localizations" : {
         "en" : {
@@ -3371,6 +3391,16 @@
         }
       }
     },
+    "Metti una stella su GitHub" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Star on GitHub"
+          }
+        }
+      }
+    },
     "Mettilo in carica." : {
       "localizations" : {
         "en" : {
@@ -4157,6 +4187,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This can take a few seconds."
+          }
+        }
+      }
+    },
+    "Qualcosa non funziona? Apri una issue su GitHub e descrivi il problema." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Something not working? Open an issue on GitHub and describe the problem."
           }
         }
       }
@@ -5207,6 +5247,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "All"
+          }
+        }
+      }
+    },
+    "Tutto pronto!" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You're all set!"
           }
         }
       }
