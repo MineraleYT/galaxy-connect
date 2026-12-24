@@ -17,6 +17,14 @@ struct MenuBarMenu: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if !model.continueSuggestions.isEmpty {
+                Text("Continua app").menuLabel()
+                ForEach(model.continueSuggestions) { suggestion in
+                    ContinueRow(suggestion: suggestion)
+                }
+                MenuSeparator()
+            }
+
             if model.devices.isEmpty {
                 Text(noDevice).menuLabel()
             } else {
@@ -61,8 +69,6 @@ struct MenuBarMenu: View {
     }
 }
 
-enum MenuTrailing { case none, progress, check }
-
 private extension View {
     func menuLabel() -> some View {
         self
@@ -84,7 +90,6 @@ private struct MenuRow: View {
     let title: LocalizedStringKey
     let symbol: String
     var shortcut: String?
-    var trailing: MenuTrailing = .none
     let action: () -> Void
 
     var body: some View {
@@ -92,11 +97,6 @@ private struct MenuRow: View {
             HStack {
                 Text(title)
                 Spacer(minLength: 8)
-                switch trailing {
-                case .none: EmptyView()
-                case .progress: ProgressView().controlSize(.mini)
-                case .check: Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.success)
-                }
             }
         }
         .buttonStyle(MenuRowButtonStyle(symbol: symbol, shortcut: shortcut))
@@ -145,27 +145,6 @@ private struct MenuRowBody<Label: View>: View {
     }
 }
 
-private struct MenuSwitchRow: View {
-    let title: LocalizedStringKey
-    let symbol: String
-    @Binding var isOn: Bool
-    @Environment(\.isEnabled) private var enabled
-
-    var body: some View {
-        Button { isOn.toggle() } label: {
-            HStack {
-                Text(title)
-                Spacer()
-                Toggle(title, isOn: $isOn)
-                    .labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(Theme.primary)
-                    .allowsHitTesting(false)
-            }
-        }
-        .buttonStyle(MenuRowButtonStyle(symbol: symbol))
-        .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
-    }
-}
-
 /// A history entry: preview, where it was copied and how long ago. Click to copy it again.
 private struct ClipRow: View {
     @Environment(AppModel.self) private var model
@@ -179,7 +158,7 @@ private struct ClipRow: View {
                 preview
                 VStack(alignment: .leading, spacing: 1) {
                     Text(clip.title).lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.foreground)
-                    Text(subtitle).font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.mutedForeground).lineLimit(1)
+                    Text(clip.subtitle(at: now)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.mutedForeground).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
@@ -209,14 +188,61 @@ private struct ClipRow: View {
                 .frame(width: 26, height: 26)
         }
     }
+}
+
+/// A page open on a device: click to open it in the Mac's default browser.
+/// Its domain appears once the device has sent the page (asked while the row is shown).
+private struct ContinueRow: View {
+    @Environment(AppModel.self) private var model
+    let suggestion: ContinueSuggestion
+    @State private var hovering = false
+
+    var body: some View {
+        Button { model.continueApp(suggestion) } label: {
+            HStack(spacing: 8) {
+                ZStack(alignment: .bottomTrailing) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Theme.mutedForeground)
+                        .frame(width: 26, height: 26)
+                    // The device's badge, like Windows' taskbar icon.
+                    DeviceGlyph(kind: suggestion.deviceKind, size: 9, filled: true)
+                        .foregroundStyle(Theme.foreground)
+                        .padding(2)
+                        .background(Theme.ground, in: Circle())
+                        .offset(x: 3, y: 3)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(suggestion.domain ?? suggestion.appName)
+                        .lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.foreground)
+                    Text(subtitle).font(.system(size: 11)).foregroundStyle(Theme.mutedForeground).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if suggestion.opening {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.up.forward.app")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.mutedForeground)
+                }
+            }
+            .font(.system(size: 13))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(hovering ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Apri nel browser del Mac")
+        // Again when the device moves to another page.
+        .task(id: suggestion.announcement) { await model.loadPage(for: suggestion) }
+    }
 
     private var subtitle: String {
-        let source = clip.source ?? String(localized: "Questo Mac")
-        let elapsed = now.timeIntervalSince(clip.receivedAt)
-        let when = elapsed < 60
-            ? String(localized: "adesso")
-            : clip.receivedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
-        return "\(source) · \(when)"
+        suggestion.domain == nil
+            ? String(localized: "Da \(suggestion.deviceName)")
+            : "\(suggestion.appName) · \(suggestion.deviceName)"
     }
 }
 
@@ -227,7 +253,7 @@ private struct DeviceMenuRow: View {
     @Environment(\.openWindow) private var openWindow
     let device: Device
     @State private var hovering = false
-    @State private var anchor = MenuAnchor()
+    @State private var anchor = ViewAnchor()
 
     var body: some View {
         Button { showMenu() } label: {
@@ -249,7 +275,7 @@ private struct DeviceMenuRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(MenuAnchorView(anchor: anchor))
+        .background(ViewAnchorView(anchor: anchor))
         .onHover { hovering = $0 }
     }
 
@@ -325,22 +351,6 @@ private struct DeviceMenuRow: View {
         let point = NSPoint(x: view.bounds.maxX + 6, y: view.isFlipped ? view.bounds.minY - 4 : view.bounds.maxY + 4)
         menu.popUp(positioning: nil, at: point, in: view)
     }
-}
-
-/// Holds the AppKit view behind a SwiftUI row, so a menu can be placed next to it.
-@MainActor
-private final class MenuAnchor {
-    weak var view: NSView?
-}
-
-private struct MenuAnchorView: NSViewRepresentable {
-    let anchor: MenuAnchor
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        anchor.view = view
-        return view
-    }
-    func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
 }
 
 /// Menu items that run a closure.

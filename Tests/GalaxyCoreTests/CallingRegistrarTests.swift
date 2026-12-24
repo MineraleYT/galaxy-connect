@@ -257,7 +257,6 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
             ("Event", "dialog"), ("Subscription-State", "active"), ("Content-Type", "application/dialog-info+xml"),
         ], body: Data(body.utf8)))
         await waitFor { registrar.notifyCounts["dialog"] == 1 }
-        #expect(registrar.dialogInfoStates == ["early"])
         #expect(notified.events == ["dialog"])
         await waitFor { server.sent.contains { $0.status == 200 && $0.cseq?.method == "NOTIFY" } }
         #expect(server.sent.contains { $0.status == 200 && $0.cseq?.method == "NOTIFY" })
@@ -538,14 +537,6 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         ], body: Data())
         #expect(response.branch == nil)
         #expect(response.tag(of: "from") == nil)
-    }
-
-    @Test @MainActor func dialogStatesParseWithAndWithoutAttributes() {
-        #expect(SIPRegistrar.dialogStates(in: "<d><state>early</state></d>") == ["early"])
-        #expect(SIPRegistrar.dialogStates(in: "<d><state reason=\"x\">confirmed</state><state>terminated</state></d>") == ["confirmed", "terminated"])
-        #expect(SIPRegistrar.dialogStates(in: "<state-other>no</state-other><state>trying</state>") == ["trying"])
-        #expect(SIPRegistrar.dialogStates(in: "<state>unterminated").isEmpty)
-        #expect(SIPRegistrar.dialogStates(in: "").isEmpty)
     }
 }
 

@@ -3,11 +3,6 @@ import Foundation
 
 public struct CallMediaStats: Equatable, Sendable {
     public var sent = 0, received = 0, rejected = 0, decodeErrors = 0
-    public var lost = 0, late = 0, duplicates = 0
-    /// Times the remote restarted its stream (new SSRC or sequence) and playback followed it.
-    public var resyncs = 0
-    public var encoded = 0, encodeFailures = 0, protectFailures = 0, sendFailures = 0
-    public var latchedToSource = false
 }
 
 /// UDP + AMR-WB + SRTP for one call. All state lives on `queue`; timers fire every 20 ms and the RTP
@@ -35,8 +30,6 @@ public final class CallMediaSession: @unchecked Sendable {
     private var earlyKeepalive = false
     public private(set) var stats = CallMediaStats()
 
-    /// Receives short state lines for the diagnostics log. Never contains keys or audio.
-    public var onLog: (@Sendable (String) -> Void)?
     public var localPort: UInt16 { socket.port }
 
     public init(plan: CallMediaPlan, socket: UDPSocket, audio: CallAudioIO, queue: DispatchQueue) throws {
@@ -81,7 +74,6 @@ public final class CallMediaSession: @unchecked Sendable {
                 sourceLatched = false
             }
             plan = new
-            onLog?("media update remote=\(new.remoteIP):\(new.remotePort) pt=\(new.payloadType) mode=\(new.encoderMode) octet=\(new.octetAligned) suite=\(new.suite) dir=\(new.direction) rekeyed=\(rekeyed)")
         }
     }
 
@@ -98,7 +90,6 @@ public final class CallMediaSession: @unchecked Sendable {
         queue.async {
             guard direction != self.plan.direction else { return }
             self.plan.direction = direction
-            self.onLog?("media direction dir=\(direction)")
         }
     }
 
@@ -111,7 +102,6 @@ public final class CallMediaSession: @unchecked Sendable {
         socket.startReceiving { [weak self] data, ip, port in self?.receive(data, from: ip, port: port) }
         sendTimer = makeTimer { [weak self] in self?.sendTick() }
         playTimer = makeTimer { [weak self] in self?.playTick() }
-        onLog?("media start remote=\(plan.remoteIP):\(plan.remotePort) local=\(socket.port) pt=\(plan.payloadType) mode=\(plan.encoderMode) octet=\(plan.octetAligned) suite=\(plan.suite) tagBytes=\(plan.tagBytes) dir=\(plan.direction)")
     }
 
     private func makeTimer(_ tick: @escaping @Sendable () -> Void) -> DispatchSourceTimer {
@@ -128,7 +118,6 @@ public final class CallMediaSession: @unchecked Sendable {
             playTimer?.cancel()
             sendTimer = nil
             playTimer = nil
-            onLog?("media stop sent=\(stats.sent) received=\(stats.received) rejected=\(stats.rejected) resyncs=\(stats.resyncs)")
         }
         audio.stop()
         if closeSocket { socket.close() } else { socket.stopReceiving() }
@@ -142,11 +131,7 @@ public final class CallMediaSession: @unchecked Sendable {
         } else {
             audio.capture.clear()
         }
-        guard let payload = try? codec.encode(pcm, mode: plan.encoderMode, octetAligned: plan.octetAligned) else {
-            stats.encodeFailures += 1
-            return
-        }
-        stats.encoded += 1
+        guard let payload = try? codec.encode(pcm, mode: plan.encoderMode, octetAligned: plan.octetAligned) else { return }
         transmit(RTPPacket(payloadType: UInt8(plan.payloadType), marker: first, sequence: sequence,
                            timestamp: timestamp, ssrc: ssrc, payload: payload))
         first = false
@@ -155,8 +140,8 @@ public final class CallMediaSession: @unchecked Sendable {
     }
 
     private func transmit(_ packet: RTPPacket) {
-        guard let protected = try? srtp.protect(packet.encoded()) else { stats.protectFailures += 1; return }
-        if socket.send(protected, to: remoteIP, port: remotePort) { stats.sent += 1 } else { stats.sendFailures += 1 }
+        guard let protected = try? srtp.protect(packet.encoded()) else { return }
+        if socket.send(protected, to: remoteIP, port: remotePort) { stats.sent += 1 }
     }
 
     /// RFC 4733 telephone-event: three updates plus three end packets, timestamp fixed at the event start.
@@ -186,7 +171,6 @@ public final class CallMediaSession: @unchecked Sendable {
             if !sourceLatched, ip != remoteIP || port != remotePort {
                 remoteIP = ip
                 remotePort = port
-                stats.latchedToSource = true
             }
             sourceLatched = true
             guard Int(packet.payloadType) == plan.payloadType, plan.receivesAudio else { return }
@@ -197,10 +181,6 @@ public final class CallMediaSession: @unchecked Sendable {
             }
             stats.received += 1
             jitter.push(sequence: packet.sequence, frame: samples, ssrc: packet.ssrc)
-            stats.lost = jitter.lost
-            stats.late = jitter.late
-            stats.duplicates = jitter.duplicates
-            stats.resyncs = jitter.resyncs
         }
     }
 

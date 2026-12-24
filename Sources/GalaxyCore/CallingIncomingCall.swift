@@ -6,6 +6,11 @@ public struct CallerID: Equatable, Sendable {
     public var number: String
     public var name: String
 
+    public init(number: String, name: String) {
+        self.number = number
+        self.name = name
+    }
+
     public var label: String {
         switch (name.isEmpty, number.isEmpty) {
         case (false, false): return "\(name) (\(number))"
@@ -149,7 +154,6 @@ public struct CallerID: Equatable, Sendable {
         remoteHeader = SIPBuild.stripTag(invite.header("from") ?? "")
     }
 
-    public var offersAudio: Bool { invite.bodyText != nil }
     public var isRinging: Bool { state == .ringing }
     public var isOver: Bool { if case .ended = state { return true }; return false }
 

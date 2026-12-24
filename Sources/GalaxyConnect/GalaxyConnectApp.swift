@@ -32,6 +32,9 @@ struct GalaxyConnectApp: App {
                 .environment(model)
         }
         .menuBarExtraStyle(.window)
+        // Otherwise the window keeps the height it opened with, and a menu that gets shorter or taller
+        // while open (a page to continue goes away) is centred in it, off the menu bar.
+        .windowResizability(.contentSize)
     }
 }
 

@@ -2,11 +2,12 @@ import SwiftUI
 import AppKit
 
 /// Shown in the main window until the user presses Fine: a welcome (with the
-/// note that the app is not Samsung's), sign-in, then a pretend device hub to
-/// try the drag-to-connect gesture on. Nothing in the demo really connects.
+/// note that the app is not Samsung's), sign-in, a pretend device hub to try the
+/// drag-to-connect gesture on, then where to find the project on GitHub.
+/// Nothing in the demo really connects.
 /// The step is not saved: quitting before Fine starts it over next time.
 struct OnboardingView: View {
-    enum Step: Int, CaseIterable { case welcome, account, demo }
+    enum Step: Int, CaseIterable { case welcome, account, demo, github }
 
     @Environment(AppModel.self) private var model
     /// The user moved past the welcome.
@@ -24,6 +25,7 @@ struct OnboardingView: View {
                 // Only if still on this step: sign-in may finish after the user went back.
                 case .account: AccountStep { if step == .account { go(to: .demo) } }
                 case .demo: demo
+                case .github: GitHubStep()
                 }
             }
             .id(step)
@@ -102,6 +104,10 @@ struct OnboardingView: View {
                         .keyboardShortcut(.defaultAction)
                         .disabled(!model.isSignedIn)
                 case .demo:
+                    Button("Continua") { go(to: .github) }
+                        .buttonStyle(OnboardingButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                case .github:
                     Button("Fine") { finish() }
                         .buttonStyle(OnboardingButtonStyle())
                         .keyboardShortcut(.defaultAction)
@@ -732,6 +738,7 @@ private struct OnboardingBackground: View {
 /// each twinkling at its own pace.
 private struct StarField: View {
     @Environment(\.ambientMotion) private var motion
+    @Environment(\.ambientClock) private var clock
 
     private struct Star { var x, y, size, phase, speed, brightness: Double }
 
@@ -751,7 +758,7 @@ private struct StarField: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 20, paused: motion.isPaused)) { context in
             // With Reduce Motion the stars keep a fixed brightness.
-            let t = motion == .reduced ? 0 : context.date.timeIntervalSinceReferenceDate
+            let t = motion == .reduced ? 0 : clock.time(at: context.date, motion: motion)
             Canvas { canvas, size in
                 for star in Self.stars {
                     let twinkle = 0.55 + 0.45 * sin(t * star.speed + star.phase)
@@ -763,6 +770,150 @@ private struct StarField: View {
                 }
             }
         }
+    }
+}
+
+// MARK: GitHub
+
+/// The last step: a star for the project, and where to report problems.
+private struct GitHubStep: View {
+    private static let repository = URL(string: "https://github.com/MineraleYT/galaxy-connect")!
+    /// Goes up each time the star's animation should play.
+    @State private var plays = 0
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                StarBurst(plays: plays)
+                    .frame(width: 96, height: 96)
+                    .background(Circle().fill(.black.opacity(0.3)))
+                    .overlay(Circle().strokeBorder(.white.opacity(0.1)))
+                    .accessibilityHidden(true)
+                VStack(spacing: 8) {
+                    Text("Tutto pronto!")
+                        .font(.system(size: 24, weight: .bold))
+                    Text("Galaxy Connect è gratuito e open source. Se ti piace, metti una stella al progetto su GitHub: aiuta altre persone a trovarlo.")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                // GitHub has no address that adds the star by itself: it is a click on the project's page.
+                Link(destination: Self.repository) {
+                    Label("Metti una stella su GitHub", systemImage: "star")
+                }
+                .buttonStyle(OnboardingButtonStyle())
+                .onHover { if $0 { plays += 1 } }
+                VStack(spacing: 10) {
+                    Text("Qualcosa non funziona? Apri una issue su GitHub e descrivi il problema.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Link("Apri una issue", destination: Self.repository.appending(path: "issues/new/choose"))
+                        .buttonStyle(OnboardingButtonStyle(prominent: false))
+                }
+                .padding(.top, 8)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 480)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(.center)
+        .task {
+            // Once the step has slid in.
+            try? await Task.sleep(for: .seconds(0.5))
+            if !Task.isCancelled { plays += 1 }
+        }
+    }
+}
+
+/// A star being given, like on GitHub: the outline shrinks, then pops back filled
+/// in gold while a ring and sparks fly out. With Reduce Motion it is just the gold star.
+private struct StarBurst: View {
+    let plays: Int
+    @Environment(\.ambientMotion) private var motion
+
+    private struct Pose {
+        var scale = 1.0
+        var angle = 0.0
+        /// 0 outline, 1 gold.
+        var fill = 0.0
+        /// How far the ring and the sparks have gone, 0 to 1; they show only in between.
+        var burst = 0.0
+    }
+
+    private static let gold = Color(red: 1, green: 0.8, blue: 0.35)
+    private static let sparkColors = [gold, Color(red: 0.55, green: 0.65, blue: 1), Color(red: 1, green: 0.55, blue: 0.7)]
+
+    var body: some View {
+        if motion == .reduced {
+            star(Pose(fill: 1))
+        } else {
+            Color.clear
+                .keyframeAnimator(initialValue: Pose(), trigger: plays) { content, pose in
+                    content
+                        .overlay { sparks(pose.burst) }
+                        .overlay { star(pose) }
+                } keyframes: { _ in
+                    // Each track starts with a move, so a replay begins from the outline again.
+                    KeyframeTrack(\.scale) {
+                        MoveKeyframe(1)
+                        CubicKeyframe(0.45, duration: 0.18)
+                        SpringKeyframe(1, duration: 0.7, spring: .bouncy(duration: 0.4, extraBounce: 0.2))
+                    }
+                    KeyframeTrack(\.angle) {
+                        MoveKeyframe(0)
+                        CubicKeyframe(-36, duration: 0.18)
+                        SpringKeyframe(0, duration: 0.7, spring: .bouncy(duration: 0.45))
+                    }
+                    KeyframeTrack(\.fill) {
+                        MoveKeyframe(0)
+                        LinearKeyframe(0, duration: 0.16)
+                        LinearKeyframe(1, duration: 0.06)
+                    }
+                    KeyframeTrack(\.burst) {
+                        MoveKeyframe(0)
+                        LinearKeyframe(0, duration: 0.18)
+                        LinearKeyframe(1, duration: 0.65, timingCurve: .easeOut)
+                    }
+                }
+        }
+    }
+
+    private func star(_ pose: Pose) -> some View {
+        ZStack {
+            Image(systemName: "star").foregroundStyle(.white.opacity(0.7)).opacity(1 - pose.fill)
+            Image(systemName: "star.fill").foregroundStyle(Self.gold).opacity(pose.fill)
+        }
+        .font(.system(size: 40))
+        .scaleEffect(pose.scale)
+        .rotationEffect(.degrees(pose.angle))
+    }
+
+    /// Reaches past the circle around the star, without taking room in the layout.
+    private func sparks(_ progress: Double) -> some View {
+        let fade = 1 - progress
+        let diameter = 28 + 84 * progress
+        return ZStack {
+            Circle()
+                .stroke(Self.gold.opacity(0.7 * fade), lineWidth: 5 * fade)
+                .frame(width: diameter, height: diameter)
+            ForEach(0..<12, id: \.self) { index in
+                let long = index.isMultiple(of: 2)
+                let dot = (long ? 6 : 4) * fade
+                Circle()
+                    .fill(Self.sparkColors[index % 3].opacity(min(1, fade * 2)))
+                    .frame(width: dot, height: dot)
+                    .offset(y: -(22 + (long ? 54 : 40) * progress))
+                    .rotationEffect(.degrees(Double(index) * 30))
+            }
+        }
+        .frame(width: 170, height: 170)
+        .opacity(progress > 0 && progress < 1 ? 1 : 0)
+        .allowsHitTesting(false)
     }
 }
 

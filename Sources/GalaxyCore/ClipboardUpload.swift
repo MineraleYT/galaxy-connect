@@ -129,10 +129,7 @@ public enum ClipboardFeature {
     public static let appID: UInt8 = 102
 
     public static func request(local: BluetoothAddress, networks: [ClipboardData.Network], commandPort: UInt16) throws -> Command {
-        let object: [String: Any] = ["ID": local.description, "IP": "", "PT": 0, "SKCF": false,
-                                     "ARRAY": networks.map { $0.json(port: commandPort) }, "NET_ARRAY": [Any]()]
-        let json = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-        return Command(id: 1, kind: .request, payload: Data([appID, 12, 30, 21]) + json)
+        try FeatureProtocol.request(appID: appID, local: local, networks: networks, sdkPort: 0, commandPort: commandPort)
     }
 
     /// The phone asking us to open the clipboard core session (handler 6, command 1, request).

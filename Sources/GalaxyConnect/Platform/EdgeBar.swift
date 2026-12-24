@@ -1,4 +1,5 @@
 import AppKit
+import GalaxyCore
 import QuartzCore
 import SwiftUI
 
@@ -12,8 +13,6 @@ import SwiftUI
 /// input focus moves between devices.
 @MainActor
 final class EdgeBar {
-    enum Edge { case left, right }
-
     // Sizes from the app's resources (dp, used here as points).
     private static let barWidth: CGFloat = 16          // progress_bar_width
     private static let barMargin: CGFloat = 14         // slick_bar_margin: from the edge
@@ -35,7 +34,7 @@ final class EdgeBar {
     private static let out: TimeInterval = 0.3
     private static let outCurve = CAMediaTimingFunction(controlPoints: 0.22, 0.25, 0, 1)
 
-    let edge: Edge
+    private(set) var edge: MultiControlSide = .right
     private var panel: NSPanel?
     private let glow = CAGradientLayer()
     private let slider = CALayer()      // the bar and the orb, which move together
@@ -47,7 +46,12 @@ final class EdgeBar {
     private var hideWork: DispatchWorkItem?
     private var generation = 0
 
-    init(edge: Edge) { self.edge = edge }
+    /// The edge the bar shows on, from the next `flash`.
+    func setEdge(_ edge: MultiControlSide) {
+        guard edge != self.edge else { return }
+        dismiss()
+        self.edge = edge
+    }
 
     /// The device behind the edge, for the icon in the orb.
     func setDevice(_ kind: Device.Kind) {
@@ -177,6 +181,8 @@ final class EdgeBar {
         for layer in [glow, slider] { layer.removeAllAnimations() }
         slider.transform = CATransform3DIdentity
         for layer in [glow, slider, bar, orb, glyph] { layer.contentsScale = scale }
+        glow.startPoint = CGPoint(x: edge == .right ? 0 : 1, y: 0.5)
+        glow.endPoint = CGPoint(x: edge == .right ? 1 : 0, y: 0.5)
         glow.frame = CGRect(x: fromEdge(0, Self.glowWidth), y: 0, width: Self.glowWidth, height: frame.height)
         slider.frame = CGRect(origin: .zero, size: frame.size)
         bar.frame = CGRect(x: fromEdge(Self.barMargin, Self.barWidth), y: Self.endInset, width: Self.barWidth, height: height)
@@ -217,8 +223,6 @@ final class EdgeBar {
         // vi_background: transparent a quarter of the way in, #0062FF at 40 % on the edge.
         glow.colors = [Self.glowBlue.withAlphaComponent(0).cgColor, Self.glowBlue.withAlphaComponent(0.4).cgColor]
         glow.locations = [0.26, 1]
-        glow.startPoint = CGPoint(x: edge == .right ? 0 : 1, y: 0.5)
-        glow.endPoint = CGPoint(x: edge == .right ? 1 : 0, y: 0.5)
         glow.opacity = 0
 
         // searched_progress_bg: 8 pt corners, a 0.4 pt light rim; a soft 15 % shadow.

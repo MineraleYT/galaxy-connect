@@ -68,11 +68,8 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
     private var observer: NSObjectProtocol?
     private var running = false
     /// Whether echo cancellation is active for the current call.
-    private(set) var voiceProcessing = false
+    private var voiceProcessing = false
     private let scratch = UnsafeMutablePointer<Int16>.allocate(capacity: 8_192)
-    private let counterLock = NSLock()
-    private var tapCalls = 0, framesOut = 0, convertErrors = 0
-    private var inputDescription = "none"
 
     deinit { scratch.deallocate() }
 
@@ -82,11 +79,6 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
         case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio)
         default: return false
         }
-    }
-
-    var diagnostics: String {
-        counterLock.lock(); defer { counterLock.unlock() }
-        return "audio[vp=\(voiceProcessing) in=\(inputDescription) tapCalls=\(tapCalls) out16k=\(framesOut) convErr=\(convertErrors) capOverflow=\(capture.overflowed) playBusy=\(playback.contended)]"
     }
 
     func start() throws {
@@ -131,7 +123,7 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
             let buffers = UnsafeMutableAudioBufferListPointer(list)
             guard let out = buffers.first?.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
             let count = min(Int(frames), 8_192)
-            // Never wait on the render thread: a busy ring (media queue writing, stop, diagnostics) plays
+            // Never wait on the render thread: a busy ring (media queue writing, stop) plays
             // silence for this buffer, and the samples stay for the next one.
             let got = ring.tryRead(into: UnsafeMutableBufferPointer(start: scratch, count: count)) ?? 0
             for i in 0..<got { out[i] = Float(scratch[i]) / 32_768 }
@@ -163,24 +155,14 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
         let input = engine.inputNode
         input.removeTap(onBus: 0)
         let format = captureFormat
-        counterLock.lock()
-        inputDescription = "\(Int(format.sampleRate))Hz/\(format.channelCount)ch"
-        counterLock.unlock()
         guard format.sampleRate > 0, format.channelCount > 0 else { return }
         // Each tap owns its converter: the tap block runs on the audio thread, so it must not read
         // state that the main thread replaces on a route change.
         let converter = CaptureConverter(), ring = capture
-        input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self] buffer, _ in
-            guard let self, buffer.frameLength > 0 else { return }
-            self.counterLock.lock(); self.tapCalls += 1; self.counterLock.unlock()
-            guard let out = try? converter.convert(buffer) else {
-                self.counterLock.lock(); self.convertErrors += 1; self.counterLock.unlock()
-                return
-            }
-            if let data = out.int16ChannelData?[0], out.frameLength > 0 {
-                ring.write(UnsafeBufferPointer(start: data, count: Int(out.frameLength)))
-                self.counterLock.lock(); self.framesOut += Int(out.frameLength); self.counterLock.unlock()
-            }
+        input.installTap(onBus: 0, bufferSize: 1_024, format: format) { buffer, _ in
+            guard buffer.frameLength > 0, let out = try? converter.convert(buffer),
+                  let data = out.int16ChannelData?[0], out.frameLength > 0 else { return }
+            ring.write(UnsafeBufferPointer(start: data, count: Int(out.frameLength)))
         }
     }
 

@@ -295,8 +295,6 @@ final class USBTunnelLink: @unchecked Sendable {
             case .streamClosed(let id):
                 connections.removeValue(forKey: id)?.cancel()
                 localPorts.withLock { $0[id] = nil }
-            case .datagram:
-                break
             case .portOpened(let port), .portFailed(let port):
                 let ok = if case .portOpened = output { true } else { false }
                 portWaiters.removeValue(forKey: port)?.forEach { $0(ok) }

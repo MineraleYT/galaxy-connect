@@ -5,16 +5,27 @@ on:
   push:
     branches: [main, dev]
     paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  # A draft by someone else waits: it runs once it is marked ready for review, or when the owner
+  # pushes to it. The owner's own pull requests run at once, drafts too. On top of this, GitHub holds
+  # every run of an outside contributor until it is approved (Settings > Actions > General).
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore: ["**.md", "docs/**", "LICENSE"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# New code on a pull request or on dev cancels the run of the older code, which would only keep
+# waiting for one of the few macOS runners. On main every run that has started is kept.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   core-linux:
     name: Core tests (Linux)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.user.login == github.repository_owner || github.actor == github.repository_owner
     runs-on: ubuntu-24.04
     container: swift:6.2-noble
     steps:
@@ -25,7 +36,14 @@ jobs:
 
   app-macos:
     name: App build (macOS)
-    runs-on: xcode-27
+    # On a push to main release.yml runs the same tests, build and checks: a second job here would
+    # only take another of the few macOS runners.
+    if: (github.event_name != 'push' || github.ref != 'refs/heads/main') && (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.user.login == github.repository_owner || github.actor == github.repository_owner)
+    # The repository variable MACOS_RUNNER names our own runner: a Mac mini that gives every job a new
+    # VM with no access to the local network. Without the variable, and always for pull requests from
+    # forks, the job runs on GitHub's. If the Mac is off, delete the variable: jobs don't switch alone.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.MACOS_RUNNER || 'xcode-27' }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,10 +54,11 @@ jobs:
           swift --version
           echo "hash=$(swift --version 2>&1 | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
-      # SwiftPM's build folder from the newest push to main or dev: the dependencies (swift-crypto and its
+      # SwiftPM's build folder from the newest push to dev: the dependencies (swift-crypto and its
       # BoringSSL above all) do not compile again, only what changed. The key carries the compiler
       # and Package.resolved, so a new Xcode or a dependency update starts from scratch. Only pushes
-      # to main and dev save it (last step); pull requests read the one of the branch they target.
+      # to dev save it (last step), for dev itself and the pull requests that target it.
+      # GitHub's runners and ours keep separate ones: the folder holds absolute paths.
       # The call audio libraries have their own cache below.
       - name: Restore the SwiftPM build folder
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -48,9 +67,9 @@ jobs:
             .build
             !.build/calling-native
             !.build/calling-sources
-          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          key: swiftpm-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
           restore-keys: |
-            swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
+            swiftpm-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift.outputs.hash }}-${{ hashFiles('Package.resolved') }}-
 
       - run: swift test
 
@@ -77,11 +96,11 @@ jobs:
           retention-days: 14
 
       - name: Save the SwiftPM build folder
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             .build
             !.build/calling-native
             !.build/calling-sources
-          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}
+          key: swiftpm-${{ runner.environment }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift.outputs.hash }}-${{ hashFiles('Package.resolved') }}-${{ github.sha }}

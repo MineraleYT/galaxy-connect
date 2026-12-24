@@ -166,7 +166,7 @@ public enum CameraShare {
     }
 
     /// TYPE 7. We ask for plain RTP: the SRTP key would travel in clear RTSP anyway.
-    public static func clientInfo(secure: Bool = false) -> Data {
+    public static func clientInfo() -> Data {
         let features: [String: Any] = [
             "AUDIO_SAMPLING_SUPPORTED": ["8kHz", "48kHz"],
             "VIDEO_RESOLUTION_SUPPORTED": ["720p", "1080p", "Q2560p", "Q1920p", "U3840p", "N360p"],
@@ -175,7 +175,7 @@ public enum CameraShare {
             "VIDEO_CONFIG_SUPPORTED": [8, 9, 10, 11, 12],
             "VIDEO_CODEC_SUPPORTED": ["OMX.google.h264.encoder", "c2.qti.avc.encoder", "c2.exynos.h264.encoder"],
         ]
-        let object: [String: Any] = ["TYPE": 7, "FEATURES": features, "STREAM_MODE": 3, "SECURE_STREAM_SUPPORT": secure ? 1 : 0]
+        let object: [String: Any] = ["TYPE": 7, "FEATURES": features, "STREAM_MODE": 3, "SECURE_STREAM_SUPPORT": 0]
         return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
     }
 }
@@ -184,30 +184,10 @@ public enum CameraShare {
 
 /// The few RTSP requests the phone's server ("MCF RTSP SERVER") understands.
 /// It looks the stream up by our IP, so the URL carries no path.
-public struct RTSPRequest: Equatable, Sendable {
-    public var method: String
-    public var url: String
-    public var cseq: Int
-    public var headers: [(String, String)]
-
-    public init(method: String, url: String, cseq: Int, headers: [(String, String)] = []) {
-        self.method = method
-        self.url = url
-        self.cseq = cseq
-        self.headers = headers
+public extension RTSPMessage {
+    static func request(_ method: String, _ url: String, cseq: Int, headers: [(String, String)] = []) -> RTSPMessage {
+        RTSPMessage(startLine: "\(method) \(url) RTSP/1.0", headers: [("CSeq", "\(cseq)"), ("User-Agent", "GalaxyConnect")] + headers)
     }
-
-    public static func == (a: RTSPRequest, b: RTSPRequest) -> Bool {
-        a.method == b.method && a.url == b.url && a.cseq == b.cseq && a.headers.map { "\($0.0):\($0.1)" } == b.headers.map { "\($0.0):\($0.1)" }
-    }
-
-    public var encoded: Data {
-        var text = "\(method) \(url) RTSP/1.0\r\nCSeq: \(cseq)\r\nUser-Agent: GalaxyConnect\r\n"
-        for (name, value) in headers { text += "\(name): \(value)\r\n" }
-        return Data((text + "\r\n").utf8)
-    }
-
-    public static func base(host: String, port: UInt16) -> String { "rtsp://\(host):\(port)/" }
 }
 
 public struct RTSPResponse: Equatable, Sendable {

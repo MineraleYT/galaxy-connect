@@ -57,7 +57,6 @@ public struct RTSPMessage: Equatable, Sendable {
     public var isResponse: Bool { startLine.hasPrefix("RTSP/") }
     public var method: String { String(startLine.split(separator: " ").first ?? "") }
     public var cseq: Int { Int(header("CSeq") ?? "") ?? -1 }
-    public var statusCode: Int { isResponse ? Int(startLine.split(separator: " ").dropFirst().first ?? "") ?? 0 : 0 }
 
     /// "key: value" lines of a text/parameters body.
     public var parameters: [String: String] {
@@ -129,8 +128,6 @@ public struct WFDSource: Sendable {
     /// Samsung sinks (libremotedisplay_wfd) answer these in M3; unknown ones are ignored.
     public var samsungQueries = ["wfd_sec_low_latency_mode", "wfd_sec_framerate", "wfd_sec_sink_resolution",
                                  "wfd_sec_max_pes_size", "wfd2_sec_version", "wfd_idr_request_capability"]
-    /// Turns on a Samsung sink's low latency mode when it offers one.
-    public var lowLatency = true
     public private(set) var sinkParameters: [String: String] = [:]
     public private(set) var rtpPort = 19000
     public let session = String(format: "%08X", UInt32.random(in: 0x1000_0000...0xFFFF_FFFE))
@@ -182,7 +179,8 @@ public struct WFDSource: Sendable {
                 + "wfd_presentation_URL: \(Self.presentationURL) none\r\n"
                 + "wfd_client_rtp_ports: RTP/AVP/UDP;unicast \(rtpPort) 0 mode=play\r\n"
                 + (uibcPort.map { "wfd_uibc_capability: input_category_list=GENERIC;generic_cap_list=SingleTouch, MultiTouch, Mouse;hidc_cap_list=none;port=\($0)\r\nwfd_uibc_setting: enable\r\n" } ?? "")
-                + (lowLatency && (sinkParameters["wfd_sec_low_latency_mode"].map { $0 != "none" } ?? false) ? "wfd_sec_low_latency_mode: on\r\n" : "")
+                // Turns on a Samsung sink's low latency mode when it offers one.
+                + (sinkParameters["wfd_sec_low_latency_mode"].map { $0 != "none" } ?? false ? "wfd_sec_low_latency_mode: on\r\n" : "")
                 + extraParameters.map { $0 + "\r\n" }.joined()
             return [request("SET_PARAMETER", url: "rtsp://localhost/wfd1.0", body: body, tag: "M4")]
         case "M4":
@@ -332,7 +330,8 @@ public struct MPEGTSPacketizer: Sendable {
                                  UInt8((p >> 7) & 0xFF), UInt8(((p << 1) & 0xFE) | 1)]
         // Access unit delimiter first, as broadcast and WFD streams do.
         let header: [UInt8] = [0, 0, 1, 0xE0, 0, 0, 0x80, 0x80, 5] + ptsBytes
-        var data = [UInt8](header) + [0, 0, 0, 1, 0x09, 0xF0] + [UInt8](payload)
+        // A slice, so taking a packet off the front does not move the rest of the frame each time.
+        var data = (header + [0, 0, 0, 1, 0x09, 0xF0] + [UInt8](payload))[...]
 
         var packets: [Data] = []
         var first = true
@@ -369,7 +368,7 @@ public struct MPEGTSPacketizer: Sendable {
                 packet += adaptation
             }
             packet += data.prefix(room)
-            data.removeFirst(min(room, data.count))
+            data = data.dropFirst(room)
             packets.append(Data(packet))
             first = false
         }

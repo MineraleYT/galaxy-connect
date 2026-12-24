@@ -40,7 +40,7 @@ final class SIPTLSTransport: SIPTransport, @unchecked Sendable {
         let transport = try SIPTLSTransport(server: server)
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (pending: CheckedContinuation<Void, Error>) in
-                let finished = Flag()
+                let finished = OneShot()
                 transport.connection.stateUpdateHandler = { [weak transport] state in
                     switch state {
                     case .ready: if finished.set() { pending.resume() }
@@ -103,11 +103,11 @@ final class SIPTLSTransport: SIPTransport, @unchecked Sendable {
     }
 
     func close() { connection.cancel() }
+}
 
-    /// One-shot flag so a continuation is resumed exactly once.
-    private final class Flag: @unchecked Sendable {
-        private let lock = NSLock()
-        private var done = false
-        func set() -> Bool { lock.withLock { if done { return false }; done = true; return true } }
-    }
+/// True only the first time it is set, so a continuation is resumed exactly once.
+final class OneShot: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func set() -> Bool { lock.withLock { if done { return false }; done = true; return true } }
 }
