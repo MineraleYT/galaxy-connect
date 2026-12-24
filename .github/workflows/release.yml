@@ -34,7 +34,10 @@ concurrency:
 
 jobs:
   build:
-    runs-on: xcode-27
+    # Our Mac mini, in a new VM, as in ci.yml. Without the variable, GitHub's Macs. The update signing
+    # key never gets there: "publish" runs on GitHub's Linux.
+    runs-on: ${{ vars.MACOS_RUNNER || 'xcode-27' }}
+    timeout-minutes: 45
     permissions:
       contents: read
     outputs:
