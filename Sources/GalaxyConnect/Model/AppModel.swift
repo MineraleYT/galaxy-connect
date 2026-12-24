@@ -274,11 +274,23 @@ final class AppModel {
 
     @ObservationIgnored private let samsung = SamsungAccount(http: URLSessionHTTPClient(), store: KeychainCredentialStore(),
                                                                        deviceName: { MacName.current })
+    /// Calls and texts as the user left them, across launches.
+    @ObservationIgnored private lazy var serviceSwitches: ServiceSwitches = {
+        guard !isDemo else { return ServiceSwitches() }
+        func key(_ service: CMCService) -> String {
+            switch service {
+            case .calls: Prefs.calls
+            case .texts: Prefs.texts
+            }
+        }
+        return ServiceSwitches(load: { UserDefaults.standard.bool(forKey: key($0)) },
+                               save: { UserDefaults.standard.set($1, forKey: key($0)) })
+    }()
     /// This Mac's one device on the phone line, for calls and texts.
     @ObservationIgnored private lazy var cmcEnrollment: CMCEnrollment = {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let journal = FileCallingJournal(url: support.appendingPathComponent("Galaxy Connect/cmc-pending-cleanup.json"))
-        return CMCEnrollment(account: samsung, journal: journal) { Log.calls.notice("\($0, privacy: .public)") }
+        return CMCEnrollment(account: samsung, journal: journal, switches: serviceSwitches) { Log.calls.notice("\($0, privacy: .public)") }
     }()
     @ObservationIgnored private(set) lazy var callsController: CallsController = {
         let controller = CallsController(account: samsung, enrollment: cmcEnrollment)
@@ -827,9 +839,7 @@ final class AppModel {
         account = .signedIn(login: login)
         if let saved { apply(saved) }
         applyFind()
-        // Calls and texts start turned off: a device the last run left on the line (quit or crashed with
-        // them on) would make the phone count on a Mac that is not listening.
-        cmcEnrollment.recoverLeftoverInBackground()
+        resumeCallsAndTexts()
         // Renew keys and the device list in the background.
         do {
             _ = try await renewProfile()
@@ -837,6 +847,20 @@ final class AppModel {
             if profile == nil { accountError = String(describing: error) }
         }
         scheduleKeyRenewal()
+    }
+
+    /// Turns on again what was on when the app was last open. With both off, a device the last run left on the
+    /// line would make the phone count on a Mac that is not listening: it is removed.
+    private func resumeCallsAndTexts() {
+        callsController.resume()
+        textsController.resume()
+        cmcEnrollment.recoverLeftoverInBackground()
+    }
+
+    /// Off, as the first time: the preferences were reset.
+    func turnOffCallsAndTexts() {
+        callsController.cancel()
+        textsController.cancel()
     }
 
     /// Downloads the account key and the device list again. False if it could not ask or the user signed out meanwhile.
@@ -951,7 +975,7 @@ final class AppModel {
                 apply(profile)
                 scheduleKeyRenewal()
                 applyFind()
-                cmcEnrollment.recoverLeftoverInBackground()
+                resumeCallsAndTexts()
             } catch is CancellationError {
                 Log.account.info("Sign-in cancelled")
                 account = before
@@ -1600,7 +1624,9 @@ enum Prefs {
     static let clipboard = "feature.clipboard"
     static let clipboardImages = "feature.clipboard.images"
     static let clipboardHistory = "feature.clipboard.history"
+    /// Whether calls and texts are on (`ServiceSwitches`).
     static let calls = "feature.calls"
+    static let texts = "feature.texts"
     static let find = "feature.find"
     /// How a call ringing here is announced: CallsController.Alert, the pop-up unless changed.
     static let callAlert = "feature.calls.alert"
@@ -1651,7 +1677,7 @@ enum Prefs {
     static let onboardingStarted = "onboarding.started"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
-    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, callPauseMedia, callResumeMedia, files, multiControl, multiControlSides, multiControlShortcut,
+    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, texts, callAlert, callPauseMedia, callResumeMedia, files, multiControl, multiControlSides, multiControlShortcut,
                                      budsSwitch, budsDevice, secondScreen, phoneMedia, continueAppsOff, openWindowAtLaunch, appearance,
                                      notifyConnections, notifyImages, notifyBattery, notifyMissedCalls, notifyTexts,
                                      hideDockIcon, defaultDevice, find]

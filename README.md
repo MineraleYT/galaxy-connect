@@ -101,6 +101,8 @@ key signed.
 - **Messages:** on the phone, turn on texts in Settings > Connected devices > Call & text on
   other devices, then turn on **Messages on this Mac** in the app. The Mac checks for new
   messages every few seconds while the app is open; messages stay in memory only.
+- **Calls** and **Messages** stay on until you turn them off: the app turns them on again when
+  it opens.
 - **Media control:** pair the phone with the Mac over Bluetooth, then turn on **Media
   control** in the phone's panel. Play/pause and track changes go through Multi Control and
   turn the phone's screen on.

@@ -20,7 +20,7 @@ struct TextsPage: View {
                                 ProgressView().controlSize(.small)
                             }
                             Toggle("Messaggi su questo Mac", isOn: Binding(
-                                get: { texts.isOn || texts.isRunning },
+                                get: { texts.isWanted },
                                 set: { $0 ? texts.turnOn() : texts.cancel() }
                             ))
                             .labelsHidden()

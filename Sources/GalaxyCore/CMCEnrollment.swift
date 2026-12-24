@@ -10,6 +10,8 @@ public final class CMCEnrollment {
     /// start of the app, sets it right.
     public nonisolated static let retries: [Duration] = [.seconds(30), .seconds(60), .seconds(120), .seconds(300), .seconds(600)]
 
+    /// What the user turned on, across launches.
+    public let switches: ServiceSwitches
     private let account: SamsungAccount
     /// Records the enrolled device until it is removed, so a later run can remove it after a crash.
     private let journal: CallingJournal
@@ -22,23 +24,29 @@ public final class CMCEnrollment {
     /// The context of the last enrollment or update; its tokens let the device be removed even after
     /// the Keychain is cleared (sign out).
     private var context: CallingAccountContext?
+    /// Being turned on, with new tries until it works: meanwhile nothing else needs setting right.
+    private var connecting: Set<CMCService> = []
     private var tail: Task<Void, Never>?
     private var retry: Task<Void, Never>?
 
     /// `log` gets the outcome of what runs in the background (no private data).
-    public init(account: SamsungAccount, journal: CallingJournal, retries: [Duration] = CMCEnrollment.retries,
+    public init(account: SamsungAccount, journal: CallingJournal, switches: ServiceSwitches, retries: [Duration] = CMCEnrollment.retries,
                 log: @escaping (String) -> Void = { _ in }) {
         self.account = account
         self.journal = journal
+        self.switches = switches
         self.retries = retries
         self.log = log
     }
 
-    /// An enrollment from an earlier run is still recorded, and nothing is on now.
-    public var hasLeftover: Bool { services.isEmpty && (try? journal.load()) != nil }
+    /// An enrollment from an earlier run is still recorded, and nothing is on or about to be:
+    /// turning something on replaces it, and removing it at the same time would only get in the way.
+    public var hasLeftover: Bool { services.isEmpty && connecting.isEmpty && !switches.isAnyOn && isRecorded }
+
+    private var isRecorded: Bool { (try? journal.load()) != nil }
 
     /// Samsung has exactly the services that are on, as far as this Mac knows.
-    private var isSettled: Bool { services.isEmpty ? !hasLeftover : confirmed == services }
+    private var isSettled: Bool { services.isEmpty ? !isRecorded : confirmed == services }
 
     /// Runs `body` after every change queued before it. Not cancelled with the caller: a change
     /// that was sent must be recorded.
@@ -50,6 +58,31 @@ public final class CMCEnrollment {
         }
         tail = Task { _ = await task.result }
         return try await task.value
+    }
+
+    /// Same as `enable`, but waits out what can pass (no network at launch): `pacer` spaces the tries, and
+    /// `onRetry` gets each failure. Throws a permanent failure, or `CancellationError` once the caller is cancelled
+    /// and the try under way is over. A device that try enrolled is then in `services`, to be taken off with `disable`.
+    public func connect(_ service: CMCService, pacer: ReconnectPacer, onRetry: (Error) -> Void = { _ in },
+                        status: @escaping SamsungAccount.Status = { _ in }) async throws -> CallingAccountContext {
+        connecting.insert(service)
+        defer {
+            connecting.remove(service)
+            if connecting.isEmpty, !isSettled { retryLater() }
+        }
+        while true {
+            try Task.checkCancellation()
+            do {
+                let context = try await enable(service, status: status)
+                try Task.checkCancellation()
+                return context
+            } catch {
+                try Task.checkCancellation()
+                if error is CancellationError || ServiceFailure.isPermanent(error) { throw error }
+                onRetry(error)
+                await pacer.wait()
+            }
+        }
     }
 
     /// Adds `service` to the device and returns the context it was enrolled with.
@@ -111,7 +144,7 @@ public final class CMCEnrollment {
     /// Returns whether something was removed.
     public func recoverLeftover() async throws -> Bool {
         try await serialized { [self] in
-            guard services.isEmpty else { return false }
+            guard services.isEmpty, connecting.isEmpty else { return false }
             return try await account.recoverCallingLease(journal: journal)
         }
     }
@@ -124,6 +157,7 @@ public final class CMCEnrollment {
 
     private func retryLater(startingNow: Bool = false) {
         retry?.cancel()
+        guard connecting.isEmpty else { return } // the next try declares everything again
         let pauses = (startingNow ? [.zero] : []) + retries
         retry = Task { [weak self] in
             for pause in pauses {
@@ -138,7 +172,7 @@ public final class CMCEnrollment {
     private func settle() async -> Bool {
         do {
             try await serialized { [self] in
-                guard !isSettled else { return }
+                guard connecting.isEmpty, !isSettled else { return }
                 if services.isEmpty {
                     _ = try await account.recoverCallingLease(journal: journal)
                     confirmed = []

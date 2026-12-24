@@ -2,7 +2,7 @@ import Foundation
 import GalaxyCore
 
 /// Texts (SMS) on this Mac, through the phone. Nothing happens without an explicit click: texts are turned
-/// on from the Messages page, and a text leaves only with the Send button.
+/// on from the Messages page (and then stay on across launches, until turned off), and a text leaves only with the Send button.
 /// - On: adds texts to this Mac's device on the line (`CMCEnrollment`), then reads Samsung's message
 ///   store every few seconds while the app is open. Samsung pushes new texts to phones and tablets
 ///   through Firebase only, so the Mac asks.
@@ -19,6 +19,8 @@ final class TextsController {
     }
 
     private(set) var phase: Phase = .idle
+    /// The switch, as the user left it. It stays on through errors and while there is no network.
+    private(set) var isWanted: Bool
     /// True once texts are on and the first read of the store is done.
     private(set) var isOn = false
     /// The last successful read of the store, to the minute: reads that find nothing must not redraw the page.
@@ -51,6 +53,7 @@ final class TextsController {
     init(account: SamsungAccount, enrollment: CMCEnrollment) {
         self.account = account
         self.enrollment = enrollment
+        isWanted = enrollment.switches[.texts]
         Notifier.onTextOpened = { [weak self] party in
             guard let self, self.isOn else { return }
             self.open(party)
@@ -61,19 +64,41 @@ final class TextsController {
     var isRunning: Bool { phase == .running }
 
     func turnOn() {
+        setWanted(true)
         guard !isDemo else { isOn = true; return }
+        if Self.notifies { Notifier.requestPermission() }
+        start()
+    }
+
+    /// At launch: on again if they were. Asks for no permission, nobody clicked.
+    func resume() {
+        guard !isDemo, isWanted else { return }
+        start()
+    }
+
+    private func start() {
+        // Still turning off: `start` runs again at the end of that.
         guard !isRunning, phase != .stopping else { return }
         phase = .running
         syncError = nil
         sendError = nil
-        if Self.notifies { Notifier.requestPermission() }
         task = Task { await work() }
     }
 
-    /// Turns texts off: forgets every text at once, then takes texts off this Mac's device.
+    private func setWanted(_ on: Bool) {
+        isWanted = on
+        enrollment.switches[.texts] = on
+    }
+
+    /// Turns texts off for good: the user did, signed out or reset the preferences. Forgets every text at
+    /// once, then takes texts off this Mac's device.
     func cancel() {
+        setWanted(false)
         guard !isDemo else { isOn = false; return }
-        guard isRunning else { return }
+        guard isRunning else {
+            if phase != .stopping { phase = .idle }
+            return
+        }
         phase = .stopping
         forget()
         task?.cancel()
@@ -95,8 +120,12 @@ final class TextsController {
     private func work() async {
         var failure: Error?
         do {
-            let calling = try await enrollment.enable(.texts) { text in Log.texts.info("\(text, privacy: .public)") }
-            try Task.checkCancellation()
+            let pacer = ReconnectPacer()
+            let network = watchNetwork { pacer.networkReturned() }
+            defer { network.cancel() }
+            let calling = try await enrollment.connect(.texts, pacer: pacer, onRetry: { error in
+                Log.texts.error("Enrollment failed, trying again: \(LoggableError.describe(error), privacy: .public)")
+            }) { text in Log.texts.info("\(text, privacy: .public)") }
             guard let device = TextDeviceContext(calling: calling) else {
                 throw GalaxyError.rejected(String(localized: "Samsung non offre i messaggi su altri dispositivi per questa linea."))
             }
@@ -125,6 +154,7 @@ final class TextsController {
             phase = .failed(String(describing: failure))
         } else {
             phase = .idle
+            if Task.isCancelled, isWanted { start() } // turned on again meanwhile
         }
     }
 
@@ -238,6 +268,7 @@ final class TextsController {
     /// GALAXY_CONNECT_DEMO_TEXTS=open shows a conversation instead of the list.
     func loadDemo() {
         isDemo = true
+        isWanted = true
         isOn = true
         lastSync = .now
         // Fictional 555 numbers and texts that read the same in every language.
