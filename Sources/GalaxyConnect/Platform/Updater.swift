@@ -69,16 +69,12 @@ final class Updater {
         didSet {
             guard receiveBetas != oldValue else { return }
             UserDefaults.standard.set(receiveBetas, forKey: Prefs.updateBetas)
-            switch status {
-            case .idle, .upToDate, .failed, .available: check()
-            case .checking, .downloading, .installing, .ready: break
-            }
+            check()
         }
     }
 
     private var timer: Timer?
     private var checkTask: Task<Void, Never>?
-    private var installTask: Task<Void, Never>?
     private var restartAfterQuit = false
     private static let firstCheckDelay: TimeInterval = 60
     private static let checkInterval: TimeInterval = 6 * 60 * 60
@@ -113,14 +109,11 @@ final class Updater {
         timer = Timer.scheduledTimer(withTimeInterval: Self.checkInterval, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.automaticCheck() }
         }
-        switch status {
-        case .idle, .upToDate, .failed, .available: check(quietly: true)
-        case .checking, .downloading, .installing, .ready: break
-        }
+        check(quietly: true)
     }
 
-    /// Looks for a newer release. `quietly`: an automatic check, which never shows an error and
-    /// posts a notification (once per version) when it finds one.
+    /// Looks for a newer release, unless a check or an install is under way. `quietly`: an automatic
+    /// check, which never shows an error and posts a notification (once per version) when it finds one.
     func check(quietly: Bool = false) {
         switch status {
         case .checking, .downloading, .installing, .ready: return
@@ -172,11 +165,6 @@ final class Updater {
                       body: String(localized: "Galaxy Connect \(offer.version.description) è disponibile. Installalo da Informazioni."))
     }
 
-    /// Forgets an error, so the row goes back to the check button.
-    func dismissError() {
-        if case .failed = status { status = .idle }
-    }
-
     // MARK: Install
 
     func install() {
@@ -186,7 +174,7 @@ final class Updater {
         checkTask?.cancel()
         checkTask = nil
         status = .downloading(offer, progress: 0)
-        installTask = Task {
+        Task {
             let work = FileManager.default.temporaryDirectory.appendingPathComponent("galaxy-update-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: work) }
             do {
@@ -196,8 +184,6 @@ final class Updater {
                 try await put(dmg, mountingIn: work.appendingPathComponent("mount"))
                 Self.log.notice("Update \(offer.version.description, privacy: .public) ready; it takes over when the app quits")
                 status = .ready(offer)
-            } catch is CancellationError {
-                status = .available(offer)
             } catch {
                 let message = (error as? UpdateError)?.message ?? error.localizedDescription
                 Self.log.error("Update failed: \(message, privacy: .public)")

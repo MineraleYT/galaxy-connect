@@ -16,7 +16,6 @@ import Foundation
 /// re-REGISTER still reaches its handler.
 @MainActor public final class SIPDispatcher {
     private struct Pending {
-        var provisional: ((SIPMessage) -> Void)?
         var continuation: CheckedContinuation<SIPMessage, Error>
         var timeout: Task<Void, Never>?
     }
@@ -48,12 +47,10 @@ import Foundation
 
     public func register(dialog: SIPDialogHandling) { dialogs[dialog.callID] = dialog }
     public func unregister(dialog: SIPDialogHandling) { if dialogs[dialog.callID] === dialog { dialogs[dialog.callID] = nil } }
-    public var activeDialogCount: Int { dialogs.count }
 
     /// A non-INVITE client transaction: resolves with the final response, or throws on timeout or close.
     public func request(_ start: String, headers: [(String, String)], branch: String, method: String,
-                        body: Data = Data(), timeout: TimeInterval = 20,
-                        provisional: ((SIPMessage) -> Void)? = nil) async throws -> SIPMessage {
+                        body: Data = Data(), timeout: TimeInterval = 20) async throws -> SIPMessage {
         guard !closed else { throw GalaxyError.rejected("La connessione alle chiamate è chiusa.") }
         let data = try SIPMessage.encode(start, headers: headers, body: body)
         let key = branch + "|" + method
@@ -64,7 +61,7 @@ import Foundation
                     self?.finish(key, .failure(GalaxyError.rejected("Il server delle chiamate non ha risposto a \(method).")))
                 }
             }
-            pending[key] = Pending(provisional: provisional, continuation: continuation, timeout: waiter)
+            pending[key] = Pending(continuation: continuation, timeout: waiter)
             send(data)
         }
     }
@@ -84,8 +81,8 @@ import Foundation
                 return
             }
             let key = branch + "|" + method
-            guard let entry = pending[key] else { stats.unmatched += 1; return }
-            if code < 200 { entry.provisional?(message) } else { finish(key, .success(message)) }
+            guard pending[key] != nil else { stats.unmatched += 1; return }
+            if code >= 200 { finish(key, .success(message)) }
             return
         }
         stats.requests += 1

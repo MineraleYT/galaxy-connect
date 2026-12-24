@@ -21,7 +21,6 @@ enum Theme {
     static let primary = dynamic(light: 0x2F4FD9, dark: 0x4F6EF0)
     static let destructive = dynamic(light: 0xDC2626, dark: 0xF87171)
     static let success = dynamic(light: 0x059669, dark: 0x34D399)
-    static let warning = dynamic(light: 0xB45309, dark: 0xFBBF24)
 
     static let radius: CGFloat = 8
     static let groupRadius: CGFloat = 12

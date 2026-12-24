@@ -39,14 +39,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
     /// hotspot, second screen) live on that device's card in Dispositivi.
     static let features: [Page] = [.clipboard, .calls, .buds, .find]
 
-    /// Features whose protocol work is not finished yet. Shown with a badge,
-    /// and their pages explain that instead of offering controls that do nothing.
-    var inDevelopment: Bool { false }
-
-    var badge: LocalizedStringKey? {
-        if self == .calls || self == .buds || self == .find { return "Beta" }
-        return inDevelopment ? "Presto" : nil
-    }
+    var badge: LocalizedStringKey? { self == .calls || self == .buds || self == .find ? "Beta" : nil }
 }
 
 /// A Galaxy device registered to the signed-in account.
@@ -61,16 +54,14 @@ struct Device: Identifiable, Hashable {
     /// it only while "Auto Hotspot" is on (One UI turns it off with airplane mode).
     var batteryNeedsAutoHotspot = false
     var connected: Bool
-    var softwareVersion: String?
 
-    init(id: String, name: String, model: String? = nil, kind: Kind, battery: Int? = nil, connected: Bool = false, softwareVersion: String? = nil) {
+    init(id: String, name: String, model: String? = nil, kind: Kind, battery: Int? = nil, connected: Bool = false) {
         self.id = id
         self.name = name
         self.model = model
         self.kind = kind
         self.battery = battery
         self.connected = connected
-        self.softwareVersion = softwareVersion
     }
 
     init(peer: AccountProfile.Peer) {
@@ -943,7 +934,6 @@ final class AppModel {
         connections.values.forEach { $0.stop() }
         connections = [:]
         links = [:]
-        for device in devices { markConnected(device.id, false) }
         guard let profile, profile.accountFingerprint != nil else { return }
         Log.link.info("Profile: \(profile.peers.count, privacy: .public) peers, types \(profile.peers.map { $0.deviceType ?? "?" }.joined(separator: ","), privacy: .public), connecting to \(self.devices.count, privacy: .public) devices, fingerprint \(profile.accountFingerprint?.count ?? 0, privacy: .public) bytes, revision \(profile.revision, privacy: .public)")
         // The phone first: it hosts the LAN announcement every device can reach.
@@ -1308,7 +1298,7 @@ final class AppModel {
     func loadDemo() {
         account = .signedIn(login: "esempio@galaxy.test")
         devices = [
-            Device(id: "phone", name: "Galaxy S25 Ultra", model: "SM-S938B", kind: .phone, battery: 78, connected: true, softwareVersion: "One UI 8.0"),
+            Device(id: "phone", name: "Galaxy S25 Ultra", model: "SM-S938B", kind: .phone, battery: 78, connected: true),
             Device(id: "tab", name: "Galaxy Tab S10", model: "SM-X820", kind: .tablet),
         ]
         links = ["phone": .connected, "tab": .waiting(String(localized: "Non trovato nelle vicinanze"))]
@@ -1360,15 +1350,11 @@ enum Prefs {
     static let clipboard = "feature.clipboard"
     static let clipboardImages = "feature.clipboard.images"
     static let clipboardHistory = "feature.clipboard.history"
-    static let calls = "feature.calls"
     static let find = "feature.find"
     /// How a call ringing here is announced: CallsController.Alert, the pop-up unless changed.
     static let callAlert = "feature.calls.alert"
-    static let files = "feature.files"
-    static let multiControl = "feature.multiControl"
     static let budsSwitch = "feature.buds.autoSwitch"
     static let budsDevice = "feature.buds.device"
-    static let secondScreen = "feature.secondScreen"
     /// Ids of the phones whose media this Mac shows and controls.
     static let phoneMedia = "feature.phoneMedia"
     static let openWindowAtLaunch = "general.openWindowAtLaunch"
@@ -1399,8 +1385,8 @@ enum Prefs {
     static let onboardingStarted = "onboarding.started"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
-    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, files, multiControl,
-                                     budsSwitch, budsDevice, secondScreen, phoneMedia, openWindowAtLaunch, appearance,
+    private static let resettable = [clipboard, clipboardImages, clipboardHistory, callAlert,
+                                     budsSwitch, budsDevice, phoneMedia, openWindowAtLaunch, appearance,
                                      notifyConnections, notifyImages, notifyBattery, notifyMissedCalls,
                                      hideDockIcon, defaultDevice, find]
 

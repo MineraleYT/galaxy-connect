@@ -131,10 +131,7 @@ final class CameraShareController {
         case .disconnect:
             teardownStream()
             state = .ready
-            if wantsStream {
-                // The phone gave its camera to something else; ask again later.
-                wantsStream = false
-            }
+            wantsStream = false // the phone gave its camera to something else; ask again later
         case .unable(let reason):
             teardownStream()
             state = .failed(reason == "Flip_Closed" ? String(localized: "Apri il telefono per usarne la fotocamera.")

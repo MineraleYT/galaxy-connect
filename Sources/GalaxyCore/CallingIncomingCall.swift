@@ -149,7 +149,6 @@ public struct CallerID: Equatable, Sendable {
         remoteHeader = SIPBuild.stripTag(invite.header("from") ?? "")
     }
 
-    public var offersAudio: Bool { invite.bodyText != nil }
     public var isRinging: Bool { state == .ringing }
     public var isOver: Bool { if case .ended = state { return true }; return false }
 

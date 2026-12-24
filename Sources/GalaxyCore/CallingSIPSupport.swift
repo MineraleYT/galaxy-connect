@@ -11,12 +11,6 @@ extension SIPMessage {
         return isRequest && parts.count >= 3 ? String(parts[1]) : nil
     }
 
-    /// Reason phrase of a response.
-    public var reason: String {
-        let parts = startLine.split(separator: " ", maxSplits: 2)
-        return !isRequest && parts.count == 3 ? String(parts[2]) : ""
-    }
-
     /// CSeq number and upper-cased method.
     public var cseq: (number: Int, method: String)? {
         guard let value = header("cseq") else { return nil }
@@ -24,9 +18,6 @@ extension SIPMessage {
         guard parts.count == 2, let number = Int(parts[0]) else { return nil }
         return (number, parts[1].uppercased())
     }
-
-    /// The method a message belongs to: the request method, or the CSeq method of a response.
-    public var transactionMethod: String? { isRequest ? method : cseq?.method }
 
     /// Header values; comma-separated lists are flattened when `splitCommas` is set.
     public func values(_ name: String, splitCommas: Bool = false) -> [String] {

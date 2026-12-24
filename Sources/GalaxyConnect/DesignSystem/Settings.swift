@@ -141,20 +141,6 @@ struct IconTile: View {
     }
 }
 
-/// T3's Badge: outlined, small, muted.
-struct Badge: View {
-    let text: LocalizedStringKey
-    init(_ text: LocalizedStringKey) { self.text = text }
-    var body: some View {
-        Text(text)
-            .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(Theme.mutedForeground)
-            .padding(.horizontal, 6)
-            .frame(height: 18)
-            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Theme.border))
-    }
-}
-
 /// Battery glyph + percentage, in tabular digits.
 struct BatteryLabel: View {
     let percent: Int

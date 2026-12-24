@@ -20,8 +20,6 @@ final class CallsController {
     private(set) var phase: Phase = .idle
     /// True while calls are on (registered and waiting for calls).
     private(set) var isOn = false
-    /// Short progress and result lines. Statuses and counts only: never tokens, numbers or URIs.
-    private(set) var lines: [String] = []
     /// Calls the network announces on the phone line (direction and state only).
     private(set) var lineCalls: [LineCall] = []
     /// The call on this Mac: ringing, being answered, or in progress.
@@ -30,8 +28,6 @@ final class CallsController {
     private(set) var callRevision = 0
     private(set) var muted = false
     private(set) var callError: String?
-    /// What the server has sent while calls are on, as counts (for example "INVITE 1 · NOTIFY dialog 2").
-    private(set) var activity = ""
     /// Since when calls ring here (registered with Samsung), while on.
     private(set) var readySince: Date?
     /// The connection to the calls server dropped while on and this Mac is registering again by itself.
@@ -194,9 +190,7 @@ final class CallsController {
         phase = .running
         isOn = true
         connectionLost = false
-        lines = []
         lineCalls = []
-        activity = ""
         readySince = nil
         reconnecting = false
         callError = nil
@@ -252,7 +246,6 @@ final class CallsController {
         registrar.onNotify = { [weak self, weak registrar] _ in
             guard let self, let registrar else { return }
             if self.lineCalls != registrar.lineCalls { self.lineCalls = registrar.lineCalls }
-            self.activity = Self.describe(registrar)
         }
         registrar.onIncomingCall = { [weak self, weak registrar] call in self?.incoming(call, next: { registrar?.nextRingingCall }) }
         let pacer = ReconnectPacer()
@@ -577,10 +570,8 @@ final class CallsController {
         }
     }
 
+    /// Logs a short progress or result line. Statuses and counts only: never tokens, numbers or URIs.
     private func note(_ text: String) {
-        lines.append(text)
-        // Calls can stay on for days, and offline every reconnect attempt adds a few lines.
-        if lines.count > 200 { lines.removeFirst(lines.count - 200) }
         Log.calls.info("\(text, privacy: .public)")
     }
 

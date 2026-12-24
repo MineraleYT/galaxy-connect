@@ -61,8 +61,6 @@ struct MenuBarMenu: View {
     }
 }
 
-enum MenuTrailing { case none, progress, check }
-
 private extension View {
     func menuLabel() -> some View {
         self
@@ -84,7 +82,6 @@ private struct MenuRow: View {
     let title: LocalizedStringKey
     let symbol: String
     var shortcut: String?
-    var trailing: MenuTrailing = .none
     let action: () -> Void
 
     var body: some View {
@@ -92,11 +89,6 @@ private struct MenuRow: View {
             HStack {
                 Text(title)
                 Spacer(minLength: 8)
-                switch trailing {
-                case .none: EmptyView()
-                case .progress: ProgressView().controlSize(.mini)
-                case .check: Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.success)
-                }
             }
         }
         .buttonStyle(MenuRowButtonStyle(symbol: symbol, shortcut: shortcut))
@@ -142,27 +134,6 @@ private struct MenuRowBody<Label: View>: View {
         .contentShape(Rectangle())
         .opacity(enabled ? 1 : 0.5)
         .onHover { hovering = $0 }
-    }
-}
-
-private struct MenuSwitchRow: View {
-    let title: LocalizedStringKey
-    let symbol: String
-    @Binding var isOn: Bool
-    @Environment(\.isEnabled) private var enabled
-
-    var body: some View {
-        Button { isOn.toggle() } label: {
-            HStack {
-                Text(title)
-                Spacer()
-                Toggle(title, isOn: $isOn)
-                    .labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(Theme.primary)
-                    .allowsHitTesting(false)
-            }
-        }
-        .buttonStyle(MenuRowButtonStyle(symbol: symbol))
-        .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
     }
 }
 

@@ -769,15 +769,13 @@ private struct CallCard: View {
         case .active:
             let seconds = max(0, Int(now.timeIntervalSince(call.connectedAt ?? now)))
             let time = String(format: "%d:%02d", seconds / 60, seconds % 60)
-            return call.onHold ? String(localized: "In attesa · \(time)") : (calls(muted: true) ? String(localized: "Microfono disattivato · \(time)") : time)
+            return call.onHold ? String(localized: "In attesa · \(time)") : (model.callsController.muted ? String(localized: "Microfono disattivato · \(time)") : time)
         case .ending:
             return String(localized: "Chiusura…")
         case .ended:
             return ""
         }
     }
-
-    private func calls(muted: Bool) -> Bool { model.callsController.muted == muted }
 }
 
 /// One call on the line: direction, state, and how long this Mac has seen it.

@@ -152,8 +152,6 @@ public struct USBTunnelSession: Sendable {
         case incomingStream(StreamID, port: UInt16)
         case received(StreamID, Data)
         case streamClosed(StreamID)
-        /// A datagram the tablet sent to a `.fromDevice` UDP port.
-        case datagram(port: UInt16, Data)
         /// A port added with `addPort` after the session was ready.
         case portOpened(Port)
         case portFailed(Port)
@@ -405,16 +403,14 @@ public struct USBTunnelSession: Sendable {
             ack.appendLE(UInt32(USBTunnel.headerSize + body.count))
             ack.appendLE(UInt32(0))
             var outputs: [Output] = [response(.data, sequence: message.sequence, body: ack)]
-            guard let proto = body.u32(at: 0), let handle = body.u32(at: 4), let receiver = body.u32(at: 16),
+            guard let proto = body.u32(at: 0), let receiver = body.u32(at: 16),
                   let headerSize = body.u32(at: 28), let length = body.u32(at: 32),
                   Int(headerSize) >= USBTunnel.headerSize + 36,
                   body.count >= Int(headerSize) - USBTunnel.headerSize + Int(length) else { return outputs }
-            let start = body.startIndex + Int(headerSize) - USBTunnel.headerSize
-            let payload = body.subdata(in: start ..< start + Int(length))
-            if proto == USBTunnel.Transport.udp.rawValue {
-                if let port = handles[handle] { outputs.append(.datagram(port: port.port, payload)) }
-            } else if streams[receiver] != nil {
-                outputs.append(.received(receiver, payload))
+            // Datagrams only go to the tablet: one it sends has nowhere to go.
+            if proto != USBTunnel.Transport.udp.rawValue, streams[receiver] != nil {
+                let start = body.startIndex + Int(headerSize) - USBTunnel.headerSize
+                outputs.append(.received(receiver, body.subdata(in: start ..< start + Int(length))))
             }
             return outputs
         case .closeStream:
