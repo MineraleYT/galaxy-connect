@@ -2,7 +2,7 @@ version: 2
 # Dependabot reads this file from main, and opens its pull requests on dev,
 # like every other change (dev is merged into main for each beta).
 updates:
-  # Actions used by ci.yml and release.yml, including the SHA-pinned ones.
+  # Actions used by the workflows, including the SHA-pinned ones.
   - package-ecosystem: github-actions
     directory: /
     target-branch: dev
