@@ -33,6 +33,7 @@ Control, or click it to open its panel with everything it can do.
 | Auto Hotspot | Join the phone's hotspot from the Mac without typing a password | Working |
 | Phone battery | The phone's battery level on the Mac | Working |
 | Camera share | The phone's camera as a webcam, through OBS's virtual camera or in a preview window | Working |
+| Continue apps | The page open in Samsung Internet on the device, offered in the menu bar: a click opens it in the Mac's browser | Beta |
 | Take photo, scan document | From the menu bar: the phone takes it, the result lands in the clipboard and Downloads | Working |
 | Calls | Calls to the phone ring on the Mac too; answer and talk through the Mac. Music and videos on the Mac pause during the call | Beta |
 | Second screen | A Galaxy Tab as a second display, over a USB cable | Beta |
@@ -42,7 +43,7 @@ Control, or click it to open its panel with everything it can do.
 <table>
   <tr>
     <td width="50%"><img src="docs/images/devices.png" alt="Devices: the Mac in the middle, the phone and tablet below, ready to be dragged onto it"></td>
-    <td width="50%"><img src="docs/images/device-panel.png" alt="A phone's panel with switches for Multi Control, Storage share, Camera share, Hotspot and Media control"></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/device-panel-light.png"><img src="docs/images/device-panel.png" alt="A phone's panel with switches for Multi Control, Storage share, Camera share, Hotspot, Media control and Continue apps"></picture></td>
   </tr>
   <tr>
     <td>Drag a device onto the Mac to connect it.</td>
@@ -55,6 +56,12 @@ Control, or click it to open its panel with everything it can do.
   <tr>
     <td>The clipboard history, from every device.</td>
     <td>Calls ring on the Mac too.</td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/menu-bar-light.png"><img src="docs/images/menu-bar.png" width="300" alt="The menu bar menu: a page to continue from the phone, the devices, what the phone plays and the recent clipboard"></picture></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">The menu bar menu, with a page to continue from the phone.</td>
   </tr>
 </table>
 
@@ -93,6 +100,10 @@ key signed.
 - **Media control:** pair the phone with the Mac over Bluetooth, then turn on **Media
   control** in the phone's panel. Play/pause and track changes go through Multi Control and
   turn the phone's screen on.
+- **Continue apps:** open a page in Samsung Internet; it shows up at the top of the menu bar
+  menu. On by default, with a switch in each device's panel. The Mac asks the device for the
+  page only while the menu is open, and opens it only when you click it. Samsung Notes and
+  other apps are not offered.
 - **Second screen:** connect the tablet with a USB cable; the switch in its panel becomes
   available. No `adb` or USB debugging needed. If Samsung's USB channel doesn't open, the app
   falls back to `adb` when it is installed (`brew install android-platform-tools`, with USB

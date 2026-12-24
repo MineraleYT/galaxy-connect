@@ -47,6 +47,7 @@ DistributedNotificationCenter.default().postNotificationName(
 | `showDevice` | `phone`, `tablet` | Opens that device's panel in the main window |
 | `nowPlaying` | – | Prints what the phone media switch shows (track, status, position, errors) to stdout |
 | `mediaKey` | `<kind>:<key>`, key `playPause`, `next`, `previous`, `volumeUp`, `volumeDown` | Phone media control: the key as the Now playing buttons send it |
+| `continueApp` | `phone`, `tablet` or none | Continue apps: opens the first suggestion, like a click in the menu |
 | `remoteMedia` | `phone:1` photo, `phone:4` scan, `phone:0` cancel | Take photo / scan document |
 | `rawCommand` | `<kind>:<handler>:<command>:<1 req, 2 resp, 3 event>:<hex>` | Sends any command |
 
@@ -87,7 +88,7 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 |---|---|---|
 | 1 | AutoSwitch | Buds switching between devices: `BUDS_SWITCH` request/response, auto resume, device state, calls (`CmcConnect`). Not implemented (the app switches Buds over RFCOMM itself). Media state is only "playing or not" (see Phone media control) |
 | 2 | CopyPaste | clipboard, implemented |
-| 3 | Handoff | "continue apps": see below. Not implemented |
+| 3 | Handoff | "continue apps": see below. Implemented for Samsung Internet (`GalaxyCore/Handoff.swift`) |
 | 4 | KeyboardShare | tablet cover keyboard shared with the phone over Bluetooth HID. Not applicable |
 | 5 | Context | device found/lost/updated |
 | 6 | Client | SDK features (Multi Control, Storage Share, Camera share, hotspot), implemented |
@@ -119,15 +120,41 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 
 ### Handoff (handler 3)
 
-- The device announces a continuable app in its context (BLE advertisement),
-  LTV type 2: `03 <event seq> <app code> <version>`; the version grows with
-  every change. App codes: 1 Samsung Internet, 2 Samsung Notes, 3 Samsung
-  Internet beta, 0x81+ third parties.
+- The device announces a continuable app in its context (BLE advertisement,
+  and the extended context of its commands), LTV type 2:
+  `03 <event seq> <app code> <version>`. App codes: 1 Samsung Internet,
+  2 Samsung Notes, 3 Samsung Internet beta, 0x81+ third parties. In Samsung
+  Internet both the event sequence and the version move at every page change
+  (seen: `42 03 1a 01 00` → `42 03 1d 01 03` → `42 03 1e 01 07`…).
+- Between two pages the item can be missing from one or two advertisements
+  (~2 s), so the app withdraws a suggestion only after 4 s without it, or
+  after 2 min without any context confirming it. Leaving the app removes the item
+  (seen on a Galaxy S26 Ultra: back on the Home screen, the suggestion goes away).
+- At a page change the old and the new announcement alternate for a while, 1.6 s in one log (version
+  13, 12, 13, 12…: advertisements still going around). For 10 s after a new announcement the app
+  ignores the ones that come before it. Versions start over after 15 (seen: 14, 15, 0, 1).
+- After a reconnection the device announces the page still open again. The app remembers the
+  announcement (sequence, app, version) of the last page opened from each device and does not offer
+  it again; only in memory, so it does after a restart of the Mac app. On a Galaxy S26 Ultra
+  the opened page did not come back after Bluetooth was turned off and on.
 - `GET_DATA`: command 1 request `[app code]` → response `[app code, result
-  (1 ok, 2 no data, 4 unknown app)] + UTF-8 data`. Samsung Notes answers JSON
-  (`sdoc_uuid`, cursor, page, zoom); Samsung Internet should answer the URL
-  (untested).
-- `DATA_RECEIVED`: command 2 event `[app code]` acknowledges.
+  (1 ok, 2 no data, 4 unknown app)] + UTF-8 data`. Verified on Galaxy S26 Ultra
+  (One UI 8): asked while the item is missing → `01 02`; unknown app `05` → `05 04`.
+  - Samsung Internet answers JSON, not a bare URL:
+    `{"handoffDataType":1,"handoffDataUrl":"https:\/\/…","handoffDataWebState":"…"}`,
+    where `handoffDataWebState` is itself JSON:
+    `{"web_state":{"current_url":…,"node_in_view":{"scrollY":0,"scroll_to_text":"<text in view>","is_image":false,"is_media":false,"media_url":"",…}}}`.
+    No page title. The reply takes ~60 ms over Bluetooth.
+  - Samsung Notes answers JSON (`sdoc_uuid`, cursor, page, zoom, `app_id`
+    `com.samsung.android.app.notes`). Ignored: there is no Notes app on macOS.
+- `DATA_RECEIVED`: command 2 event `[app code]` acknowledges. The device sends
+  no answer, and its context does not change.
+- What the app does: the suggestion appears in the menu bar menu as soon as the
+  item is announced. The menu asks `GET_DATA` only while the suggestion is on
+  screen (to show the domain); a click opens `handoffDataUrl` (only `http`/`https`)
+  with `NSWorkspace`, then sends `DATA_RECEIVED`. When the page changes, the previous domain stays
+  until the answer comes (2 s at most), and clicks are ignored meanwhile. Windows sends `GET_DATA` only on
+  the click.
 
 ### Phone media control
 

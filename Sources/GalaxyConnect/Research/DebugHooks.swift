@@ -21,6 +21,19 @@ extension AppModel {
         observe("storageStop") { model, _ in model.disconnectStorage() }
         observe("multiControl") { model, object in model.connectMultiControl(on: model.debugDevice(object)) }
         observe("multiControlStop") { model, _ in model.disconnectMultiControl() }
+        // Continue apps: like clicking the first suggestion in the menu (object "phone" or "tablet" picks the device).
+        observe("continueApp") { model, object in
+            let kind = object.flatMap(Device.Kind.init(rawValue:))
+            guard let suggestion = model.continueSuggestions.first(where: { kind == nil || $0.deviceKind == kind }) else {
+                Log.link.info("Continue apps: no suggestion")
+                return
+            }
+            // The hook works with the menu closed too, when nothing has asked for a new page yet.
+            Task {
+                await model.loadPage(for: suggestion)
+                if let current = model.continueSuggestions.first(where: { $0.id == suggestion.id }) { model.continueApp(current) }
+            }
+        }
         observe("hotspot") { model, _ in
             if let phone = model.devices.first(where: { $0.kind == .phone && $0.connected }) { model.connectToHotspot(on: phone) }
         }
@@ -88,7 +101,8 @@ extension AppModel {
             if let media = RemoteMedia.Kind(rawValue: type) { model.takeRemoteMedia(media, on: device) } else { model.cancelRemoteMedia() }
         }
         // Object "<kind>:<handler>:<command>:<kind 1|2|3>:<hex payload>", e.g. "phone:3:1:1:02"
-        // (Handoff GET_DATA for Samsung Notes). Both directions land in research-<kind>.log.
+        // (Handoff GET_DATA for Samsung Notes). Sent commands land in research-<kind>.log, and so do
+        // replies on handlers the app does not implement (`ResearchRecorder.unimplementedHandlers`).
         observe("rawCommand") { model, object in
             let parts = (object ?? "").split(separator: ":", omittingEmptySubsequences: false).map(String.init)
             guard parts.count == 5, let device = Device.Kind(rawValue: parts[0]), let handler = UInt64(parts[1]),

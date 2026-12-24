@@ -84,6 +84,27 @@ struct Device: Identifiable, Hashable {
     }
 }
 
+/// A web page open on a device that this Mac can continue (Handoff).
+struct ContinueSuggestion: Identifiable, Equatable {
+    let deviceID: String
+    var deviceName: String
+    var deviceKind: Device.Kind
+    var offer: OfferedPage
+    var opening = false
+
+    var id: String { deviceID }
+    var announcement: Handoff.Announcement { offer.announcement }
+    /// The page, once the device sent it for this announcement.
+    var page: URL? { offer.page }
+
+    var appName: String {
+        announcement.app == Handoff.App.samsungInternetBeta ? "Samsung Internet Beta" : "Samsung Internet"
+    }
+
+    /// The page's domain, once known; the previous page's while the device moves to another one.
+    var domain: String? { offer.domain }
+}
+
 /// One entry of the shared clipboard history: what was copied, on which device, and when.
 struct ClipItem: Identifiable {
     enum Content {
@@ -167,6 +188,14 @@ final class AppModel {
     var devices: [Device] = []
     /// Clipboard history across all devices, this Mac included. Newest first.
     private(set) var recentClips: [ClipItem] = []
+    /// Pages the devices offer to continue here, one per device at most.
+    private(set) var continueSuggestions: [ContinueSuggestion] = []
+    @ObservationIgnored private var openedPages = OpenedPages()
+    /// Devices with "Continua app" switched off (it is on by default).
+    private(set) var continueAppsOff: Set<String> = Set(UserDefaults.standard.stringArray(forKey: Prefs.continueAppsOff) ?? []) {
+        // Demo devices aren't real: saving them would replace the user's real choice.
+        didSet { if !isDemo { UserDefaults.standard.set(continueAppsOff.sorted(), forKey: Prefs.continueAppsOff) } }
+    }
     @ObservationIgnored private var seenChangeCount = NSPasteboard.general.changeCount
     var page: Page = .devices
     /// Link state of every phone and tablet; they are all connected at once.
@@ -941,6 +970,8 @@ final class AppModel {
         // Or the panel left open would open again by itself at the next sign-in.
         presentedDeviceID = nil
         recentClips = []
+        continueSuggestions = []
+        openedPages = OpenedPages()
         account = .signedOut
         applyPhoneMedia()
     }
@@ -955,6 +986,7 @@ final class AppModel {
         links = [:]
         devices = []
         recentClips = []
+        continueSuggestions = []
         phoneMediaDevices = []
         nowPlaying = [:]
         phoneMediaState = [:]
@@ -1006,6 +1038,7 @@ final class AppModel {
         connections.values.forEach { $0.stop() }
         connections = [:]
         links = [:]
+        continueSuggestions = []
         for device in devices { markConnected(device.id, false) }
         guard let profile, profile.accountFingerprint != nil else { return }
         Log.link.info("Profile: \(profile.peers.count, privacy: .public) peers, types \(profile.peers.map { $0.deviceType ?? "?" }.joined(separator: ","), privacy: .public), connecting to \(self.devices.count, privacy: .public) devices, fingerprint \(profile.accountFingerprint?.count ?? 0, privacy: .public) bytes, revision \(profile.revision, privacy: .public)")
@@ -1048,6 +1081,8 @@ final class AppModel {
             owner.adoptHandedOver(link)
         }
         connection.onHotspot = { [weak self] credentials in self?.joinHotspot(credentials, from: id) }
+        connection.continueAppsEnabled = !continueAppsOff.contains(id)
+        connection.onHandoff = { [weak self] announcement in self?.handoffChanged(announcement, from: id) }
         let source = device.name
         connection.onRemoteMedia = { [weak self] update in self?.handleRemoteMedia(update, from: id, source: source) }
         connection.onImage = { [weak self] data, name in
@@ -1136,6 +1171,119 @@ final class AppModel {
             }
         }
         return false
+    }
+
+    // MARK: Continue apps
+
+    func continueAppsEnabled(for device: Device) -> Bool { !continueAppsOff.contains(device.id) }
+
+    func setContinueApps(_ on: Bool, for device: Device) {
+        if on { continueAppsOff.remove(device.id) } else { continueAppsOff.insert(device.id) }
+        connections[device.id]?.continueAppsEnabled = on
+    }
+
+    /// A device started or stopped offering an app. Only browsers make sense on a Mac:
+    /// Samsung Notes and third-party apps are ignored, and so is a page already opened here,
+    /// which the device announces again after a reconnection.
+    private func handoffChanged(_ announcement: Handoff.Announcement?, from id: String) {
+        guard let announcement, Handoff.App.isBrowser(announcement.app),
+              !openedPages.contains(announcement, from: id),
+              let device = devices.first(where: { $0.id == id }) else {
+            continueSuggestions.removeAll { $0.deviceID == id }
+            return
+        }
+        guard let index = continueSuggestions.firstIndex(where: { $0.deviceID == id }) else {
+            continueSuggestions.append(ContinueSuggestion(deviceID: id, deviceName: device.name, deviceKind: device.kind,
+                                                          offer: OfferedPage(announcement: announcement)))
+            return
+        }
+        var suggestion = continueSuggestions[index]
+        suggestion.offer.announce(announcement)
+        suggestion.opening = false
+        continueSuggestions[index] = suggestion
+        guard suggestion.offer.isChanging else { return }
+        // The request itself may take longer to give up, and is not sent while the menu is closed.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(OfferedPage.previousLifetime))
+            self?.forgetPreviousPage(for: suggestion)
+        }
+    }
+
+    private func forgetPreviousPage(for suggestion: ContinueSuggestion) {
+        guard let index = continueSuggestions.firstIndex(where: { $0.deviceID == suggestion.deviceID }) else { return }
+        continueSuggestions[index].offer.forgetPrevious(for: suggestion.announcement)
+    }
+
+    /// Asks the device for the page of a suggestion on screen, so it can show its domain.
+    /// Nothing is fetched while the suggestion is not shown, and the device is told the
+    /// page was used (`DATA_RECEIVED`) only once it is opened.
+    func loadPage(for suggestion: ContinueSuggestion) async {
+        guard suggestion.page == nil else { return }
+        if case .failure = await page(for: suggestion) { forgetPreviousPage(for: suggestion) }
+    }
+
+    /// Opens the device's page in the default browser. `current` is the suggestion as shown when it was
+    /// clicked: if the device moved on just then, the page opened is still the one whose domain was on screen.
+    /// While the domain shown is the previous page's, the click does nothing: that page is gone from the
+    /// device, and the new one is not what was clicked.
+    func continueApp(_ current: ContinueSuggestion) {
+        guard let live = continueSuggestions.first(where: { $0.id == current.id }), !live.opening,
+              !current.offer.isChanging else { return }
+        setOpening(true, for: current)
+        Task { [weak self] in
+            guard let self else { return }
+            let page = await self.page(for: current)
+            self.setOpening(false, for: current)
+            switch page {
+            case .success(let url):
+                guard NSWorkspace.shared.open(url) else {
+                    Notifier.post(title: current.deviceName, body: String(localized: "Nessun browser ha aperto la pagina."))
+                    return
+                }
+                Log.link.info("Continue apps: opened a page from \(current.deviceKind.rawValue, privacy: .public)")
+                self.connections[current.deviceID]?.acknowledgeHandoff(app: current.announcement.app)
+                self.openedPages.opened(current.announcement, from: current.deviceID)
+                self.continueSuggestions.removeAll { $0.deviceID == current.deviceID && $0.announcement == current.announcement }
+            case .failure(let reason):
+                Notifier.post(title: current.deviceName, body: reason.message)
+                if reason.drop { self.continueSuggestions.removeAll { $0.deviceID == current.deviceID && $0.announcement == current.announcement } }
+            }
+        }
+    }
+
+    private struct PageFailure: Error {
+        let message: String
+        /// The device no longer has this page: forget the suggestion.
+        var drop = true
+    }
+
+    /// The suggestion's page: the one already fetched, else asked to the device now.
+    private func page(for suggestion: ContinueSuggestion) async -> Result<URL, PageFailure> {
+        if let page = suggestion.page { return .success(page) }
+        guard let connection = connections[suggestion.deviceID], links[suggestion.deviceID] == .connected else {
+            return .failure(PageFailure(message: String(localized: "Il dispositivo non è collegato.")))
+        }
+        let result = await connection.fetchHandoff(suggestion.announcement)
+        switch result {
+        case .ok(let data):
+            guard let url = Handoff.webPage(data) else {
+                return .failure(PageFailure(message: String(localized: "Questa pagina non si può aprire sul Mac.")))
+            }
+            // Remember it while the device still offers the same page.
+            if let index = continueSuggestions.firstIndex(where: { $0.deviceID == suggestion.deviceID }) {
+                continueSuggestions[index].offer.loaded(url, for: suggestion.announcement)
+            }
+            return .success(url)
+        case .noData, .unknownApp:
+            return .failure(PageFailure(message: String(localized: "La pagina non è più aperta sul dispositivo.")))
+        case .failed, nil:
+            return .failure(PageFailure(message: String(localized: "Il dispositivo non ha risposto. Sbloccalo e riprova."), drop: false))
+        }
+    }
+
+    private func setOpening(_ opening: Bool, for suggestion: ContinueSuggestion) {
+        guard let index = continueSuggestions.firstIndex(where: { $0.deviceID == suggestion.deviceID && $0.announcement == suggestion.announcement }) else { return }
+        continueSuggestions[index].opening = opening
     }
 
     // MARK: Clipboard history
@@ -1405,6 +1553,11 @@ final class AppModel {
         song.status = .playing
         nowPlaying["phone"] = song
         phoneMediaState["phone"] = .ready
+        continueSuggestions = [
+            ContinueSuggestion(deviceID: "phone", deviceName: devices[0].name, deviceKind: .phone,
+                               offer: OfferedPage(announcement: .init(sequence: 1, app: Handoff.App.samsungInternet, version: 1),
+                                                  page: URL(string: "https://en.wikipedia.org/wiki/Clair_de_lune_(Debussy)"))),
+        ]
         // A colourful stand-in screenshot: a black symbol would vanish on the dark theme.
         let demoImage = NSImage(size: NSSize(width: 160, height: 100), flipped: false) { rect in
             NSGradient(colors: [.systemIndigo, .systemPurple, .systemOrange])?.draw(in: rect, angle: 35)
@@ -1440,6 +1593,8 @@ enum Prefs {
     static let budsSwitch = "feature.buds.autoSwitch"
     static let budsDevice = "feature.buds.device"
     static let secondScreen = "feature.secondScreen"
+    /// Device ids with "Continua app" off; every other device has it on.
+    static let continueAppsOff = "feature.continueApps.off"
     /// Ids of the phones whose media this Mac shows and controls.
     static let phoneMedia = "feature.phoneMedia"
     static let openWindowAtLaunch = "general.openWindowAtLaunch"
@@ -1471,7 +1626,7 @@ enum Prefs {
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, callPauseMedia, callResumeMedia, files, multiControl, multiControlSides, multiControlShortcut,
-                                     budsSwitch, budsDevice, secondScreen, phoneMedia, openWindowAtLaunch, appearance,
+                                     budsSwitch, budsDevice, secondScreen, phoneMedia, continueAppsOff, openWindowAtLaunch, appearance,
                                      notifyConnections, notifyImages, notifyBattery, notifyMissedCalls,
                                      hideDockIcon, defaultDevice, find]
 
