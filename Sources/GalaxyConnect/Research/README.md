@@ -133,7 +133,7 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 
 Calls bring a number, rarely a name. Where can the phone's own contacts come from? Studied on
 24 December 2026. "Read in the source" is AOSP's branch `android16-release`; "tried" is a Galaxy S26 Ultra
-(One UI 9, Android 17) with macOS 27.3. A call with a name from these contacts was not tried yet.
+(One UI 9, Android 17) with macOS 27.3. Names show on real calls.
 
 | Route | On the phone | Verdict |
 |---|---|---|
