@@ -5,8 +5,10 @@
 	<key>com.apple.developer.system-extension.install</key><true/>
 	<key>com.apple.security.application-groups</key>
 	<array><string>__TEAM_ID__.io.github.mineraleyt.galaxyconnect</string></array>
-	<!-- Hardened runtime: the microphone for calls, the location for finding the hotspot's Wi-Fi. -->
+	<!-- Hardened runtime: the microphone for calls, the location for finding the hotspot's Wi-Fi,
+	     the contacts for callers' names. -->
 	<key>com.apple.security.device.audio-input</key><true/>
 	<key>com.apple.security.personal-information.location</key><true/>
+	<key>com.apple.security.personal-information.addressbook</key><true/>
 </dict>
 </plist>

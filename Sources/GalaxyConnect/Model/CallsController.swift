@@ -42,10 +42,8 @@ final class CallsController {
     /// A call that rang on this Mac, for the list on the Calls page.
     struct RecentCall: Identifiable {
         let id = UUID()
-        /// Name or number as the network gave it; empty when hidden.
-        let caller: String
-        /// Just the phone number (empty when hidden), for the Copy button.
-        var number = ""
+        /// As the network gave it. The user's own name for them is looked up when shown, so the list follows them.
+        let caller: CallerID
         let endedAt: Date
         /// How long it lasted when answered on this Mac; nil if it wasn't.
         let duration: TimeInterval?
@@ -75,6 +73,22 @@ final class CallsController {
     /// or from the alert (answered, or clicked to see the call).
     @ObservationIgnored var onShowCall: (() -> Void)?
 
+    /// Who the numbers belong to: the phone's contacts first, then the Mac's.
+    let phoneBook = PhoneBook()
+    let contacts = CallerContacts()
+
+    /// The caller with the name the user gave them, else as the network gave it.
+    func identify(_ caller: CallerID) -> CallerID {
+        ContactDirectory.identify(caller, in: phoneBook.directory, contacts.directory)
+    }
+
+    /// The contacts with this name and a number.
+    func search(_ name: String) -> [ContactDirectory.Match] {
+        ContactDirectory.search(name, in: phoneBook.directory, contacts.directory, limit: 8)
+    }
+
+    var hasContacts: Bool { !phoneBook.directory.isEmpty || !contacts.directory.isEmpty }
+
     @ObservationIgnored private let account: SamsungAccount
     @ObservationIgnored private let enrollment: CMCEnrollment
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -98,11 +112,16 @@ final class CallsController {
         shouldResume: { UserDefaults.standard.object(forKey: Prefs.callResumeMedia) as? Bool ?? true })
     /// The call whose notification is on screen, to take it away once it stops ringing.
     @ObservationIgnored private var notifiedCallID: String?
+    /// Who that notification names.
+    @ObservationIgnored private var notifiedCaller: CallerID?
 
     init(account: SamsungAccount, enrollment: CMCEnrollment) {
         self.account = account
         self.enrollment = enrollment
         isWanted = enrollment.switches[.calls]
+        contacts.onChange = { [weak self] in self?.updateAlert() }
+        phoneBook.onChange = { [weak self] in self?.updateAlert() }
+        phoneBook.isCalling = { [weak self] in self?.call != nil }
         Notifier.onCallAction = { [weak self] id, action in
             guard let self else { return }
             let ringing = self.call.map { $0.callID == id && $0.isRinging } ?? false
@@ -171,6 +190,7 @@ final class CallsController {
             return
         }
         if Alert.saved == .notification { Notifier.requestPermission() }
+        contacts.start()
         start()
     }
 
@@ -412,6 +432,7 @@ final class CallsController {
     private func show(_ call: IncomingCall) {
         setCall(call)
         if call.isRinging {
+            phoneBook.callRinging()
             note(String(localized: "Chiamata in arrivo."))
             alert(for: call)
         }
@@ -423,14 +444,14 @@ final class CallsController {
     private func notifyIfMissed(_ call: IncomingCall, reason: IncomingCall.EndReason) {
         guard call.connectedAt == nil, reason == .cancelled || reason == .unanswered,
               UserDefaults.standard.bool(forKey: Prefs.notifyMissedCalls) else { return }
-        let caller = call.caller.label
+        let caller = identify(call.caller).label
         Notifier.post(title: caller.isEmpty ? String(localized: "Chiamata non risposta") : String(localized: "Chiamata da \(caller)"),
                       body: String(localized: "Non hai risposto su questo Mac."))
     }
 
     private func remember(_ call: IncomingCall) {
         let now = Date.now
-        recentCalls.insert(RecentCall(caller: call.caller.label, number: call.caller.number, endedAt: now,
+        recentCalls.insert(RecentCall(caller: call.caller, endedAt: now,
                                       duration: call.connectedAt.map { now.timeIntervalSince($0) }), at: 0)
         if recentCalls.count > 10 { recentCalls.removeLast(recentCalls.count - 10) }
     }
@@ -444,15 +465,17 @@ final class CallsController {
     @ObservationIgnored private var isDemo = false
 
     /// Example state for screenshots only (GALAXY_CONNECT_DEMO=1); nothing is registered.
-    func loadDemo() {
+    func loadDemo(phone: Device?) {
         isDemo = true
         isWanted = true
+        phoneBook.loadDemo(phone: phone)
+        contacts.loadDemo()
         isOn = true
         readySince = .now.addingTimeInterval(-2 * 3600)
         recentCalls = [
-            // Made-up caller and fictional 555 numbers, neutral in every language.
-            RecentCall(caller: "Alex Morgan (+1 202 555 0143)", number: "+1 202 555 0143", endedAt: .now.addingTimeInterval(-25 * 60), duration: 192),
-            RecentCall(caller: "+1 202 555 0178", number: "+1 202 555 0178", endedAt: .now.addingTimeInterval(-3 * 3600), duration: nil),
+            // Fictional 555 numbers, neutral in every language; the first is in the demo contacts.
+            RecentCall(caller: CallerID(number: "+1 202 555 0143", name: ""), endedAt: .now.addingTimeInterval(-25 * 60), duration: 192),
+            RecentCall(caller: CallerID(number: "+1 202 555 0178", name: ""), endedAt: .now.addingTimeInterval(-3 * 3600), duration: nil),
         ]
     }
 
@@ -496,14 +519,37 @@ final class CallsController {
                     return
                 }
                 notifiedCallID = call.callID
-                Notifier.postIncomingCall(id: call.callID, name: call.caller.name, number: call.caller.number)
+                announce(identify(call.caller), id: call.callID)
             }
+        }
+    }
+
+    private func announce(_ caller: CallerID, id: String) {
+        notifiedCaller = caller
+        Notifier.postIncomingCall(id: id, name: caller.name, number: caller.number)
+    }
+
+    /// Contacts were read while a call rings: its pop-up or notification gets the name.
+    private func updateAlert() {
+        guard let call, call.isRinging else { return }
+        let caller = identify(call.caller)
+        if notifiedCallID == call.callID, caller != notifiedCaller { announce(caller, id: call.callID) }
+        popup.update(.init(name: caller.name, number: caller.number))
+        addPhoto(to: caller, for: call)
+    }
+
+    /// The picture in the Mac's Contacts joins the pop-up as soon as it is read: the call doesn't wait for it.
+    private func addPhoto(to caller: CallerID, for call: IncomingCall) {
+        Task {
+            guard let photo = await contacts.photo(for: caller.number), self.call === call, call.isRinging else { return }
+            popup.update(.init(name: caller.name, number: caller.number, photo: photo))
         }
     }
 
     /// The card with the caller and Accept / Decline.
     private func showPopup(for call: IncomingCall) {
-        popup.show(.init(name: call.caller.name, number: call.caller.number),
+        let caller = identify(call.caller)
+        popup.show(.init(name: caller.name, number: caller.number),
                    accept: { [weak self] in
                        // The window shows the call's controls (mute, hang up) and any answer error.
                        self?.onShowCall?()
@@ -511,16 +557,19 @@ final class CallsController {
                    },
                    decline: { [weak self] in self?.decline() },
                    open: { [weak self] in self?.onShowCall?() })
+        addPhoto(to: caller, for: call)
     }
 
     #if DEBUG
     /// Shows the pop-up with an example caller, without a call (debug hook `callPopup`).
-    /// Its buttons only close it.
-    func previewPopup(name: String, number: String) {
+    /// Its buttons only close it. `photo` is a picture's path.
+    func previewPopup(name: String, number: String, photo: String?) {
+        let caller = identify(CallerID(number: number, name: name))
         popup.show(.init(name: name, number: number),
                    accept: { [weak self] in self?.popup.dismiss() },
                    decline: { [weak self] in self?.popup.dismiss() },
                    open: { [weak self] in self?.popup.dismiss() })
+        popup.update(.init(name: caller.name, number: caller.number, photo: photo.flatMap(NSImage.init(contentsOfFile:))))
     }
     #endif
 

@@ -38,6 +38,16 @@ final class TextsController {
     /// Brings the main window forward on the Messages page (a notification was clicked).
     @ObservationIgnored var onShow: (() -> Void)?
 
+    /// The name the user gave a number, if any: the same contacts that name the callers.
+    @ObservationIgnored var contactName: (_ number: String) -> String? = { _ in nil }
+
+    /// Who a conversation is with, to show: the contact's name, else the number or the name the sender uses.
+    func title(for party: String) -> String {
+        // A sender with a name is never looked up: the digits in it are not a phone number.
+        guard PhoneNumber.normalized(party) != nil else { return party }
+        return contactName(party) ?? party
+    }
+
     @ObservationIgnored private let account: SamsungAccount
     @ObservationIgnored private let enrollment: CMCEnrollment
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -202,7 +212,7 @@ final class TextsController {
         guard Self.notifies else { return }
         for text in arrived {
             let party = inbox.conversation(for: text.party)
-            Notifier.postText(id: text.id, party: party, title: String(localized: "Messaggio da \(party)"),
+            Notifier.postText(id: text.id, party: party, title: String(localized: "Messaggio da \(title(for: party))"),
                               body: text.body.isEmpty && text.isMultimedia ? String(localized: "MMS: aprilo sul telefono") : text.body)
         }
     }

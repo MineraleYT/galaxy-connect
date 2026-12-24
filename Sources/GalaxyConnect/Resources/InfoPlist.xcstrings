@@ -17,6 +17,22 @@
         }
       }
     },
+    "NSContactsUsageDescription" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect usa i Contatti per mostrare il nome di chi chiama. I contatti restano sul Mac."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Galaxy Connect uses Contacts to show the name of who is calling. Your contacts stay on this Mac."
+          }
+        }
+      }
+    },
     "NSLocalNetworkUsageDescription" : {
       "localizations" : {
         "it" : {

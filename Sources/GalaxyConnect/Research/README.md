@@ -42,7 +42,7 @@ DistributedNotificationCenter.default().postNotificationName(
 | `storage`, `storageStop` | `phone`, `tablet` or none | Phone files in Finder |
 | `multiControl`, `multiControlStop` | `phone`, `tablet` or none | Multi Control |
 | `hotspot`, `hotspotStop` | – | Auto Hotspot: ask the first connected phone and join it; leave it |
-| `callPopup`, `callNotification` | `<name>\|<number>` or none | Shows the incoming call pop-up or notification with an example caller |
+| `callPopup`, `callNotification` | `<name>\|<number>` or none; the pop-up also takes `\|<picture's path>` | Shows the incoming call pop-up or notification with an example caller. The pop-up looks the number up in the contacts the app has read |
 | `phoneMedia` | `<kind>:on` or `<kind>:off` | The device panel's Media control switch |
 | `showDevice` | `phone`, `tablet` | Opens that device's panel in the main window |
 | `nowPlaying` | – | Prints what the phone media switch shows (track, status, position, errors) to stdout |
@@ -155,6 +155,92 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
   with `NSWorkspace`, then sends `DATA_RECEIVED`. When the page changes, the previous domain stays
   until the answer comes (2 s at most), and clicks are ignored meanwhile. Windows sends `GET_DATA` only on
   the click.
+
+### Caller names from the phone's contacts
+
+Calls bring a number, rarely a name. Where can the phone's own contacts come from? Studied on
+24 December 2026. "Read in the source" is AOSP's branch `android16-release`; "tried" is a Galaxy S26 Ultra
+(One UI 9, Android 17) with macOS 27.3. Names show on real calls.
+
+| Route | On the phone | Verdict |
+|---|---|---|
+| Bluetooth PBAP | allow access to contacts once | **implemented, works on the S26 Ultra** |
+| Samsung account and calling service (CMC) | – | no source of contacts found |
+| Own Android app (PR #229) | install an APK, one more permission | fallback |
+
+#### Tried on the phone
+
+- One UI offers PBAP on RFCOMM channel 19, shows AOSP's request (`BluetoothPermissionActivity`) and remembers
+  the yes: later connections go straight through.
+- CONNECT and a GET of `telecom/pb.vcf` with a maximum of 0 entries (count only) work, 5 to 7 s from start to end,
+  most of it bringing up the classic link.
+- The app reads all the contacts (over 300) and saves its encrypted copy. With the properties asked for, the copy is about 60 bytes
+  a contact.
+- **`performSDPQuery` never answers while only the BLE link is up.** `IOBluetoothDevice.isConnected()` is true
+  for the BLE link too, so macOS returns success, opens no classic link and never calls back. `openConnection` before it
+  does not help. `openL2CAPChannelAsync` does bring the classic link up, so the app opens SDP (PSM 1)
+  and asks by itself (`PhoneBookSearch`).
+- With the channels closed macOS drops the classic link in about 4 s. `closeConnection()` is not
+  needed, and `isConnected()` can't tell when it would be.
+- The continuity link stayed up in the three runs that closed their channels before quitting. It dropped once, for 2 s, during
+  runs of a test tool that quit right after closing its channel; the cause was not confirmed.
+
+#### Read in the source
+
+**PBAP, the phone's side** (`packages/modules/Bluetooth`, `com.android.bluetooth.pbap`).
+- The server listens on RFCOMM and on L2CAP, both "secure": the other side must be paired and the
+  link encrypted (`ObexServerSockets`). Its SDP record (service `0x112F`) carries the RFCOMM channel.
+- It does not look at the client's device class or SDP record. `checkOrGetPhonebookPermission` looks
+  only at the permission saved for that device: allowed, refused, or unknown.
+- *Unknown*: Settings shows a dialog if its Bluetooth page is open, else a notification. Without an answer
+  within 30 s the connection is refused and nothing is saved, so the next one asks again.
+- *Answered*: `BluetoothPermissionActivity` saves both yes and no. After a no the phone does not
+  ask again; a switch for contacts then appears in the device's Bluetooth settings
+  (`BluetoothDetailsProfilesController`). Unpairing clears it.
+- Refused, or not answered, looks the same to the client: OBEX CONNECT answers `0xD3`. The same code to a GET
+  means the phone was not unlocked since it started.
+- No OBEX password. CONNECT needs only the PBAP target UUID. A GET of `telecom/pb.vcf` (type
+  `x-bt/phonebook`) returns every contact with a number; entry 0 is the phone's own number.
+  The property selector drops what isn't asked for (photos, notes, addresses). Packets are 8 KB at most.
+
+**PBAP, the Mac's side.** macOS has no PBAP client API, only the service UUIDs. The public
+IOBluetooth has what a client needs: L2CAP and RFCOMM channels (the app already uses both) and
+`IOBluetoothOBEXSession`. We write OBEX ourselves: three kinds of packet, testable without Bluetooth.
+
+**Samsung account and CMC.** The incoming INVITE has the number in the From display name and a
+token as SIP user. The device enrollment has services for calls, messages and their logs, none for
+contacts. PR #182 read `MdecService` and found no store of contacts among its paths either
+(`msgstore`, `logstore`, `contentstore`). Samsung's
+[support page](https://www.samsung.com/in/support/mobile-devices/using-call-and-text-on-other-devices)
+tells tablet owners to sync contacts through their Samsung or Google account to see them there: the
+tablet uses its own contacts, not ones sent with the call. No endpoint was called to look for more.
+
+#### Hypotheses, still to check on a phone
+
+- Some thousands of contacts take seconds, not minutes.
+- Samsung Cloud syncs contacts for Samsung's own apps, but whether this Mac's sign-in could read them is
+  unknown. It would also hold only the contacts saved in the Samsung account.
+
+#### Prototype
+
+`GalaxyCore/PhoneBook.swift` (OBEX, vCard, encrypted copy), `Platform/PhoneBookReader.swift`
+(Bluetooth), `Model/PhoneBook.swift` (when to read).
+
+- Needs the phone paired with the Mac in System Settings > Bluetooth, as for Media control.
+- Off until the user turns it on. Read then, and again once a day when the phone is linked. Never during a call:
+  one that starts ringing stops the reading.
+- After a refusal the app deletes its copy and does not ask again by itself.
+- The copy has names and numbers only, in a file encrypted with AES-GCM; the key is in the Keychain.
+  Turning the switch off, signing out, resetting preferences or a different phone deletes both.
+- Order of names: phone, the Mac's Contacts if turned on, the call's own name, the number.
+
+#### The Android app as a fallback
+
+PR #229 plans a small app with its own encrypted channel to the Mac. With `READ_CONTACTS`, a normal
+runtime permission, it could send names and numbers and say when they change, without Bluetooth
+classic. But it has to be installed from outside the store, which One UI's Auto
+Blocker stops by default, and one more sensitive permission on an app that reads notifications is a lot to
+ask. Worth it only for those who install it anyway, or if PBAP fails on One UI.
 
 ### Texts on other devices (CMC message sync, NMS)
 

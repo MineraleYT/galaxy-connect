@@ -40,9 +40,7 @@ struct SettingsGroup<Content: View>: View {
         VStack(spacing: 0) {
             Group(subviews: content) { subviews in
                 ForEach(Array(subviews.enumerated()), id: \.element.id) { index, subview in
-                    if index > 0 {
-                        Rectangle().fill(Theme.borderSoft).frame(height: 1)
-                    }
+                    if index > 0 { Hairline() }
                     subview
                 }
             }
@@ -138,6 +136,8 @@ struct IconTile: View {
             .foregroundStyle(Theme.mutedForeground)
             .frame(width: 28, height: 28)
             .background(Theme.hover, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            // The title beside it says what it is; VoiceOver would read the symbol's own name.
+            .accessibilityHidden(true)
     }
 }
 

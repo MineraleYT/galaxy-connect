@@ -51,8 +51,8 @@ Control, or click it to open its panel with everything it can do.
     <td>Each device has a panel with its features.</td>
   </tr>
   <tr>
-    <td><img src="docs/images/clipboard.png" alt="Clipboard settings and the history of what was copied on each device"></td>
-    <td><img src="docs/images/calls.png" alt="Calls settings and the list of recent calls"></td>
+    <td><img src="docs/images/clipboard.png" alt="The history of what was copied on each device, with the settings behind a gear"></td>
+    <td><img src="docs/images/calls.png" alt="The current call and the list of recent calls, with the settings behind a gear"></td>
   </tr>
   <tr>
     <td>The clipboard history, from every device.</td>
@@ -107,6 +107,12 @@ key signed.
 - **Media control:** pair the phone with the Mac over Bluetooth, then turn on **Media
   control** in the phone's panel. Play/pause and track changes go through Multi Control and
   turn the phone's screen on.
+- **Callers' names:** pair the phone with the Mac over Bluetooth, turn on **Show names
+  from the phone's contacts** behind the gear on the Calls page, and allow access to contacts on
+  the phone. **Also use the Mac's
+  Contacts** fills in who isn't there. Messages show the same names and find contacts by name.
+  Numbers saved without a country code are taken as numbers of the Mac's region (System Settings >
+  General > Language & Region). New: tried on a Galaxy S26 Ultra only.
 - **Continue apps:** open a page in Samsung Internet; it shows up at the top of the menu bar
   menu. On by default, with a switch in each device's panel. The Mac asks the device for the
   page only while the menu is open, and opens it only when you click it. Samsung Notes and
@@ -124,6 +130,9 @@ key signed.
 - No feature asks you to turn off System Integrity Protection or injects code into other
   apps.
 - Your Samsung sign-in is kept in the macOS Keychain.
+- The phone's contacts are copied to the Mac only if you turn that on: names and numbers, in an
+  encrypted file, deleted when you turn it off or sign out. The Mac's Contacts are only read. Neither
+  is ever sent anywhere.
 - The app talks only to Samsung (sign-in and calls), to your own devices, and to GitHub to
   look for updates.
 - The link to your devices uses Samsung's own encryption, which has known weaknesses: on a
@@ -198,6 +207,7 @@ for screenshots and UI work. The screenshots above come from it.
 | `GALAXY_CONNECT_DEMO_SIZE` | `WxH` (for example `1100x720`) or `full` |
 | `GALAXY_CONNECT_DEMO_SIDEBAR` | `0` hides the sidebar, `1` shows it |
 | `GALAXY_CONNECT_DEMO_DOCKED` | `1`: the tablet is connected with Multi Control on |
+| `GALAXY_CONNECT_DEMO_OFF` | `1`: calls and messages are turned off |
 | `GALAXY_CONNECT_DEMO_TEXTS` | with `PAGE=texts`: `open` shows a conversation instead of the list |
 | `GALAXY_CONNECT_DEMO_SHEET` | with `DOCKED=1`: `phone` or `1` (the tablet) opens that device's panel |
 | `GALAXY_CONNECT_WALLPAPER` | a picture's path to use instead of the desktop's behind the Devices hub, or `none` for the plain gradient (the welcome screens have their own backdrop) |

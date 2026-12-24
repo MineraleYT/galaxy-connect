@@ -306,6 +306,10 @@ final class AppModel {
             self?.page = .texts
             NotificationCenter.default.post(name: .showMainWindow, object: nil)
         }
+        controller.contactName = { [weak self] number in
+            guard let name = self?.callsController.identify(CallerID(number: number, name: "")).name, !name.isEmpty else { return nil }
+            return name
+        }
         return controller
     }()
     @ObservationIgnored private let browser = SignInBrowser()
@@ -389,7 +393,11 @@ final class AppModel {
     /// The device chosen in General for features that don't name one (nil: automatic).
     var defaultDeviceID: String? = UserDefaults.standard.string(forKey: Prefs.defaultDevice).flatMap { $0.isEmpty ? nil : $0 } {
         // Not in demo mode: a demo device saved here would replace the user's real choice.
-        didSet { if !isDemo { UserDefaults.standard.set(defaultDeviceID ?? "", forKey: Prefs.defaultDevice) } }
+        didSet {
+            guard !isDemo else { return }
+            UserDefaults.standard.set(defaultDeviceID ?? "", forKey: Prefs.defaultDevice)
+            if profile != nil { applyPhoneBook() }
+        }
     }
 
     // MARK: Low battery
@@ -669,6 +677,12 @@ final class AppModel {
             mediaControllers[id] = controller
             controller.start()
         }
+    }
+
+    /// The phone whose contacts name the callers: the one chosen in General, else the first.
+    private func applyPhoneBook() {
+        let phones = devices.filter { $0.kind == .phone }
+        callsController.phoneBook.setPhone(phones.first { $0.id == defaultDeviceID } ?? phones.first)
     }
 
     /// Play/pause, next, previous (over Multi Control) and volume (over AVRCP when it is up).
@@ -1001,6 +1015,7 @@ final class AppModel {
         // (the lease it holds still carries its own tokens, so this works after the Keychain is cleared).
         // Texts too: they share that device, and their texts belong to the account.
         callsController.cancel()
+        callsController.phoneBook.signedOut()
         textsController.cancel()
         endSessions(keeping: [])
         connections.values.forEach { $0.stop() }
@@ -1079,6 +1094,7 @@ final class AppModel {
         }
         restartConnection()
         applyPhoneMedia()
+        applyPhoneBook()
     }
 
     private func restartConnection() {
@@ -1524,6 +1540,7 @@ final class AppModel {
         guard let index = devices.firstIndex(where: { $0.id == id }), devices[index].connected != connected else { return }
         devices[index].connected = connected
         if phoneMediaDevices.contains(id) { applyPhoneMedia() }
+        if devices[index].kind == .phone { applyPhoneBook() }
         if !connected { hotspotLinkLost(id) }
     }
 
@@ -1588,8 +1605,12 @@ final class AppModel {
             default: nil
             }
         }
-        callsController.loadDemo()
+        callsController.loadDemo(phone: devices.first)
         textsController.loadDemo()
+        if ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO_OFF"] == "1" {
+            callsController.cancel()
+            textsController.cancel()
+        }
         phoneMediaDevices = ["phone"]
         var song = NowPlaying()
         song.title = "Clair de lune"
@@ -1627,6 +1648,12 @@ enum Prefs {
     /// Whether calls and texts are on (`ServiceSwitches`).
     static let calls = "feature.calls"
     static let texts = "feature.texts"
+    /// Callers are shown with their name in the phone's contacts, copied to this Mac: the phone's id, or nothing when off.
+    static let callPhoneBook = "feature.calls.phoneBook"
+    /// The phone refused its contacts: not asked again until the user says so.
+    static let callPhoneBookRefused = "feature.calls.phoneBook.refused"
+    /// Names the phone doesn't have come from the Mac's Contacts.
+    static let callContacts = "feature.calls.contacts"
     static let find = "feature.find"
     /// How a call ringing here is announced: CallsController.Alert, the pop-up unless changed.
     static let callAlert = "feature.calls.alert"
@@ -1679,7 +1706,7 @@ enum Prefs {
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, texts, callAlert, callPauseMedia, callResumeMedia, files, multiControl, multiControlSides, multiControlShortcut,
                                      budsSwitch, budsDevice, secondScreen, phoneMedia, continueAppsOff, openWindowAtLaunch, appearance,
-                                     notifyConnections, notifyImages, notifyBattery, notifyMissedCalls, notifyTexts,
+                                     notifyConnections, notifyImages, notifyBattery, notifyMissedCalls, notifyTexts, callPhoneBook, callContacts,
                                      hideDockIcon, defaultDevice, find]
 
     static func reset() {
