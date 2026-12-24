@@ -103,4 +103,23 @@ import Testing
         let switchboard = directory([("A", ["0600000001"]), ("B", ["0600000001"]), ("C", ["0600000001"])])
         #expect(ContactDirectory.identify(number, in: switchboard) == number)
     }
+
+    @Test func searchesByName() {
+        let phone = directory([("Niccolò D'Amico", ["333 000 0001", "+39 333 000 0001", "06 0000 0001"]), ("Anna Prova", ["333 000 0002"]),
+                               ("Annalisa Prova", [""])])
+        let mac = directory([("Anna Mac", ["+39 333 000 0002"]), ("Bea Mac", ["+39 333 000 0003"])])
+        func search(_ text: String, limit: Int = 9) -> [String] {
+            ContactDirectory.search(text, in: phone, mac, limit: limit).map { "\($0.name): \($0.number)" }
+        }
+        let niccolo = ["Niccolò D'Amico: 333 000 0001", "Niccolò D'Amico: 06 0000 0001"]
+        #expect(search("nicco") == niccolo)
+        #expect(search(" AMICO  nic ") == niccolo)
+        #expect(search("nic", limit: 1) == [niccolo[0]])
+        // The phone's name wins for a number both have, and without a number there is nobody to write to.
+        #expect(search("ann") == ["Anna Prova: 333 000 0002"])
+        #expect(search("mac") == ["Anna Mac: +39 333 000 0002", "Bea Mac: +39 333 000 0003"])
+        #expect(search("colò").isEmpty)
+        #expect(search(" - ").isEmpty)
+        #expect(!phone.isEmpty && directory([]).isEmpty)
+    }
 }

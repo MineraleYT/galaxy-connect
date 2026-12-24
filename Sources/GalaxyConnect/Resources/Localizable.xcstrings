@@ -3731,6 +3731,16 @@
         }
       }
     },
+    "Nessun contatto con questo nome." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No contact with this name."
+          }
+        }
+      }
+    },
     "Nessun controllo recente." : {
       "localizations" : {
         "en" : {
@@ -3887,6 +3897,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Device name"
+          }
+        }
+      }
+    },
+    "Nome o numero di telefono" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name or phone number"
           }
         }
       }
@@ -4101,16 +4121,6 @@
         }
       }
     },
-    "Numero di telefono" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Phone number"
-          }
-        }
-      }
-    },
     "Numero sconosciuto" : {
       "localizations" : {
         "en" : {
@@ -4157,6 +4167,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pause"
+          }
+        }
+      }
+    },
+    "Per cercare per nome, attiva i nomi della rubrica nella pagina Chiamate." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To search by name, turn on names from the phone's contacts on the Calls page."
           }
         }
       }

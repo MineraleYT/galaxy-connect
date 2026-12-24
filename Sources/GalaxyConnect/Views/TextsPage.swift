@@ -91,26 +91,40 @@ private struct TextsStatusRow: View {
     }
 }
 
-/// Every conversation, newest first, and a field to write to a new number.
+/// Every conversation, newest first, and a field to write to a new number or to find a contact by name.
 private struct ConversationList: View {
     @Environment(AppModel.self) private var model
-    @State private var number = ""
+    @State private var query = ""
 
     var body: some View {
         let texts = model.textsController
+        let matches = matches
         SettingsSection(title: "Conversazioni") {
             SettingsGroup {
                 HStack(spacing: 10) {
-                    TextField("Numero di telefono", text: $number)
+                    TextField("Nome o numero di telefono", text: $query)
                         .textFieldStyle(.roundedBorder)
-                        .onSubmit(open)
-                    Button("Scrivi", action: open)
+                        .onSubmit { open(matches) }
+                    Button("Scrivi") { open(matches) }
                         .buttonStyle(OutlineButtonStyle())
-                        .disabled(PhoneNumber.normalized(number) == nil)
+                        .disabled(target(matches) == nil)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                if texts.inbox.conversations.isEmpty {
+                if isName {
+                    if matches.isEmpty {
+                        Text(model.callsController.hasContacts
+                             ? "Nessun contatto con questo nome."
+                             : "Per cercare per nome, attiva i nomi della rubrica nella pagina Chiamate.")
+                            .font(.rowDetail).foregroundStyle(Theme.mutedForeground)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14).padding(.vertical, 14)
+                    }
+                    ForEach(matches) { match in
+                        if match != matches.first { Rectangle().fill(Theme.borderSoft).frame(height: 1) }
+                        ContactRow(match: match) { open(match.number) }
+                    }
+                } else if texts.inbox.conversations.isEmpty {
                     Text("Nessun messaggio nelle ultime due settimane.")
                         .font(.rowDetail).foregroundStyle(Theme.mutedForeground)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -129,10 +143,63 @@ private struct ConversationList: View {
         }
     }
 
-    private func open() {
+    /// A name is being typed: its contacts take the place of the conversations.
+    private var isName: Bool { PhoneNumber.normalized(query) == nil && query.contains(where: \.isLetter) }
+
+    private var matches: [ContactDirectory.Match] {
+        guard isName else { return [] }
+        return model.callsController.search(query).filter { PhoneNumber.normalized($0.number) != nil }
+    }
+
+    /// The number typed, or the only one found: among several the user picks.
+    private func target(_ matches: [ContactDirectory.Match]) -> String? {
+        PhoneNumber.normalized(query) ?? (matches.count == 1 ? matches[0].number : nil)
+    }
+
+    private func open(_ matches: [ContactDirectory.Match]) {
+        if let number = target(matches) { open(number) }
+    }
+
+    private func open(_ number: String) {
         guard let normalized = PhoneNumber.normalized(number) else { return }
         model.textsController.open(normalized)
-        number = ""
+        query = ""
+    }
+}
+
+/// A contact found by name: one row for each of its numbers.
+private struct ContactRow: View {
+    let match: ContactDirectory.Match
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 14) {
+                IconTile(systemName: "person")
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: match.name)
+                        .font(.rowTitle)
+                        .foregroundStyle(Theme.foreground)
+                        .lineLimit(1)
+                    Text(verbatim: match.number)
+                        .font(.rowDetail)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.faint)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(minHeight: 52)
+            .background(hovering ? Theme.hover : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 

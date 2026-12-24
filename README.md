@@ -99,7 +99,7 @@ key signed.
   turn the phone's screen on.
 - **Callers' names:** pair the phone with the Mac over Bluetooth, turn on **Calls > Show names from the
   phone's contacts** and allow access to contacts on the phone. **Also use the Mac's Contacts** fills
-  in who isn't there. Numbers saved without a country code are taken as numbers of the Mac's region
+  in who isn't there. Messages show the same names and find contacts by name. Numbers saved without a country code are taken as numbers of the Mac's region
   (System Settings > General > Language & Region). New: tried on a Galaxy S26 Ultra only.
 - **Second screen:** connect the tablet with a USB cable; the switch in its panel becomes
   available. No `adb` or USB debugging needed. If Samsung's USB channel doesn't open, the app

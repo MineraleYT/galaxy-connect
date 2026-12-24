@@ -81,6 +81,13 @@ final class CallsController {
         ContactDirectory.identify(caller, in: phoneBook.directory, contacts.directory)
     }
 
+    /// The contacts with this name and a number.
+    func search(_ name: String) -> [ContactDirectory.Match] {
+        ContactDirectory.search(name, in: phoneBook.directory, contacts.directory, limit: 8)
+    }
+
+    var hasContacts: Bool { !phoneBook.directory.isEmpty || !contacts.directory.isEmpty }
+
     @ObservationIgnored private let account: SamsungAccount
     @ObservationIgnored private let enrollment: CMCEnrollment
     @ObservationIgnored private var task: Task<Void, Never>?

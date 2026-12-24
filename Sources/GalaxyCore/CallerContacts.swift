@@ -132,8 +132,27 @@ public struct ContactDirectory: Sendable {
         var name: String
     }
 
+    /// A number found by its contact's name.
+    public struct Match: Equatable, Sendable, Identifiable {
+        public var name: String
+        /// As the address book has it.
+        public var number: String
+        public var id: String { name + "\n" + number }
+    }
+
+    private struct Entry: Sendable {
+        var name: String
+        /// The name's words, as `words(of:)` gives them.
+        var words: [String]
+        var numbers: [String]
+    }
+
     private let format: PhoneNumberFormat
     private var people: [String: [Person]] = [:]
+    /// Everyone with a name and a number, by name.
+    private var entries: [Entry] = []
+
+    public var isEmpty: Bool { entries.isEmpty }
 
     public init(_ contacts: [Contact] = [], region: String? = nil) {
         format = PhoneNumberFormat(region: region)
@@ -141,7 +160,37 @@ public struct ContactDirectory: Sendable {
             let person = Person(id: contact.id, name: String(contact.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64)))
             guard !person.name.isEmpty else { continue }
             for key in Set(contact.numbers.flatMap(format.keys(for:))) { people[key, default: []].append(person) }
+            let numbers = contact.numbers.filter { !format.keys(for: $0).isEmpty }
+            if !numbers.isEmpty { entries.append(Entry(name: person.name, words: Self.words(of: person.name), numbers: numbers)) }
         }
+        entries.sort { ($0.words.joined(separator: " "), $0.name) < ($1.words.joined(separator: " "), $1.name) }
+    }
+
+    /// Lowercase and without accents, split at anything that isn't a letter or a digit.
+    private static func words(of text: String) -> [String] {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+
+    /// The numbers of the people whose name has, for every word of `text`, a word that starts with it. A number shows
+    /// once, from the first of `directories` where it is found.
+    public static func search(_ text: String, in directories: ContactDirectory..., limit: Int) -> [Match] {
+        let wanted = words(of: text)
+        guard !wanted.isEmpty else { return [] }
+        var found: [Match] = []
+        var seen: Set<String> = []
+        for directory in directories {
+            for entry in directory.entries where wanted.allSatisfy({ start in entry.words.contains { $0.hasPrefix(start) } }) {
+                for number in entry.numbers {
+                    let keys = directory.format.keys(for: number)
+                    guard seen.isDisjoint(with: keys) else { continue }
+                    seen.formUnion(keys)
+                    found.append(Match(name: entry.name, number: number))
+                    if found.count == limit { return found }
+                }
+            }
+        }
+        return found
     }
 
     /// The caller with the name the user gave them, from the first of `directories` that has one: it wins over
