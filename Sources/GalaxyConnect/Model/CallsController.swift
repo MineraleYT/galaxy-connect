@@ -1,13 +1,13 @@
 import AppKit
 import CoreWLAN
-import Network
 import GalaxyCore
 
-/// Calls on this Mac. Nothing happens without an explicit click: calls are turned on from the Calls page,
-/// a call is answered only with the Answer button, and this Mac never dials.
+/// Calls on this Mac. Nothing happens without an explicit click: calls are turned on from the Calls page
+/// (and then stay on across launches, until turned off), a call is answered only with the Answer button, and this Mac never dials.
 /// - On: registers this Mac as a calling device and stays registered. Incoming calls ring here too.
 /// - Check: registers for a few seconds, reports what Samsung grants, then cleans up.
-/// Turning calls off (or stopping the check) hangs up, unregisters and removes this Mac from the line.
+/// Turning calls off (or stopping the check) hangs up, unregisters and takes calls off this Mac's device on the
+/// line (`CMCEnrollment`), which removes the device unless texts still use it.
 @MainActor @Observable
 final class CallsController {
     enum Phase: Equatable {
@@ -18,6 +18,8 @@ final class CallsController {
     }
 
     private(set) var phase: Phase = .idle
+    /// The switch, as the user left it. It stays on through errors and while there is no network.
+    private(set) var isWanted: Bool
     /// True while calls are on (registered and waiting for calls).
     private(set) var isOn = false
     /// Short progress and result lines. Statuses and counts only: never tokens, numbers or URIs.
@@ -74,7 +76,7 @@ final class CallsController {
     @ObservationIgnored var onShowCall: (() -> Void)?
 
     @ObservationIgnored private let account: SamsungAccount
-    @ObservationIgnored private let journal: FileCallingJournal
+    @ObservationIgnored private let enrollment: CMCEnrollment
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Cleanup of a leftover enrollment, started when the Calls page opens.
     @ObservationIgnored private var recovery: Task<Void, Never>?
@@ -97,10 +99,10 @@ final class CallsController {
     /// The call whose notification is on screen, to take it away once it stops ringing.
     @ObservationIgnored private var notifiedCallID: String?
 
-    init(account: SamsungAccount) {
+    init(account: SamsungAccount, enrollment: CMCEnrollment) {
         self.account = account
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        journal = FileCallingJournal(url: support.appendingPathComponent("Galaxy Connect/cmc-pending-cleanup.json"))
+        self.enrollment = enrollment
+        isWanted = enrollment.switches[.calls]
         Notifier.onCallAction = { [weak self] id, action in
             guard let self else { return }
             let ringing = self.call.map { $0.callID == id && $0.isRinging } ?? false
@@ -123,13 +125,12 @@ final class CallsController {
     /// Removes an enrollment left by a run that was interrupted. Does nothing without a journal entry.
     /// Runs in the background without touching `phase`: calls are off, and the switch must show that.
     func recoverLeftover() {
-        guard !isDemo, !isRunning, recovery == nil, (try? journal.load()) != nil else { return }
+        guard !isDemo, !isWanted, !isRunning, recovery == nil, enrollment.hasLeftover else { return }
         recovery = Task {
             defer { recovery = nil }
             note(String(localized: "Rimuovo una registrazione rimasta da un'esecuzione precedente…"))
             do {
-                try await account.recoverCallingLease(journal: journal)
-                note(String(localized: "Registrazione rimossa."))
+                if try await enrollment.recoverLeftover() { note(String(localized: "Registrazione rimossa.")) }
             } catch {
                 Log.calls.error("Leftover cleanup failed: \(LoggableError.describe(error), privacy: .public)")
                 // Turned on meanwhile: that run removes the leftover itself and reports its own outcome.
@@ -138,17 +139,32 @@ final class CallsController {
         }
     }
 
-    /// Turns calls off, or stops a running check. Hangs up and cleans up.
+    /// Turns calls off for good: the user did, signed out or reset the preferences. Hangs up and cleans up.
     func cancel() {
+        setWanted(false)
         guard !isDemo else {
             isOn = false
             readySince = nil
             return
         }
-        task?.cancel()
+        isOn = false
+        readySince = nil
+        if isRunning { task?.cancel() } else { phase = .idle }
+    }
+
+    private func setWanted(_ on: Bool) {
+        isWanted = on
+        enrollment.switches[.calls] = on
+    }
+
+    /// At launch: on again if they were. Asks for no permission, nobody clicked.
+    func resume() {
+        guard !isDemo, isWanted else { return }
+        start()
     }
 
     func turnOn() {
+        setWanted(true)
         guard !isDemo else {
             isOn = true
             readySince = .now
@@ -197,6 +213,7 @@ final class CallsController {
     // MARK: Registration
 
     private func start() {
+        // Still turning off: `start` runs again at the end of that.
         guard !isRunning else { return }
         phase = .running
         isOn = true
@@ -207,24 +224,31 @@ final class CallsController {
         readySince = nil
         reconnecting = false
         callError = nil
-        let pendingRecovery = recovery
         task = Task {
-            var context: CallingAccountContext?
             var failure: Error?
-            // Let a leftover cleanup finish first, so it cannot remove the enrollment made below.
-            await pendingRecovery?.value
+            let pacer = ReconnectPacer()
+            let network = watchNetwork { [weak self] in
+                Log.calls.info("Network available or changed")
+                pacer.networkReturned()
+                self?.dropStaleConnection()
+            }
+            defer { network.cancel() }
+            // CMCEnrollment runs changes in order: a leftover cleanup queued before finishes first,
+            // so it cannot remove the enrollment made here.
             do {
-                let ctx = try await account.acquireCallingLease(journal: journal) { [weak self] text in
+                let ctx = try await enrollment.connect(.calls, pacer: pacer, onRetry: { [weak self] error in
+                    Log.calls.error("Enrollment failed, trying again: \(LoggableError.describe(error), privacy: .public)")
+                    self?.note(String(localized: "Connessione non riuscita: \(LoggableError.describe(error))"))
+                }) { [weak self] text in
                     Task { @MainActor in self?.note(text) }
                 }
-                context = ctx
                 note(String(localized: "Autorizzazione Samsung ottenuta. Linea trovata, \(ctx.servers.count) server."))
-                try await register(ctx)
+                try await register(ctx, pacer: pacer)
             } catch {
                 failure = error
             }
             // The task may have been cancelled to stop it: cleanup must run in a context that is not.
-            await Task { @MainActor in await self.cleanUp(context) }.value
+            await Task { @MainActor in await self.cleanUp() }.value
             isOn = false
             readySince = nil
             reconnecting = false
@@ -232,7 +256,10 @@ final class CallsController {
             setCall(nil)
             mediaHold.abandon()
             endMedia()
-            if let failure, !(failure is CancellationError) {
+            if Task.isCancelled {
+                phase = .idle
+                if isWanted { start() } // turned on again meanwhile
+            } else if let failure, !(failure is CancellationError) {
                 Log.calls.error("Registration failed: \(LoggableError.describe(failure), privacy: .public)")
                 phase = .failed(String(describing: failure))
             } else {
@@ -241,14 +268,18 @@ final class CallsController {
         }
     }
 
-    private func register(_ context: CallingAccountContext) async throws {
-        let account = self.account
+    private func register(_ context: CallingAccountContext, pacer: ReconnectPacer) async throws {
+        let account = self.account, enrollment = self.enrollment
         let registrar = SIPRegistrar(context: context, wlanNodeID: Self.wifiNodeID(), connector: { [weak self] server in
                                          let transport = try await SIPTLSTransport.connect(server)
                                          await self?.opened(transport)
                                          return transport
                                      },
-                                     contextProvider: { try await account.callingContext() })
+                                     contextProvider: {
+                                         let fresh = try await account.callingContext()
+                                         await enrollment.adopt(fresh) // turning calls off later needs a valid token
+                                         return fresh
+                                     })
         registrar.onClosed = { [weak self] error in
             Task { @MainActor in
                 self?.connectionLost = true
@@ -265,11 +296,16 @@ final class CallsController {
             self.activity = Self.describe(registrar)
         }
         registrar.onIncomingCall = { [weak self, weak registrar] call in self?.incoming(call, next: { registrar?.nextRingingCall }) }
-        let pacer = ReconnectPacer()
-        let network = watchNetwork(pacer)
-        defer { network.cancel() }
         do {
-            try await registrar.connectAndRegister { [weak self] text in self?.note(text) }
+            do {
+                try await registrar.connectAndRegister { [weak self] text in self?.note(text) }
+            } catch {
+                try Task.checkCancellation()
+                if ServiceFailure.isPermanentRegistration(error) { throw error }
+                Log.calls.error("First registration failed, trying again: \(LoggableError.describe(error), privacy: .public)")
+                try await reconnect(registrar, pacer: pacer, isFirst: true)
+            }
+            try Task.checkCancellation()
             note(String(localized: "Registrazione SIP riuscita (scadenza \(registrar.expires) s, GRUU: \(registrar.publicGruu != nil ? "sì" : "no"))."))
             note(String(localized: "Pronto: le chiamate in arrivo squillano anche su questo Mac."))
             readySince = .now
@@ -310,25 +346,6 @@ final class CallsController {
 
     private func opened(_ transport: SIPTLSTransport) { self.transport = transport }
 
-    /// Reports to `pacer` each time the Mac gets a network, or moves to another one.
-    private func watchNetwork(_ pacer: ReconnectPacer) -> NWPathMonitor {
-        let monitor = NWPathMonitor()
-        var last: String??
-        monitor.pathUpdateHandler = { [weak self] path in
-            let network = path.status == .satisfied ? "\(path.availableInterfaces.map(\.name)) \(path.gateways)" : nil
-            MainActor.assumeIsolated {
-                defer { last = .some(network) }
-                // The first report is the network calls were turned on with.
-                guard let last, network != nil, network != last else { return }
-                Log.calls.info("Network available or changed")
-                pacer.networkReturned()
-                self?.dropStaleConnection()
-            }
-        }
-        monitor.start(queue: .main)
-        return monitor
-    }
-
     /// A connection left on the network the Mac moved from is given up soon. Not during a call, which ends
     /// with the connection and may still recover if that network comes back.
     private func dropStaleConnection() {
@@ -341,22 +358,24 @@ final class CallsController {
 
     /// Registers again after a lost connection, waiting longer after each failed attempt until the network
     /// comes back. Returns once registered or when calls are turned off. A token the server still refuses
-    /// after a refresh ends calls with that error: retrying it would never work.
-    private func reconnect(_ registrar: SIPRegistrar, pacer: ReconnectPacer) async throws {
+    /// after a refresh ends calls with that error: retrying it would never work. So does any refusal of the
+    /// first registration.
+    private func reconnect(_ registrar: SIPRegistrar, pacer: ReconnectPacer, isFirst: Bool = false) async throws {
         while !Task.isCancelled {
             await pacer.wait { note(String(localized: "Nuovo tentativo di connessione tra \(Int($0)) s…")) }
             guard !Task.isCancelled else { return }
             connectionLost = false
             do {
                 try await registrar.reconnect { [weak self] text in self?.note(text) }
-                note(String(localized: "Di nuovo connesso: le chiamate in arrivo squillano anche su questo Mac."))
+                if !isFirst { note(String(localized: "Di nuovo connesso: le chiamate in arrivo squillano anche su questo Mac.")) }
                 readySince = .now
                 return
             } catch SIPRegistrar.RegistrarError.tokenRejected {
                 throw SIPRegistrar.RegistrarError.tokenRejected
             } catch {
+                if isFirst, ServiceFailure.isPermanentRegistration(error) { throw error }
                 Log.calls.error("Reconnect failed: \(LoggableError.describe(error), privacy: .public)")
-                note(String(localized: "Connessione non riuscita: \(String(describing: error))"))
+                note(String(localized: "Connessione non riuscita: \(LoggableError.describe(error))"))
             }
         }
     }
@@ -427,6 +446,7 @@ final class CallsController {
     /// Example state for screenshots only (GALAXY_CONNECT_DEMO=1); nothing is registered.
     func loadDemo() {
         isDemo = true
+        isWanted = true
         isOn = true
         readySince = .now.addingTimeInterval(-2 * 3600)
         recentCalls = [
@@ -592,18 +612,23 @@ final class CallsController {
         note(String(localized: "Ricevuto dal server: \(received.isEmpty ? "niente" : received)."))
     }
 
-    private func cleanUp(_ context: CallingAccountContext?) async {
-        guard let context else { return }
-        note(String(localized: "Rimuovo solo questo Mac dai dispositivi per le chiamate…"))
+    private func cleanUp() async {
+        guard enrollment.services.contains(.calls) else { return }
+        let keepsDevice = enrollment.services.count > 1
+        note(keepsDevice ? String(localized: "Tolgo le chiamate dalla registrazione di questo Mac (resta per i messaggi)…")
+                         : String(localized: "Rimuovo solo questo Mac dai dispositivi per le chiamate…"))
         do {
-            try await account.releaseCallingLease(context, journal: journal)
-            note(String(localized: "Fatto: nessun dispositivo è stato lasciato sul tuo account."))
+            try await enrollment.disable(.calls)
+            note(keepsDevice ? String(localized: "Fatto: le chiamate non arrivano più su questo Mac.")
+                             : String(localized: "Fatto: nessun dispositivo è stato lasciato sul tuo account."))
         } catch {
-            note(String(localized: "Non sono riuscito a confermare la rimozione. Il Mac ritenterà alla prossima apertura."))
+            note(String(localized: "Non sono riuscito a confermare la rimozione. Il Mac riprova tra poco e alla prossima apertura."))
             Log.calls.error("Lease release failed: \(LoggableError.describe(error), privacy: .public)")
         }
     }
 
+    /// `text` goes to the log as public: errors in it pass through `LoggableError`, or a failed request
+    /// would write its whole address there, with the account's sign-in name.
     private func note(_ text: String) {
         lines.append(text)
         // Calls can stay on for days, and offline every reconnect attempt adds a few lines.

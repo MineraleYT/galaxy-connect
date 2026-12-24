@@ -235,6 +235,7 @@ struct GeneralPage: View {
                 model.multiControlShortcut = nil
                 model.defaultDeviceID = nil
                 model.findEnabled = false
+                model.turnOffCallsAndTexts()
                 model.budsAutoSwitch = false
                 model.budsID = nil
                 for device in model.devices where model.phoneMediaOn(device) { model.setPhoneMedia(false, for: device) }
@@ -548,7 +549,7 @@ struct CallsPage: View {
                                 ProgressView().controlSize(.small)
                             }
                             Toggle("Ricevi le chiamate su questo Mac", isOn: Binding(
-                                get: { calls.isOn || calls.isRunning },
+                                get: { calls.isWanted },
                                 set: { $0 ? calls.turnOn() : calls.cancel() }
                             ))
                             .labelsHidden()

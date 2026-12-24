@@ -8,6 +8,11 @@ enum Notifier {
     /// Called with the call's ID when an incoming call notification is clicked or one of its buttons is.
     @MainActor static var onCallAction: ((String, CallAction) -> Void)?
 
+    /// Called with the number when the notification for a text is clicked.
+    @MainActor static var onTextOpened: ((String) -> Void)?
+
+    private static let textPartyKey = "textParty"
+    private static let textThread = "texts"
     private static let callCategory = "incoming-call"
     private static let callIDKey = "callID"
     private static let acceptAction = "accept"
@@ -46,6 +51,25 @@ enum Notifier {
         UNUserNotificationCenter.current().add(request)
     }
 
+    /// The notification for a text that arrived; a click on it opens the conversation with `party`.
+    static func postText(id: String, party: String, title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.threadIdentifier = textThread
+        content.userInfo = [textPartyKey: party]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "text-\(id)", content: content, trigger: nil))
+    }
+
+    /// Takes away every notification for a text: texts were turned off, or the account signed out.
+    static func removeTexts() {
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { delivered in
+            let ids = delivered.map(\.request).filter { $0.content.threadIdentifier == textThread }.map(\.identifier)
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
+        }
+    }
+
     /// The notification for a call ringing on this Mac, with Accept and Decline. Silent: the app rings itself.
     static func postIncomingCall(id: String, name: String, number: String) {
         let content = UNMutableNotificationContent()
@@ -80,6 +104,13 @@ enum Notifier {
                                     withCompletionHandler completionHandler: @escaping () -> Void) {
             defer { completionHandler() }
             let content = response.notification.request.content
+            if let party = content.userInfo[Notifier.textPartyKey] as? String {
+                guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { Notifier.onTextOpened?(party) }
+                }
+                return
+            }
             guard content.categoryIdentifier == Notifier.callCategory, let id = content.userInfo[Notifier.callIDKey] as? String else { return }
             let action: CallAction
             switch response.actionIdentifier {

@@ -21,18 +21,44 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
     var requests: [URLRequest] = []
     var entitlementHost = "es-eu.samsungmdec.com"
     var enrolled: [String] = []
+    /// The services each enrolled device declares, from its last POST or PUT.
+    var services: [String: [String]] = [:]
     var rejectEnrollment = false
+    /// Runs while Samsung enrolls a device.
+    var onEnrollment: (@Sendable () async -> Void)?
+    /// The Mac has no network.
+    var offline = false
+    /// Answers with this status, or with no answer at all, whatever `method` asks of the devices.
+    var failing: (method: String, status: Int?)?
+    /// Each sign-in gives a token of its own, and these ones are no longer good.
+    var numbersTokens = false
+    var tokens = 0
+    var expiredTokens: Set<String> = []
+    /// Answers for the message store, by request.
+    var store: (@Sendable (URLRequest) -> (Int, Any))?
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let url = request.url!
         let route = (request.httpMethod ?? "GET") + " " + url.host! + url.path
         lock.withLock { log.append(route); requests.append(request) }
+        if lock.withLock({ offline }) { throw URLError(.notConnectedToInternet) }
+        let failure = url.path.contains("/devices") ? lock.withLock { failing } : nil
+        if let failure, failure.method == request.httpMethod {
+            guard let status = failure.status else {
+                _ = respond(route, request) // done by Samsung, but the answer is lost
+                throw URLError(.timedOut)
+            }
+            return (Data("{}".utf8), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        if request.httpMethod == "POST", url.path.hasSuffix("/devices") { await onEnrollment?() }
         let (status, object) = respond(route, request)
         return (try JSONSerialization.data(withJSONObject: object),
                 HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
     }
 
     func respond(_ route: String, _ request: URLRequest) -> (Int, Any) {
+        if let token = request.value(forHTTPHeaderField: "Access-Token"), expiredTokens.contains(token) { return (401, [:]) }
+        if request.url!.host == "nms.samsungmdec.com", let store { return store(request) }
         switch route {
         case "GET eu-auth2.samsungosp.com/auth/oauth2/v2/authorize":
             let query = request.url!.query!
@@ -41,7 +67,8 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
             return (200, ["code": "PHONECODE"])
         case "POST eu-auth2.samsungosp.com/auth/oauth2/token":
             #expect(String(decoding: request.httpBody!, as: UTF8.self).contains("code=PHONECODE"))
-            return (200, ["access_token": "PHONE", "expires_in": 3600])
+            let count = lock.withLock { tokens += 1; return tokens }
+            return (200, ["access_token": numbersTokens ? "PHONE\(count)" : "PHONE", "expires_in": 3600])
         case "GET acs.samsungmdec.com/1.0/users/user1/localacsaddress":
             return (200, ["local_acs_address": "acs-eu.samsungmdec.com"])
         case "GET acs-eu.samsungmdec.com/1.0/defaultentitlementserveraddress":
@@ -50,15 +77,25 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
             return (200, ["line": [["line_id": "LINE1", "device": phoneDevices()]]])
         case "GET acs-eu.samsungmdec.com/1.0/users/user1/lines/LINE1/deviceconfiguration":
             #expect(request.value(forHTTPHeaderField: "Auth-Device-Id") == "PRIMARY")
-            return (200, ["configurations": ["pcscf_address_list": ["ims1.example.invalid:5061", "ims2.example.invalid:5061"]]])
+            return (200, ["configurations": ["pcscf_address_list": ["ims1.example.invalid:5061", "ims2.example.invalid:5061"],
+                                            "nms_address": "nms.samsungmdec.com"]])
         case "POST \(entitlementHost)/1.0/users/user1/lines/LINE1/devices":
             if rejectEnrollment { return (200, ["response": ["result": false]]) }
             let body = try! JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
             let id = body["device_id"] as! String
             #expect(id.hasPrefix("pc_") && body["device_type"] as? String == "PC")
-            lock.withLock { enrolled.append(id) }
+            lock.withLock { enrolled.append(id); services[id] = body["active_services"] as? [String] }
             return (200, ["response": ["result": true]])
         default:
+            if route.hasPrefix("PUT \(entitlementHost)/1.0/users/user1/lines/LINE1/devices/pc_") {
+                let id = String(route.split(separator: "/").last!)
+                #expect(request.value(forHTTPHeaderField: "Auth-Device-Id") == id)
+                let body = try! JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+                #expect(body["device_id"] as? String == id)
+                guard lock.withLock({ enrolled.contains(id) }) else { return (404, [:]) }
+                lock.withLock { services[id] = body["active_services"] as? [String] }
+                return (200, ["response": ["result": true]])
+            }
             if route.hasPrefix("DELETE \(entitlementHost)/1.0/users/user1/lines/LINE1/devices/pc_") {
                 let id = String(route.split(separator: "/").last!)
                 #expect(request.value(forHTTPHeaderField: "Auth-Device-Id") == id)
@@ -71,9 +108,13 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
         }
     }
 
+    /// Lists this id as enrolled even when it isn't (a stale device list).
+    var respondEnrolledAnyway: String?
+
     func phoneDevices() -> [[String: Any]] {
-        [["device_id": "PRIMARY", "device_type": "Phone"], ["device_id": "BOOK", "device_type": "PC"]]
-            + lock.withLock { enrolled }.map { ["device_id": $0, "device_type": "PC"] }
+        let ids = lock.withLock { enrolled + (respondEnrolledAnyway.map { enrolled.contains($0) ? [] : [$0] } ?? []) }
+        return [["device_id": "PRIMARY", "device_type": "Phone"], ["device_id": "BOOK", "device_type": "PC"]]
+            + ids.map { ["device_id": $0, "device_type": "PC"] }
     }
 }
 
@@ -133,13 +174,43 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
         #expect(http.enrolled == [first.deviceID])
     }
 
-    @Test func presentWithoutJournalIsReusedNotDuplicated() async throws {
+    @Test func presentWithoutJournalIsUpdatedNotDuplicated() async throws {
         let http = FakeCallServices()
         let account = try makeAccount(http)
         let first = try await account.callingContext()
         http.enrolled = [first.deviceID]
         _ = try await account.acquireCallingLease(journal: MemoryJournal())
         #expect(!http.log.contains { $0.hasPrefix("POST") && $0.hasSuffix("/devices") })
+        #expect(http.services[first.deviceID] == ["callforking", "calllogv2"])
+    }
+
+    @Test func oneDeviceCarriesCallsAndTexts() async throws {
+        let http = FakeCallServices()
+        let account = try makeAccount(http)
+        let journal = MemoryJournal()
+        let context = try await account.enrollDevice(for: [.texts], journal: journal, replacingLeftover: true)
+        #expect(http.services[context.deviceID] == ["message", "msglogv2"])
+        _ = try await account.enrollDevice(for: [.texts, .calls], journal: journal, replacingLeftover: false)
+        _ = try await account.enrollDevice(for: [.calls], journal: journal, replacingLeftover: false)
+        #expect(http.services[context.deviceID] == ["callforking", "calllogv2"])
+        // One device all along: one POST, then updates in place, nothing removed.
+        #expect(http.log.filter { $0.hasPrefix("POST") && $0.hasSuffix("/devices") }.count == 1)
+        #expect(http.log.filter { $0.hasPrefix("PUT") }.count == 2)
+        #expect(!http.log.contains { $0.hasPrefix("DELETE") })
+        #expect(http.enrolled == [context.deviceID] && journal.current != nil)
+    }
+
+    @Test func updateOfADeviceRemovedMeanwhileEnrollsItAgain() async throws {
+        let http = FakeCallServices()
+        let account = try makeAccount(http)
+        let journal = MemoryJournal()
+        let context = try await account.enrollDevice(for: [.calls], journal: journal, replacingLeftover: true)
+        // Removed from the phone's list, while the context still lists it.
+        http.enrolled = []
+        http.respondEnrolledAnyway = context.deviceID
+        _ = try await account.enrollDevice(for: [.calls, .texts], journal: journal, replacingLeftover: false)
+        #expect(http.enrolled == [context.deviceID])
+        #expect(http.services[context.deviceID] == ["callforking", "calllogv2", "message", "msglogv2"])
     }
 
     @Test func recoverNeedsAJournalAndRemovesOnlyOurDevice() async throws {
