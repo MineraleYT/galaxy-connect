@@ -110,4 +110,86 @@ import Testing
         // Announced again afterwards: a new suggestion.
         #expect(tracker.observe(phone([3, 1, 1, 1]), now: start + 200) == .offer(.init(sequence: 1, app: 1, version: 1)))
     }
+
+    /// After leaving Samsung Internet the advertisements drop the item: withdrawn within the grace
+    /// period plus the 2 s between two `expire` calls, whatever else arrives meanwhile.
+    @Test func leavingTheBrowserWithdraws() {
+        var tracker = HandoffTracker()
+        let start = Date(timeIntervalSince1970: 1_000)
+        _ = tracker.observe(phone([3, 0x1a, 1, 0]), now: start)
+        var withdrawn: TimeInterval?
+        for tick in 1...20 where withdrawn == nil {
+            let now = start + TimeInterval(tick)
+            var change = tracker.observe(phone(), now: now)
+            if change == nil, tick % 2 == 0 { change = tracker.expire(now: now) }
+            if change == .withdraw { withdrawn = TimeInterval(tick) }
+        }
+        #expect(withdrawn.map { $0 <= 1 + HandoffTracker.absenceGrace + 2 } == true)
+    }
+
+    /// No advertisements heard: one answer to the 10 s ping without the item is enough.
+    @Test func leavingIsNoticedFromOneContext() {
+        var tracker = HandoffTracker()
+        let start = Date(timeIntervalSince1970: 1_000)
+        _ = tracker.observe(phone([3, 0x1a, 1, 0]), now: start)
+        #expect(tracker.observe(phone(), now: start + 10) == nil)
+        #expect(tracker.expire(now: start + 12) == nil)
+        #expect(tracker.expire(now: start + 14) == .withdraw)
+        // Back in the browser: offered again.
+        #expect(tracker.observe(phone([3, 0x1c, 1, 2]), now: start + 20) == .offer(.init(sequence: 0x1c, app: 1, version: 2)))
+    }
+
+    /// Switching to another app that can be continued replaces the page (the app then drops non-browsers).
+    @Test func anotherAppReplacesThePage() {
+        var tracker = HandoffTracker()
+        let start = Date(timeIntervalSince1970: 1_000)
+        _ = tracker.observe(phone([3, 0x1a, 1, 0]), now: start)
+        #expect(tracker.observe(phone([3, 0x1b, 2, 1]), now: start + 1) == .offer(.init(sequence: 0x1b, app: 2, version: 1)))
+    }
+
+    @Test func rememberedPageIsNotOfferedAfterReconnecting() {
+        var opened = OpenedPages()
+        let page = Handoff.Announcement(sequence: 0x1a, app: 1, version: 3)
+        #expect(!opened.contains(page, from: "phone"))
+        opened.opened(page, from: "phone")
+        // The link drops: the tracker starts over and reports the same page as new.
+        var tracker = HandoffTracker()
+        _ = tracker.observe(phone([3, 0x1a, 1, 3]))
+        tracker.reset()
+        guard case .offer(let again) = tracker.observe(phone([3, 0x1a, 1, 3])) else {
+            Issue.record("not announced again")
+            return
+        }
+        #expect(opened.contains(again, from: "phone"))
+        // Only that page, on that device.
+        #expect(!opened.contains(page, from: "tablet"))
+        let next = Handoff.Announcement(sequence: 0x1d, app: 1, version: 4)
+        #expect(!opened.contains(next, from: "phone"))
+        // A late advertisement of the opened page stays quiet; opening another page replaces it.
+        #expect(opened.contains(page, from: "phone"))
+        opened.opened(next, from: "phone")
+        #expect(opened.contains(next, from: "phone") && !opened.contains(page, from: "phone"))
+    }
+
+    /// Samsung Internet Beta (app 3) goes through the same path.
+    @Test func handlesSamsungInternetBeta() {
+        var tracker = HandoffTracker()
+        #expect(tracker.observe(phone([3, 2, 3, 1])) == .offer(.init(sequence: 2, app: Handoff.App.samsungInternetBeta, version: 1)))
+        #expect(Handoff.getData(app: 3).payload == Data([3]))
+        let answer = Command(id: 1, kind: .response, payload: Data([3, 1]) + Data(#"{"handoffDataUrl":"https://example.com/"}"#.utf8))
+        guard let reply = Handoff.reply(handler: 3, command: answer), case .ok(let data) = reply.result else {
+            Issue.record("no data")
+            return
+        }
+        #expect(reply.app == Handoff.App.samsungInternetBeta && Handoff.webPage(data)?.host() == "example.com")
+    }
+
+    @Test func refusesOversizedAnswers() {
+        let long = "https://example.com/" + String(repeating: "a", count: 16_384)
+        #expect(Handoff.webPage(Data(long.utf8)) == nil)
+        #expect(Handoff.webPage(Data(#"{"handoffDataUrl":"\#(long)"}"#.utf8)) == nil)
+        let padded = #"{"handoffDataUrl":"https://example.com/","pad":""# + String(repeating: "a", count: 262_144) + "\"}"
+        #expect(Handoff.webPage(Data(padded.utf8)) == nil)
+        #expect(Handoff.webPage(Data(#"{"handoffDataUrl":"smb://example.com/share"}"#.utf8)) == nil)
+    }
 }

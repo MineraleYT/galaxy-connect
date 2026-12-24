@@ -128,7 +128,12 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
   (seen: `42 03 1a 01 00` → `42 03 1d 01 03` → `42 03 1e 01 07`…).
 - Between two pages the item can be missing from one or two advertisements
   (~2 s), so the app withdraws a suggestion only after 4 s without it, or
-  after 2 min without any context confirming it. Leaving the app removes the item.
+  after 2 min without any context confirming it. Leaving the app removes the item;
+  the suggestion going away in the menu is covered by tests, not yet watched on a device.
+- After a reconnection the device announces the page still open again. The app remembers the
+  announcement (sequence, app, version) of the last page opened from each device and does not offer
+  it again; only in memory, so it does after a restart of the Mac app. Not checked on a device:
+  that sequence and version stay the same across a reconnection.
 - `GET_DATA`: command 1 request `[app code]` → response `[app code, result
   (1 ok, 2 no data, 4 unknown app)] + UTF-8 data`. Verified on Galaxy S26 Ultra
   (One UI 8): asked while the item is missing → `01 02`; unknown app `05` → `05 04`.

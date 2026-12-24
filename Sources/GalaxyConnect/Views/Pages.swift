@@ -233,6 +233,7 @@ struct GeneralPage: View {
                 model.defaultDeviceID = nil
                 model.findEnabled = false
                 for device in model.devices where model.phoneMediaOn(device) { model.setPhoneMedia(false, for: device) }
+                for device in model.devices where !model.continueAppsEnabled(for: device) { model.setContinueApps(true, for: device) }
             }
         } message: {
             Text("Appunti, Buds, notifiche, tema e cronologia tornano ai valori iniziali.")

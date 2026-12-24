@@ -244,7 +244,7 @@ private struct ContinueRow: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(suggestion.domain ?? suggestion.appName)
                         .lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.foreground)
-                    Text(subtitle).font(.system(size: 11)).foregroundStyle(Theme.faint).lineLimit(1)
+                    Text(subtitle).font(.system(size: 11)).foregroundStyle(Theme.mutedForeground).lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 if suggestion.opening {
@@ -252,7 +252,7 @@ private struct ContinueRow: View {
                 } else {
                     Image(systemName: "arrow.up.forward.app")
                         .font(.system(size: 12))
-                        .foregroundStyle(Theme.faint)
+                        .foregroundStyle(Theme.mutedForeground)
                 }
             }
             .font(.system(size: 13))

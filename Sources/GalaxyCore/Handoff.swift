@@ -169,3 +169,18 @@ public struct HandoffTracker: Sendable {
         lastSeen = .distantPast
     }
 }
+
+/// The last page opened here from each device. After a reconnection the device announces the page it
+/// still has open: without this it would be offered again.
+///
+/// Announcements are told apart by sequence, app and version, one byte each. An older one can still be
+/// heard after a newer one (advertisements lag), so the memory lasts until another page is opened.
+public struct OpenedPages: Sendable {
+    private var last: [String: Handoff.Announcement] = [:]
+
+    public init() {}
+
+    public mutating func opened(_ announcement: Handoff.Announcement, from device: String) { last[device] = announcement }
+
+    public func contains(_ announcement: Handoff.Announcement, from device: String) -> Bool { last[device] == announcement }
+}

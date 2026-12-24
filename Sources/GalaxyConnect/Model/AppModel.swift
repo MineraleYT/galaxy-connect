@@ -192,9 +192,11 @@ final class AppModel {
     private(set) var recentClips: [ClipItem] = []
     /// Pages the devices offer to continue here, one per device at most.
     private(set) var continueSuggestions: [ContinueSuggestion] = []
+    @ObservationIgnored private var openedPages = OpenedPages()
     /// Devices with "Continua app" switched off (it is on by default).
     private(set) var continueAppsOff: Set<String> = Set(UserDefaults.standard.stringArray(forKey: Prefs.continueAppsOff) ?? []) {
-        didSet { UserDefaults.standard.set(continueAppsOff.sorted(), forKey: Prefs.continueAppsOff) }
+        // Demo devices aren't real: saving them would replace the user's real choice.
+        didSet { if !isDemo { UserDefaults.standard.set(continueAppsOff.sorted(), forKey: Prefs.continueAppsOff) } }
     }
     @ObservationIgnored private var seenChangeCount = NSPasteboard.general.changeCount
     var page: Page = .devices
@@ -908,6 +910,7 @@ final class AppModel {
         devices = []
         recentClips = []
         continueSuggestions = []
+        openedPages = OpenedPages()
         account = .signedOut
         applyPhoneMedia()
     }
@@ -922,6 +925,7 @@ final class AppModel {
         links = [:]
         devices = []
         recentClips = []
+        continueSuggestions = []
         phoneMediaDevices = []
         nowPlaying = [:]
         phoneMediaState = [:]
@@ -1118,9 +1122,11 @@ final class AppModel {
     }
 
     /// A device started or stopped offering an app. Only browsers make sense on a Mac:
-    /// Samsung Notes and third-party apps are ignored.
+    /// Samsung Notes and third-party apps are ignored, and so is a page already opened here,
+    /// which the device announces again after a reconnection.
     private func handoffChanged(_ announcement: Handoff.Announcement?, from id: String) {
         guard let announcement, Handoff.App.isBrowser(announcement.app),
+              !openedPages.contains(announcement, from: id),
               let device = devices.first(where: { $0.id == id }) else {
             continueSuggestions.removeAll { $0.deviceID == id }
             return
@@ -1141,9 +1147,10 @@ final class AppModel {
         _ = await page(for: suggestion)
     }
 
-    /// Opens the device's page in the default browser.
-    func continueApp(_ suggestion: ContinueSuggestion) {
-        guard let current = continueSuggestions.first(where: { $0.id == suggestion.id }), !current.opening else { return }
+    /// Opens the device's page in the default browser. `current` is the suggestion as shown when it was
+    /// clicked: if the device moved on just then, the page opened is still the one whose domain was on screen.
+    func continueApp(_ current: ContinueSuggestion) {
+        guard let live = continueSuggestions.first(where: { $0.id == current.id }), !live.opening else { return }
         setOpening(true, for: current)
         Task { [weak self] in
             guard let self else { return }
@@ -1157,6 +1164,7 @@ final class AppModel {
                 }
                 Log.link.info("Continue apps: opened a page from \(current.deviceKind.rawValue, privacy: .public)")
                 self.connections[current.deviceID]?.acknowledgeHandoff(app: current.announcement.app)
+                self.openedPages.opened(current.announcement, from: current.deviceID)
                 self.continueSuggestions.removeAll { $0.deviceID == current.deviceID && $0.announcement == current.announcement }
             case .failure(let reason):
                 Notifier.post(title: current.deviceName, body: reason.message)
@@ -1177,7 +1185,7 @@ final class AppModel {
         guard let connection = connections[suggestion.deviceID], links[suggestion.deviceID] == .connected else {
             return .failure(PageFailure(message: String(localized: "Il dispositivo non è collegato.")))
         }
-        let result = await connection.fetchHandoff(app: suggestion.announcement.app)
+        let result = await connection.fetchHandoff(suggestion.announcement)
         switch result {
         case .ok(let data):
             guard let url = Handoff.webPage(data) else {
@@ -1467,6 +1475,11 @@ final class AppModel {
         song.status = .playing
         nowPlaying["phone"] = song
         phoneMediaState["phone"] = .ready
+        continueSuggestions = [
+            ContinueSuggestion(deviceID: "phone", deviceName: devices[0].name, deviceKind: .phone,
+                               announcement: Handoff.Announcement(sequence: 1, app: Handoff.App.samsungInternet, version: 1),
+                               page: URL(string: "https://en.wikipedia.org/wiki/Clair_de_lune_(Debussy)")),
+        ]
         // A colourful stand-in screenshot: a black symbol would vanish on the dark theme.
         let demoImage = NSImage(size: NSSize(width: 160, height: 100), flipped: false) { rect in
             NSGradient(colors: [.systemIndigo, .systemPurple, .systemOrange])?.draw(in: rect, angle: 35)

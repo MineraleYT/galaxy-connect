@@ -86,8 +86,8 @@ final class PhoneConnection {
     private var featureWaiters: [UInt8: CheckedContinuation<FeatureProtocol.Reply, Never>] = [:]
     private var handoff = HandoffTracker()
     private var handoffTimer: Timer?
-    /// `GET_DATA` requests on their way, per app: who waits for the answer.
-    private var handoffWaiters: [UInt8: (id: UUID, waiters: [CheckedContinuation<Handoff.Result?, Never>])] = [:]
+    /// `GET_DATA` requests on their way, per app: the page asked for and who waits for the answer.
+    private var handoffWaiters: [UInt8: (id: UUID, announcement: Handoff.Announcement, waiters: [CheckedContinuation<Handoff.Result?, Never>])] = [:]
     /// Latest request per waiter: a timeout acts only if its request is still the current one.
     private var featureReplyToken = 0
     private var featureWaiterTokens: [UInt8: Int] = [:]
@@ -595,30 +595,52 @@ final class PhoneConnection {
         switch change {
         case .offer(let announcement):
             Log.link.info("Handoff: \(self.logTag, privacy: .public) offers app \(announcement.app, privacy: .public) version \(announcement.version, privacy: .public)")
+            watchHandoff()
             onHandoff?(announcement)
         case .withdraw:
             Log.link.info("Handoff: \(self.logTag, privacy: .public) stopped offering")
+            stopWatchingHandoff()
             onHandoff?(nil)
         }
     }
 
+    /// While something is offered: withdraws it once the device stops announcing it, even when no new context arrives.
+    private func watchHandoff() {
+        guard handoffTimer == nil else { return }
+        handoffTimer = .repeatingInMenus(every: 2, tolerance: 0.5) { [weak self] in
+            guard let self, let change = self.handoff.expire() else { return }
+            self.report(change)
+        }
+    }
+
+    private func stopWatchingHandoff() {
+        handoffTimer?.invalidate()
+        handoffTimer = nil
+    }
+
     private func withdrawHandoff() {
+        stopWatchingHandoff()
         guard handoff.current != nil else { return }
         handoff.reset()
         onHandoff?(nil)
     }
 
     /// Asks the device for the data of the app it offers (`GET_DATA`). Nil when it does not answer.
-    func fetchHandoff(app: UInt8) async -> Handoff.Result? {
+    func fetchHandoff(_ announcement: Handoff.Announcement) async -> Handoff.Result? {
+        let app = announcement.app
+        // Answers carry only the app: one asked for the page before may bring that page. Wait for it, then ask.
+        while let pending = handoffWaiters[app], pending.announcement != announcement {
+            _ = await withCheckedContinuation { handoffWaiters[app]?.waiters.append($0) }
+        }
         guard session != nil else { return nil }
         return await withCheckedContinuation { (continuation: CheckedContinuation<Handoff.Result?, Never>) in
-            // A request already on its way answers this one too.
+            // A request already on its way for the same page answers this one too.
             if handoffWaiters[app] != nil {
                 handoffWaiters[app]?.waiters.append(continuation)
                 return
             }
             let id = UUID()
-            handoffWaiters[app] = (id, [continuation])
+            handoffWaiters[app] = (id, announcement, [continuation])
             send(.handoff, Handoff.getData(app: app))
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(8))
@@ -741,8 +763,6 @@ final class PhoneConnection {
         keepAliveTimer = nil
         statusTimer?.invalidate()
         statusTimer = nil
-        handoffTimer?.invalidate()
-        handoffTimer = nil
         withdrawHandoff()
         let handoffs = handoffWaiters
         handoffWaiters = [:]
