@@ -21,6 +21,16 @@
         }
       }
     },
+    "%@ pronta: riavvia per installarla." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is ready: restart to install it."
+          }
+        }
+      }
+    },
     "%@ scollegato" : {
       "localizations" : {
         "en" : {
@@ -81,12 +91,22 @@
         }
       }
     },
-    "%lld contatti, letti %@. Si aggiornano una volta al giorno." : {
+    "%@: scaricala, la cartella dell'app non è scrivibile." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$lld contacts, read %2$@. Updated once a day."
+            "value" : "%@: download it, the app's folder isn't writable."
+          }
+        }
+      }
+    },
+    "%lld contatti · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld contacts · %@"
           }
         }
       }
@@ -201,16 +221,6 @@
         }
       }
     },
-    "Accedi ai file di %@ dal Finder" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Browse %@'s files in the Finder"
-          }
-        }
-      }
-    },
     "Accedi con Samsung" : {
       "localizations" : {
         "en" : {
@@ -301,22 +311,22 @@
         }
       }
     },
-    "Accendi il Bluetooth sul dispositivo e tienilo vicino al Mac: si collega da solo." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Turn on Bluetooth on the device and keep it near the Mac: it connects by itself."
-          }
-        }
-      }
-    },
     "Accendi il Bluetooth: serve per registrare questo Mac sul tuo account." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Turn on Bluetooth: it's needed to register this Mac on your account."
+          }
+        }
+      }
+    },
+    "Accendi il suo Bluetooth e avvicinalo al Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn on its Bluetooth and bring it near the Mac."
           }
         }
       }
@@ -347,6 +357,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Signing in"
+          }
+        }
+      }
+    },
+    "Accesso negato: attiva i contatti nelle impostazioni Bluetooth del telefono." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Access denied: turn on contacts in the phone's Bluetooth settings."
           }
         }
       }
@@ -391,6 +411,16 @@
         }
       }
     },
+    "Account e dispositivi restano." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your account and devices stay."
+          }
+        }
+      }
+    },
     "Aggiorna" : {
       "localizations" : {
         "en" : {
@@ -421,12 +451,12 @@
         }
       }
     },
-    "Aggiornamento non riuscito: %@" : {
+    "All'avvio e ogni sei ore." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Update failed: %@"
+            "value" : "At launch and every six hours."
           }
         }
       }
@@ -441,12 +471,12 @@
         }
       }
     },
-    "Anche nella barra dei menu. Play, pausa e cambio brano usano Multi Control e accendono lo schermo del telefono." : {
+    "Anche nella barra dei menu" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Also in the menu bar. Play, pause and track changes use Multi Control and turn on the phone's screen."
+            "value" : "In the menu bar too"
           }
         }
       }
@@ -581,16 +611,6 @@
         }
       }
     },
-    "Aprendo il Mac in Samsung Find vedi dove si trova e quanta batteria ha. Il Mac risponde solo mentre è acceso e Galaxy Connect è aperto." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open this Mac in Samsung Find to see where it is and how much battery it has. The Mac answers only while it is on and Galaxy Connect is open."
-          }
-        }
-      }
-    },
     "Apri" : {
       "localizations" : {
         "en" : {
@@ -677,16 +697,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open in the Mac's browser"
-          }
-        }
-      }
-    },
-    "Apri sul Mac le pagine di Samsung Internet aperte su %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open on this Mac the Samsung Internet pages open on %@"
           }
         }
       }
@@ -871,52 +881,12 @@
         }
       }
     },
-    "Avvio della fotocamera del telefono…" : {
+    "Avvio della fotocamera…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Starting the phone's camera…"
-          }
-        }
-      }
-    },
-    "Avvisa quando la batteria di un telefono o di un tablet collegato scende al %lld%%." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Alerts you when a connected phone or tablet's battery drops to %lld%%."
-          }
-        }
-      }
-    },
-    "Avvisa quando un telefono o un tablet si collega a questo Mac o si allontana." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Alerts you when a phone or tablet connects to this Mac or moves away."
-          }
-        }
-      }
-    },
-    "Avvisa quando un'immagine copiata su un dispositivo arriva negli appunti del Mac." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Alerts you when an image copied on a device reaches the Mac's clipboard."
-          }
-        }
-      }
-    },
-    "Avvisa quando una chiamata ha squillato sul Mac e non hai risposto qui. Serve che le chiamate siano attive." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Alerts you when a call rang on the Mac and you didn't answer here. Calls must be turned on."
+            "value" : "Starting the camera…"
           }
         }
       }
@@ -1061,22 +1031,12 @@
         }
       }
     },
-    "Cerca una nuova versione all'avvio e ogni sei ore e ti avvisa. La scarica solo quando premi Installa." : {
+    "Cerca una nuova versione." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Looks for a new version at launch and every six hours and lets you know. It downloads it only when you click Install."
-          }
-        }
-      }
-    },
-    "Cerca una nuova versione su GitHub." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Look for a new version on GitHub."
+            "value" : "Look for a new version."
           }
         }
       }
@@ -1311,16 +1271,6 @@
         }
       }
     },
-    "Collega %@ al Mac con un cavo USB per usarlo come schermo" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connect %@ to the Mac with a USB cable to use it as a display"
-          }
-        }
-      }
-    },
     "Collega file nel Finder" : {
       "localizations" : {
         "en" : {
@@ -1337,6 +1287,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Connect the tablet to the Mac with a USB cable."
+          }
+        }
+      }
+    },
+    "Collegalo con un cavo USB" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect it with a USB cable"
           }
         }
       }
@@ -1411,16 +1371,6 @@
         }
       }
     },
-    "Collegamento alla fotocamera… Se il telefono chiede il permesso, consentilo." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connecting to the camera… If the phone asks for permission, allow it."
-          }
-        }
-      }
-    },
     "Collegamento…" : {
       "localizations" : {
         "en" : {
@@ -1451,26 +1401,6 @@
         }
       }
     },
-    "Colori di Galaxy Connect. Sistema segue l'aspetto di macOS." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Galaxy Connect's colors. System follows macOS's appearance."
-          }
-        }
-      }
-    },
-    "Come appare sui tuoi telefoni e tablet. Se lo lasci vuoto si usa il nome del Mac. Nell'elenco dispositivi dell'account Samsung si aggiorna al prossimo accesso." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "How it appears on your phones and tablets. Leave it empty to use the Mac's name. In your Samsung account's device list it updates at the next sign-in."
-          }
-        }
-      }
-    },
     "Come funziona" : {
       "localizations" : {
         "en" : {
@@ -1481,12 +1411,22 @@
         }
       }
     },
-    "Come il Mac ti mostra chi chiama. Il pop-up ha l'aspetto di una notifica, con Accetta e Rifiuta sempre visibili; nella notifica di sistema macOS li mette sotto Opzioni." : {
+    "Compare in Samsung Find con posizione e batteria." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "How the Mac shows who is calling. The pop-up looks like a notification, with Accept and Decline always visible; in a system notification macOS puts them under Options."
+            "value" : "It appears in Samsung Find with location and battery."
+          }
+        }
+      }
+    },
+    "Con mouse e tastiera del Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With the Mac's mouse and keyboard"
           }
         }
       }
@@ -1507,16 +1447,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Share Camera"
-          }
-        }
-      }
-    },
-    "Condividi tastiera e mouse" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Share keyboard and mouse"
           }
         }
       }
@@ -1651,26 +1581,6 @@
         }
       }
     },
-    "Consenti l'accesso a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Contatti." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Allow Galaxy Connect in System Settings > Privacy & Security > Contacts."
-          }
-        }
-      }
-    },
-    "Consenti l'estensione in Impostazioni di Sistema > Generali > Elementi login ed estensioni." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Allow the extension in System Settings > General > Login Items & Extensions."
-          }
-        }
-      }
-    },
     "Consenti l'uso del microfono a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Microfono." : {
       "localizations" : {
         "en" : {
@@ -1681,22 +1591,62 @@
         }
       }
     },
-    "Consenti la posizione a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Localizzazione, altrimenti Samsung Find non vede dove si trova il Mac." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Allow Location for Galaxy Connect in System Settings > Privacy & Security > Location Services, otherwise Samsung Find cannot see where this Mac is."
-          }
-        }
-      }
-    },
     "Consenti la posizione a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Localizzazione. macOS la richiede per trovare le reti Wi‑Fi." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Allow Location for Galaxy Connect in System Settings > Privacy & Security > Location Services. macOS requires it to find Wi‑Fi networks."
+          }
+        }
+      }
+    },
+    "Consentila in Elementi login ed estensioni." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow it in Login Items & Extensions."
+          }
+        }
+      }
+    },
+    "Consentila in Privacy e sicurezza > Localizzazione." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow it in Privacy & Security > Location Services."
+          }
+        }
+      }
+    },
+    "Consentili in Privacy e sicurezza > Contatti." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow them in Privacy & Security > Contacts."
+          }
+        }
+      }
+    },
+    "Consentilo in Elementi login ed estensioni." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow it in Login Items & Extensions."
+          }
+        }
+      }
+    },
+    "Consentilo sul telefono, se lo chiede." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow it on the phone if it asks."
           }
         }
       }
@@ -1747,16 +1697,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Check automatically"
-          }
-        }
-      }
-    },
-    "Controllo e preparo Galaxy Connect %@…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verifying and preparing Galaxy Connect %@…"
           }
         }
       }
@@ -1851,22 +1791,22 @@
         }
       }
     },
-    "Copia sul Mac nomi e numeri dal telefono, via Bluetooth. Il telefono ti chiede di consentirlo. La copia è cifrata e si cancella quando spegni." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copies names and numbers from the phone to this Mac over Bluetooth. The phone asks you to allow it. The copy is encrypted, and deleted when you turn this off."
-          }
-        }
-      }
-    },
     "Copia sul telefono, incolla sul Mac. E viceversa." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copy on the phone, paste on the Mac. And the other way around."
+          }
+        }
+      }
+    },
+    "Copiati via Bluetooth, cifrati sul Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copied over Bluetooth, encrypted on the Mac."
           }
         }
       }
@@ -1917,16 +1857,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Which side you keep %@ on"
-          }
-        }
-      }
-    },
-    "Da consentire in Impostazioni di Sistema" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Needs your approval in System Settings"
           }
         }
       }
@@ -2051,22 +1981,22 @@
         }
       }
     },
+    "Due fra ⌃ ⌥ ⇧ ⌘ (con ⌃ o ⌘) e un tasto. Esc annulla." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Two of ⌃ ⌥ ⇧ ⌘ (with ⌃ or ⌘) and a key. Esc cancels."
+          }
+        }
+      }
+    },
     "Ecco fatto. Premi Fine per iniziare a usare Galaxy Connect." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "That's it. Click Done to start using Galaxy Connect."
-          }
-        }
-      }
-    },
-    "Elementi mostrati nella pagina e nel menu della barra dei menu." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Items shown on the page and in the menu bar menu."
           }
         }
       }
@@ -2107,6 +2037,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "English"
+          }
+        }
+      }
+    },
+    "Esc ×3 o %@ per uscire" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esc ×3 or %@ to exit"
+          }
+        }
+      }
+    },
+    "Esc ×3 per uscire" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esc ×3 to exit"
           }
         }
       }
@@ -2157,16 +2107,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Export…"
-          }
-        }
-      }
-    },
-    "Fa ripartire solo ciò che la chiamata ha messo in pausa." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Only what the call paused starts playing again."
           }
         }
       }
@@ -2351,16 +2291,6 @@
         }
       }
     },
-    "Galaxy Connect %@ è pronto: prende il posto di questa versione quando riavvii o chiudi l'app." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Galaxy Connect %@ is ready: it replaces this version when you restart or quit the app."
-          }
-        }
-      }
-    },
     "Galaxy Connect non ha il permesso di usare il microfono." : {
       "localizations" : {
         "en" : {
@@ -2381,32 +2311,12 @@
         }
       }
     },
-    "Galaxy Connect parte quando accedi al Mac." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Galaxy Connect starts when you log in to the Mac."
-          }
-        }
-      }
-    },
     "Galaxy Connect per Mac" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Galaxy Connect for Mac"
-          }
-        }
-      }
-    },
-    "Galaxy Connect resta solo nella barra dei menu, anche con la finestra aperta, e non compare con ⌘⇥." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Galaxy Connect stays only in the menu bar, even with its window open, and doesn't show up with ⌘⇥."
           }
         }
       }
@@ -2531,6 +2441,16 @@
         }
       }
     },
+    "I suoi file nel Finder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its files in the Finder"
+          }
+        }
+      }
+    },
     "Ieri" : {
       "localizations" : {
         "en" : {
@@ -2551,22 +2471,12 @@
         }
       }
     },
-    "Il Dock è su questo lato: per passare al dispositivo continua a spingere il puntatore contro il bordo. Esc tre volte per tornare al Mac." : {
+    "Il Mac non compare in Samsung Find." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The Dock is on this side: to move to the device, keep pushing the pointer against the edge. Press Esc three times to return to the Mac."
-          }
-        }
-      }
-    },
-    "Il Mac compare in Samsung Find sui tuoi telefoni e tablet Galaxy, con posizione e batteria." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This Mac shows up in Samsung Find on your Galaxy phones and tablets, with its location and battery."
+            "value" : "This Mac doesn't appear in Samsung Find."
           }
         }
       }
@@ -2581,12 +2491,12 @@
         }
       }
     },
-    "Il Mac suona per 30 secondi. Samsung Find non mostra la distanza: macOS non permette di inviare il segnale Bluetooth che usa." : {
+    "Il Mac suona per 30 secondi. La distanza non si vede." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The Mac plays a sound for 30 seconds. Samsung Find shows no distance: macOS does not allow sending the Bluetooth signal it uses."
+            "value" : "The Mac rings for 30 seconds. Distance isn't shown."
           }
         }
       }
@@ -2831,16 +2741,6 @@
         }
       }
     },
-    "Il telefono non ha consentito l'accesso. Premi Riprova e consentilo sul telefono; se non chiede nulla, attiva i contatti per questo Mac nelle sue impostazioni Bluetooth." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The phone didn't allow access. Click Try Again and allow it on the phone; if it doesn't ask, turn on contacts for this Mac in its Bluetooth settings."
-          }
-        }
-      }
-    },
     "Il telefono non ha descritto il video." : {
       "localizations" : {
         "en" : {
@@ -2857,16 +2757,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The phone didn't respond. Check that Auto Hotspot is on."
-          }
-        }
-      }
-    },
-    "Il telefono non ha risposto. Tienilo vicino e premi Riprova." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The phone didn't answer. Keep it close and click Try Again."
           }
         }
       }
@@ -2897,16 +2787,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The phone does not answer over Bluetooth. Trying again shortly; if it goes on, turn the phone's Bluetooth off and on."
-          }
-        }
-      }
-    },
-    "Il telefono non è associato a questo Mac via Bluetooth. Associalo in Impostazioni di Sistema > Bluetooth." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The phone is not paired with this Mac over Bluetooth. Pair it in System Settings > Bluetooth."
           }
         }
       }
@@ -3101,6 +2981,16 @@
         }
       }
     },
+    "In OBS avvia una volta la fotocamera virtuale." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start OBS's virtual camera once."
+          }
+        }
+      }
+    },
     "In arrivo · anche sul telefono" : {
       "localizations" : {
         "en" : {
@@ -3221,6 +3111,16 @@
         }
       }
     },
+    "Insisti sul Dock · Esc ×3 per uscire" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push past the Dock · Esc ×3 to exit"
+          }
+        }
+      }
+    },
     "Installa" : {
       "localizations" : {
         "en" : {
@@ -3261,12 +3161,12 @@
         }
       }
     },
-    "Intel (x86_64) con Rosetta. Senza Rosetta è più veloce: nel Finder apri le Informazioni dell'app e togli «Apri con Rosetta»." : {
+    "Intel (x86_64) con Rosetta: è più lenta. Togli «Apri con Rosetta» nel Finder." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Intel (x86_64) through Rosetta. It runs faster without: in Finder, open the app's Get Info window and turn off “Open using Rosetta”."
+            "value" : "Intel (x86_64) with Rosetta: slower. Turn off “Open using Rosetta” in the Finder."
           }
         }
       }
@@ -3451,16 +3351,6 @@
         }
       }
     },
-    "La nuova lingua si applica al riavvio di Galaxy Connect." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The new language applies when Galaxy Connect restarts."
-          }
-        }
-      }
-    },
     "La pagina non è più aperta sul dispositivo." : {
       "localizations" : {
         "en" : {
@@ -3471,12 +3361,22 @@
         }
       }
     },
-    "La rubrica si legge appena il telefono è collegato." : {
+    "La password la inserisci solo sulla pagina di Samsung." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The contacts are read as soon as the phone is connected."
+            "value" : "You enter your password only on Samsung's page."
+          }
+        }
+      }
+    },
+    "La sua connessione, senza password" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its connection, no password"
           }
         }
       }
@@ -3521,6 +3421,16 @@
         }
       }
     },
+    "Le Buds passano al Mac quando riproduce audio." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Buds switch to the Mac when it plays audio."
+          }
+        }
+      }
+    },
     "Le chiamate al telefono squillano anche sul Mac" : {
       "localizations" : {
         "en" : {
@@ -3541,6 +3451,16 @@
         }
       }
     },
+    "Le chiamate del telefono squillano anche qui." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calls to your phone ring here too."
+          }
+        }
+      }
+    },
     "Le chiamate in arrivo squillano anche qui · dalle %@" : {
       "localizations" : {
         "en" : {
@@ -3551,32 +3471,32 @@
         }
       }
     },
-    "Le immagini passano via Wi‑Fi e usano più batteria sul telefono." : {
+    "Le sue pagine di Samsung Internet sul Mac" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Images travel over Wi‑Fi and use more of the phone's battery."
+            "value" : "Its Samsung Internet pages on the Mac"
           }
         }
       }
     },
-    "Leggi e invia gli SMS del telefono da qui: il telefono li manda e li riceve per il Mac. Mentre l'app è aperta il Mac controlla i nuovi messaggi ogni pochi secondi. I messaggi restano solo in memoria." : {
+    "Leggi e invia gli SMS del telefono." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Read and send the phone's text messages from here: the phone sends and receives them for the Mac. While the app is open, the Mac checks for new messages every few seconds. Messages are kept in memory only."
+            "value" : "Read and send your phone's texts."
           }
         }
       }
     },
-    "Leggo la rubrica… Se il telefono chiede l'accesso ai contatti, consentilo." : {
+    "Letta appena il telefono è collegato." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reading the contacts… If the phone asks for access to them, allow it."
+            "value" : "Read as soon as the phone is connected."
           }
         }
       }
@@ -3791,6 +3711,16 @@
         }
       }
     },
+    "Mostra la diagnostica, mai password o appunti." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shows diagnostics, never passwords or the clipboard."
+          }
+        }
+      }
+    },
     "Mostra la finestra all'avvio" : {
       "localizations" : {
         "en" : {
@@ -3801,12 +3731,12 @@
         }
       }
     },
-    "Mostra qui sotto i messaggi di diagnostica di Galaxy Connect. Password, token e contenuti degli appunti non compaiono mai." : {
+    "Mostra tutto il messaggio" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shows Galaxy Connect's diagnostic messages below. Passwords, tokens and clipboard contents never appear."
+            "value" : "Show the whole message"
           }
         }
       }
@@ -4131,6 +4061,16 @@
         }
       }
     },
+    "Non attivo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not active"
+          }
+        }
+      }
+    },
     "Non connesso" : {
       "localizations" : {
         "en" : {
@@ -4241,6 +4181,16 @@
         }
       }
     },
+    "Non risponde. Avvicinalo e premi Riprova." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No answer. Move it closer and click Try Again."
+          }
+        }
+      }
+    },
     "Non risposta su questo Mac" : {
       "localizations" : {
         "en" : {
@@ -4291,12 +4241,12 @@
         }
       }
     },
-    "Non è trovabile: la ricerca offline richiede il firmware dei Galaxy Book." : {
+    "Non è trovabile." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "It cannot be found: offline finding needs Galaxy Book firmware."
+            "value" : "It can't be found."
           }
         }
       }
@@ -4391,16 +4341,6 @@
         }
       }
     },
-    "Passa al dispositivo e torna al Mac da qualsiasi app. Se Multi Control è spento, lo attiva con il dispositivo predefinito." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Goes to the device and back to the Mac from any app. If Multi Control is off, turns it on with the default device."
-          }
-        }
-      }
-    },
     "Passaggio %lld di %lld" : {
       "localizations" : {
         "en" : {
@@ -4431,32 +4371,32 @@
         }
       }
     },
-    "Per chi non è nella rubrica del telefono. I contatti restano sul Mac." : {
+    "Per chi non è nella rubrica del telefono." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "For people who aren't in the phone's contacts. Your contacts stay on this Mac."
+            "value" : "For callers not in the phone's contacts."
           }
         }
       }
     },
-    "Per usarla come webcam installa OBS (gratuito) e avvia una volta la sua fotocamera virtuale." : {
+    "Per i problemi di collegamento: molte più righe." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "To use it as a webcam, install OBS (free) and start its virtual camera once."
+            "value" : "For connection problems: many more lines."
           }
         }
       }
     },
-    "Per usarla come webcam: in OBS premi una volta \"Avvia fotocamera virtuale\", poi chiudi OBS." : {
+    "Per la webcam serve OBS, gratuito." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "To use it as a webcam: in OBS click \"Start Virtual Camera\" once, then quit OBS."
+            "value" : "The webcam needs OBS, which is free."
           }
         }
       }
@@ -4467,6 +4407,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "To see the battery, turn on \"Auto Hotspot\" on the phone: Settings > Connections > Mobile Hotspot and Tethering > Mobile Hotspot. Airplane mode turns it off."
+          }
+        }
+      }
+    },
+    "Più recenti, ma meno collaudate." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Newer, but less tested."
           }
         }
       }
@@ -4541,6 +4491,16 @@
         }
       }
     },
+    "Preparo la %@…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparing %@…"
+          }
+        }
+      }
+    },
     "Presentazione" : {
       "localizations" : {
         "en" : {
@@ -4591,22 +4551,12 @@
         }
       }
     },
-    "Quando arriva una chiamata, il Mac mette in pausa ciò che sta riproducendo. Funziona con le app e i siti che rispondono ai tasti multimediali." : {
+    "Quando arriva una chiamata." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "When a call comes in, the Mac pauses what it is playing. Works with apps and websites that respond to the media keys."
-          }
-        }
-      }
-    },
-    "Quando il Mac inizia a riprodurre audio, le Buds passano al Mac. Il telefono le riprende quando riparte lì." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "When the Mac starts playing audio, the Buds switch to the Mac. The phone takes them back when it plays again."
+            "value" : "When a call comes in."
           }
         }
       }
@@ -4621,22 +4571,22 @@
         }
       }
     },
+    "Quando un dispositivo scende al %lld%%." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When a device drops to %lld%%."
+          }
+        }
+      }
+    },
     "Quello che copi sul Mac o sui tuoi dispositivi compare qui." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "What you copy on the Mac or on your devices shows up here."
-          }
-        }
-      }
-    },
-    "Quello che usano Multi Control, File e le altre funzioni quando non scegli un dispositivo. Se non è collegato si usa il primo collegato, prima i telefoni." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The one Multi Control, Files and the other features use when you don't pick a device. If it isn't connected, the first connected one is used, phones first."
           }
         }
       }
@@ -4741,16 +4691,6 @@
         }
       }
     },
-    "Registra anche ogni pacchetto scambiato con telefoni e tablet e lo stato delle Buds. Molte più righe: utile per i problemi di collegamento." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Also logs every packet exchanged with phones and tablets and the Buds' state. Many more lines: useful for connection problems."
-          }
-        }
-      }
-    },
     "Registrazione SIP riuscita (scadenza %lld s, GRUU: %@)." : {
       "localizations" : {
         "en" : {
@@ -4777,16 +4717,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Adding this Mac…"
-          }
-        }
-      }
-    },
-    "Resta collegato a Samsung: le chiamate in arrivo sul telefono squillano anche qui e puoi rispondere dal Mac. Il Mac non chiama mai da solo." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stays connected to Samsung: calls coming in on the phone ring here too and you can answer from the Mac. The Mac never places calls by itself."
           }
         }
       }
@@ -4921,16 +4851,6 @@
         }
       }
     },
-    "Riporta interruttori e preferenze ai valori iniziali. Account e dispositivi restano." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Puts switches and preferences back to their defaults. Account and devices stay."
-          }
-        }
-      }
-    },
     "Riprendi al termine della chiamata" : {
       "localizations" : {
         "en" : {
@@ -5017,16 +4937,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Answered on this Mac · %@"
-          }
-        }
-      }
-    },
-    "Rivedi il benvenuto e la prova di come si collega un dispositivo." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "See the welcome and the try-out of connecting a device again."
           }
         }
       }
@@ -5161,12 +5071,12 @@
         }
       }
     },
-    "Scarico Galaxy Connect %@… %lld%%" : {
+    "Scarico la %@… %lld%%" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Downloading Galaxy Connect %@… %lld%%"
+            "value" : "Downloading %@… %lld%%"
           }
         }
       }
@@ -5181,12 +5091,12 @@
         }
       }
     },
-    "Scegli \"%@\" nelle app video" : {
+    "Scegli \"%@\"" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choose \"%@\" in video apps"
+            "value" : "Choose \"%@\""
           }
         }
       }
@@ -5271,22 +5181,22 @@
         }
       }
     },
-    "Se macOS chiede la password del Portachiavi, consenti l'accesso a Galaxy Connect." : {
+    "Se macOS chiede la password, consenti l'accesso." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "If macOS asks for the Keychain password, allow Galaxy Connect access."
+            "value" : "If macOS asks for your password, allow access."
           }
         }
       }
     },
-    "Se è spento, Galaxy Connect parte solo nella barra dei menu." : {
+    "Se è spento, parte solo nella barra dei menu." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "When off, Galaxy Connect starts only in the menu bar."
+            "value" : "When off, it starts only in the menu bar."
           }
         }
       }
@@ -5321,22 +5231,22 @@
         }
       }
     },
-    "Serve per riconoscere i tuoi dispositivi Galaxy. La password la inserisci solo sulla pagina di Samsung." : {
+    "Servono due fra ⌃ ⌥ ⇧ ⌘ (con ⌃ o ⌘) e un tasto." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "It's needed to recognize your Galaxy devices. You enter your password only on Samsung's page."
+            "value" : "It takes two of ⌃ ⌥ ⇧ ⌘ (with ⌃ or ⌘) and a key."
           }
         }
       }
     },
-    "Servono almeno due tasti fra ⌃ ⌥ ⇧ ⌘, con ⌃ o ⌘, più un altro tasto." : {
+    "Si applica al riavvio." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "It needs at least two of ⌃ ⌥ ⇧ ⌘, including ⌃ or ⌘, plus another key."
+            "value" : "Applies after a restart."
           }
         }
       }
@@ -5361,12 +5271,22 @@
         }
       }
     },
-    "Sistema segue la lingua di macOS." : {
+    "Solo ciò che la chiamata ha messo in pausa." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "System follows macOS's language."
+            "value" : "Only what the call paused."
+          }
+        }
+      }
+    },
+    "Solo con il Mac acceso e Galaxy Connect aperto." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only while the Mac is on and Galaxy Connect is open."
           }
         }
       }
@@ -5411,32 +5331,22 @@
         }
       }
     },
-    "Spingi il puntatore oltre il bordo destro dello schermo. Esc tre volte per tornare al Mac." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Push the pointer past the right edge of the screen. Press Esc three times to come back to the Mac."
-          }
-        }
-      }
-    },
-    "Spingi il puntatore oltre il bordo sinistro dello schermo. Esc tre volte per tornare al Mac." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Push the pointer past the left edge of the screen. Press Esc three times to come back to the Mac."
-          }
-        }
-      }
-    },
     "Sposta Galaxy Connect in Applicazioni per installare la fotocamera." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Move Galaxy Connect to Applications to install the camera."
+          }
+        }
+      }
+    },
+    "Sposta qui l'audio delle Buds." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move the Buds' audio here."
           }
         }
       }
@@ -5477,26 +5387,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ringing"
-          }
-        }
-      }
-    },
-    "Stai controllando %@. Esc tre volte o %@ per tornare al Mac." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "You're controlling %1$@. Press Esc three times or %2$@ to come back to the Mac."
-          }
-        }
-      }
-    },
-    "Stai controllando %@. Esc tre volte per tornare al Mac." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "You're controlling %@. Press Esc three times to come back to the Mac."
           }
         }
       }
@@ -5551,6 +5441,16 @@
         }
       }
     },
+    "Telefono non associato: fallo in Impostazioni di Sistema > Bluetooth." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phone not paired: do it in System Settings > Bluetooth."
+          }
+        }
+      }
+    },
     "Telefono trovato, mi collego…" : {
       "localizations" : {
         "en" : {
@@ -5581,12 +5481,12 @@
         }
       }
     },
-    "Tieni acceso il Bluetooth del Mac: serve per registrarlo sul tuo account." : {
+    "Tieni acceso il Bluetooth del Mac." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keep the Mac's Bluetooth on: it's needed to register the Mac with your account."
+            "value" : "Keep the Mac's Bluetooth on."
           }
         }
       }
@@ -5761,52 +5661,12 @@
         }
       }
     },
-    "Una notifica per ogni SMS che arriva mentre i messaggi sono attivi." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A notification for every text message that arrives while messages are on."
-          }
-        }
-      }
-    },
-    "Una nuova versione a ogni modifica, prima della release stabile. Può avere qualche problema in più." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A new version with every change, ahead of the stable release. It may have a few more rough edges."
-          }
-        }
-      }
-    },
     "Una prova con dispositivi di esempio: non si collega niente davvero." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "A try-out with example devices: nothing really connects."
-          }
-        }
-      }
-    },
-    "Usa %@ come schermo del Mac, con un cavo USB" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Use %@ as a display for the Mac, with a USB cable"
-          }
-        }
-      }
-    },
-    "Usa almeno due tasti fra ⌃ ⌥ ⇧ ⌘, con ⌃ o ⌘, più un altro tasto. Esc per annullare." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Use at least two of ⌃ ⌥ ⇧ ⌘, including ⌃ or ⌘, plus another key. Esc to cancel."
           }
         }
       }
@@ -5831,32 +5691,12 @@
         }
       }
     },
-    "Usa la connessione di %@, senza password" : {
+    "Usa lo stesso account del telefono. La password la inserisci solo sulla pagina di Samsung." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Use %@'s connection, no password needed"
-          }
-        }
-      }
-    },
-    "Usa la fotocamera di %@ come webcam" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Use %@'s camera as a webcam"
-          }
-        }
-      }
-    },
-    "Usa lo stesso account del tuo telefono: così Galaxy Connect trova i tuoi telefoni e tablet. La password la inserisci solo sulla pagina di Samsung." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Use the same account as your phone, so Galaxy Connect finds your phones and tablets. You enter your password only on Samsung's page."
+            "value" : "Use the same account as your phone. You enter your password only on Samsung's page."
           }
         }
       }
@@ -5867,6 +5707,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Use on Mac"
+          }
+        }
+      }
+    },
+    "Usala come webcam" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use it as a webcam"
+          }
+        }
+      }
+    },
+    "Usalo come schermo del Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use it as a display for the Mac"
           }
         }
       }
@@ -5891,12 +5751,32 @@
         }
       }
     },
-    "Vedi cosa suona su %@ e controllalo dal Mac" : {
+    "Vai a destra · Esc ×3 per uscire" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "See what plays on %@ and control it from the Mac"
+            "value" : "Move right · Esc ×3 to exit"
+          }
+        }
+      }
+    },
+    "Vai a sinistra · Esc ×3 per uscire" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Move left · Esc ×3 to exit"
+          }
+        }
+      }
+    },
+    "Vedi e controlla cosa suona" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "See and control what's playing"
           }
         }
       }
@@ -5931,12 +5811,22 @@
         }
       }
     },
-    "Webcam installata: attiva Condivisione fotocamera." : {
+    "Via Wi‑Fi: usa più batteria sul telefono." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Webcam installed: turn on Camera share."
+            "value" : "Over Wi‑Fi: uses more phone battery."
+          }
+        }
+      }
+    },
+    "Webcam installata: attivala qui." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Webcam installed: turn it on here."
           }
         }
       }
@@ -6011,32 +5901,12 @@
         }
       }
     },
-    "macOS apre Galaxy Connect all'accesso solo dopo che lo attivi in Generali > Elementi login ed estensioni." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS opens Galaxy Connect at login only after you turn it on in General > Login Items & Extensions."
-          }
-        }
-      }
-    },
     "macOS ha raggiunto il limite di connessioni Bluetooth." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "macOS reached its Bluetooth connection limit."
-          }
-        }
-      }
-    },
-    "macOS non ha accettato questa scorciatoia: scegline un'altra." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS didn't accept this shortcut: choose another one."
           }
         }
       }
@@ -6061,16 +5931,6 @@
         }
       }
     },
-    "macOS non ha permesso di cambiare l'avvio automatico. Controlla Impostazioni di Sistema > Generali > Elementi login ed estensioni." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS didn't allow changing the login item. Check System Settings > General > Login Items & Extensions."
-          }
-        }
-      }
-    },
     "macOS non ha permesso di catturare mouse e tastiera (Accessibilità)." : {
       "localizations" : {
         "en" : {
@@ -6087,6 +5947,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "macOS didn't select the Buds as the audio output."
+          }
+        }
+      }
+    },
+    "macOS non l'ha accettata: scegline un'altra." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS didn't accept it: choose another."
+          }
+        }
+      }
+    },
+    "macOS non l'ha permesso. Controlla Elementi login ed estensioni." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS didn't allow it. Check Login Items & Extensions."
           }
         }
       }
@@ -6151,42 +6031,12 @@
         }
       }
     },
-    "È disponibile Galaxy Connect %@." : {
+    "È disponibile la %@." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Galaxy Connect %@ is available."
-          }
-        }
-      }
-    },
-    "È disponibile Galaxy Connect %@. Galaxy Connect non può scrivere nella cartella dell'app: scaricalo da GitHub." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Galaxy Connect %@ is available. Galaxy Connect can't write to the app's folder: download it from GitHub."
-          }
-        }
-      }
-    },
-    "È disponibile Galaxy Connect %@. Questa copia è compilata dal codice sorgente: aggiornala da lì o scarica la release." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Galaxy Connect %@ is available. This copy is built from source: update it from there or download the release."
-          }
-        }
-      }
-    },
-    "È disponibile Galaxy Connect %@. Scaricalo da GitHub." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Galaxy Connect %@ is available. Download it from GitHub."
+            "value" : "%@ is available."
           }
         }
       }

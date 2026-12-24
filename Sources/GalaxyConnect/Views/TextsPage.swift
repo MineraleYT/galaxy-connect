@@ -8,7 +8,7 @@ struct TextsPage: View {
     @Environment(AppModel.self) private var model
     @AppStorage(Prefs.notifyTexts) private var notify = true
 
-    private static let detail: LocalizedStringKey = "Leggi e invia gli SMS del telefono da qui: il telefono li manda e li riceve per il Mac. Mentre l'app è aperta il Mac controlla i nuovi messaggi ogni pochi secondi. I messaggi restano solo in memoria."
+    private static let detail: LocalizedStringKey = "Leggi e invia gli SMS del telefono."
 
     var body: some View {
         let texts = model.textsController
@@ -16,7 +16,7 @@ struct TextsPage: View {
         let disabled = texts.phase == .stopping || (!model.isSignedIn && !texts.isOn && !texts.isRunning)
         ContentPage(title: "Messaggi", settingsLabel: "Impostazioni dei messaggi", status: status(texts)) {
             SettingsToggleRow("Messaggi su questo Mac", detail: Self.detail, isOn: isOn, disabled: disabled)
-            SettingsToggleRow("Notifica i nuovi messaggi", detail: "Una notifica per ogni SMS che arriva mentre i messaggi sono attivi.",
+            SettingsToggleRow("Notifica i nuovi messaggi",
                               isOn: $notify)
                 .onChange(of: notify) { _, enabled in if enabled { Notifier.requestPermission() } }
         } content: {
@@ -238,18 +238,24 @@ private struct ConversationView: View {
         VStack(spacing: 0) {
             header
             Hairline()
-            if all.isEmpty {
-                ContentPlaceholder(icon: "message", text: "Ancora nessun messaggio con questo numero.")
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(ChatLine.lines(all)) { ChatLineView(line: $0) }
+            Group {
+                if all.isEmpty {
+                    ContentPlaceholder(icon: "message", text: "Ancora nessun messaggio con questo numero.")
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(ChatLine.lines(all)) { ChatLineView(line: $0) }
+                        }
+                        .padding(ContentLayout.inset)
                     }
-                    .padding(ContentLayout.inset)
+                    // Opens at the latest text and stays there when one arrives.
+                    .defaultScrollAnchor(.bottom)
+                    .contentScroll()
                 }
-                // Opens at the latest text and stays there when one arrives.
-                .defaultScrollAnchor(.bottom)
-                .contentScroll()
+            }
+            // Over the texts and not between them and the field: they stay where they are.
+            .overlay(alignment: .bottom) {
+                if let error = texts.sendError { SendErrorBar(error: error) { texts.forgetSendError() } }
             }
             Hairline()
             if PhoneNumber.normalized(party) == nil {
@@ -295,29 +301,21 @@ private struct ConversationView: View {
     private var composer: some View {
         let texts = model.textsController
         let blocked = texts.sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return VStack(alignment: .leading, spacing: 8) {
-            if let error = texts.sendError {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.rowDetail)
-                    .foregroundStyle(Theme.destructive)
-                    .textSelection(.enabled)
+        return HStack(alignment: .bottom, spacing: 8) {
+            TextField("Messaggio", text: $draft, axis: .vertical)
+                .lineLimit(1...6)
+                .focused($focused)
+                .disabled(texts.sending)
+                .onSubmit(send)
+                .contentField()
+            Button(action: send) {
+                // The button keeps its width while the text is going out.
+                Text("Invia").opacity(texts.sending ? 0 : 1)
+                    .overlay { if texts.sending { ProgressView().controlSize(.small) } }
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Messaggio", text: $draft, axis: .vertical)
-                    .lineLimit(1...6)
-                    .focused($focused)
-                    .disabled(texts.sending)
-                    .onSubmit(send)
-                    .contentField()
-                Button(action: send) {
-                    // The button keeps its width while the text is going out.
-                    Text("Invia").opacity(texts.sending ? 0 : 1)
-                        .overlay { if texts.sending { ProgressView().controlSize(.small) } }
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(blocked)
-                .opacity(blocked ? 0.5 : 1)
-            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(blocked)
+            .opacity(blocked ? 0.5 : 1)
         }
         .padding(ContentLayout.inset)
     }
@@ -330,6 +328,34 @@ private struct ConversationView: View {
             if await model.textsController.send(body, to: party) { draft = "" }
             focused = true
         }
+    }
+}
+
+/// Why a text didn't go out, just above the field, until it is closed or another one is sent.
+private struct SendErrorBar: View {
+    let error: String
+    let close: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+            Text(verbatim: error)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: close) { Label("Chiudi", systemImage: "xmark") }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.mutedForeground)
+                .help("Chiudi")
+        }
+        .font(.rowDetail)
+        .foregroundStyle(Theme.destructive)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).strokeBorder(Theme.input))
+        .padding(ContentLayout.inset)
     }
 }
 

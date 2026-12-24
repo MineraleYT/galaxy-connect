@@ -117,20 +117,23 @@ struct ContentOff: View {
                 .toggleStyle(.switch)
                 .tint(Theme.primary)
                 .disabled(disabled)
-            Group {
-                if let progress {
-                    PageStatusLabel(status: .busy(progress))
-                } else if let error {
-                    Text(verbatim: error).foregroundStyle(Theme.destructive).textSelection(.enabled)
-                } else if let hint {
-                    Text(hint).foregroundStyle(Theme.mutedForeground)
+            // Three lines, whatever it says: nothing moves when it comes, goes or changes.
+            Text(verbatim: blankLines(3))
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .top) {
+                    if let progress {
+                        PageStatusLabel(status: .busy(progress))
+                    } else if let error {
+                        FittedText(.failure(error)).textSelection(.enabled)
+                    } else if let hint {
+                        FittedText(Text(hint)).foregroundStyle(Theme.mutedForeground)
+                    }
                 }
-            }
-            .font(.rowDetail)
+                .font(.rowDetail)
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
-        // Room for all of it: nothing moves when the last line comes and goes, or from page to page.
+        // The same from page to page.
         .frame(minHeight: 230, alignment: .top)
         .frame(maxWidth: 380)
         .padding(20)

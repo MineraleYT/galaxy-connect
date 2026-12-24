@@ -93,7 +93,7 @@ final class PhoneMediaController: NSObject, IOBluetoothL2CAPChannelDelegate {
             return
         }
         guard device.isPaired() else {
-            state = .failed(String(localized: "Il telefono non è associato a questo Mac via Bluetooth. Associalo in Impostazioni di Sistema > Bluetooth."))
+            state = .failed(String(localized: "Telefono non associato: fallo in Impostazioni di Sistema > Bluetooth."))
             return
         }
         state = .connecting

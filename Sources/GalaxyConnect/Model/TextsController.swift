@@ -231,6 +231,9 @@ final class TextsController {
         sendError = nil
     }
 
+    /// The user read why the last text didn't go out.
+    func forgetSendError() { sendError = nil }
+
     /// The open conversation came on screen or left it.
     func conversationShown(_ shown: Bool) {
         isShowing = shown

@@ -26,54 +26,7 @@ struct GeneralPage: View {
     var body: some View {
         SettingsSection(title: "Account Samsung") {
             SettingsGroup {
-                switch model.account {
-                case .loading:
-                    SettingsRow("Carico l'account…", detail: "Se macOS chiede la password del Portachiavi, consenti l'accesso a Galaxy Connect.") {
-                        ProgressView().controlSize(.small)
-                    }
-                case .signedOut:
-                    SettingsRow("Accedi con Samsung",
-                                detail: "Serve per riconoscere i tuoi dispositivi Galaxy. La password la inserisci solo sulla pagina di Samsung.") {
-                        Button("Accedi…") { model.signIn() }
-                            .buttonStyle(PrimaryButtonStyle())
-                    }
-                case .unreadable(let error):
-                    SettingsRow(title: Text("Non riesco a leggere l'account"), detail: Text(verbatim: error)) {
-                        HStack(spacing: 10) {
-                            Button("Esci…") { confirmSignOut = true }
-                                .buttonStyle(OutlineButtonStyle())
-                            Button("Riprova") { model.retryRestore() }
-                                .buttonStyle(PrimaryButtonStyle())
-                        }
-                    }
-                case .signingIn(let step):
-                    SettingsRow(title: Text("Accesso in corso"), detail: Text(verbatim: step)) {
-                        HStack(spacing: 10) {
-                            ProgressView().controlSize(.small)
-                            Button("Annulla") { model.cancelSignIn() }
-                                .buttonStyle(OutlineButtonStyle())
-                        }
-                    }
-                case .signedIn(let login):
-                    HStack(spacing: 14) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Account Samsung collegato").font(.rowTitle).foregroundStyle(Theme.foreground)
-                            HStack(spacing: 4) {
-                                Text("Accesso come").font(.rowDetail).foregroundStyle(Theme.mutedForeground)
-                                RevealableText(text: login)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        Button("Esci…") { confirmSignOut = true }
-                            .buttonStyle(OutlineButtonStyle())
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .frame(minHeight: 52)
-                }
-            }
-            if let error = model.accountError {
-                Text(error).font(.rowDetail).foregroundStyle(Theme.destructive).padding(.horizontal, 12)
+                Steady(AccountFace(account: model.account, error: model.accountError), among: AccountFace.all) { accountRow($0) }
             }
         }
         .confirmationDialog("Uscire dall'account Samsung?", isPresented: $confirmSignOut) {
@@ -84,8 +37,7 @@ struct GeneralPage: View {
 
         SettingsSection(title: "Questo Mac") {
             SettingsGroup {
-                SettingsRow("Nome del dispositivo",
-                            detail: "Come appare sui tuoi telefoni e tablet. Se lo lasci vuoto si usa il nome del Mac. Nell'elenco dispositivi dell'account Samsung si aggiorna al prossimo accesso.") {
+                SettingsRow("Nome del dispositivo") {
                     TextField("Nome", text: $deviceName, prompt: Text(MacName.system))
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
@@ -106,8 +58,7 @@ struct GeneralPage: View {
         if !model.devices.isEmpty {
             SettingsSection(title: "Dispositivi") {
                 SettingsGroup {
-                    SettingsRow("Dispositivo predefinito",
-                                detail: "Quello che usano Multi Control, File e le altre funzioni quando non scegli un dispositivo. Se non è collegato si usa il primo collegato, prima i telefoni.") {
+                    SettingsRow("Dispositivo predefinito") {
                         Picker("Dispositivo predefinito", selection: Binding(
                             get: { model.defaultDeviceID ?? "" },
                             set: { model.defaultDeviceID = $0.isEmpty ? nil : $0 }
@@ -125,37 +76,27 @@ struct GeneralPage: View {
 
         SettingsSection(title: "Avvio") {
             SettingsGroup {
-                SettingsToggleRow("Apri all'accesso", detail: "Galaxy Connect parte quando accedi al Mac.", isOn: Binding(
+                LoginItemRow(needsApproval: loginItem == .requiresApproval, error: loginError, isOn: Binding(
                     // Waiting for approval counts as on: it is registered, and turning it off withdraws it.
                     get: { loginItem == .enabled || loginItem == .requiresApproval },
                     set: { setLaunchAtLogin($0) }
                 ))
-                if loginItem == .requiresApproval {
-                    SettingsRow("Da consentire in Impostazioni di Sistema",
-                                detail: "macOS apre Galaxy Connect all'accesso solo dopo che lo attivi in Generali > Elementi login ed estensioni.") {
-                        Button("Apri Impostazioni…") { SMAppService.openSystemSettingsLoginItems() }
-                            .buttonStyle(OutlineButtonStyle())
-                    }
-                }
                 SettingsToggleRow("Mostra la finestra all'avvio",
-                                  detail: "Se è spento, Galaxy Connect parte solo nella barra dei menu.", isOn: $openWindow)
+                                  detail: "Se è spento, parte solo nella barra dei menu.", isOn: $openWindow)
                 SettingsToggleRow("Nascondi dal Dock",
-                                  detail: "Galaxy Connect resta solo nella barra dei menu, anche con la finestra aperta, e non compare con ⌘⇥.",
                                   isOn: $hideDockIcon)
                     .onChange(of: hideDockIcon) { AppDelegate.applyDockPreference() }
-            }
-            if let loginError {
-                Text(loginError).font(.rowDetail).foregroundStyle(Theme.destructive).padding(.horizontal, 12)
             }
         }
         // Coming back from System Settings, where the login item may have been allowed or removed.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             loginItem = SMAppService.mainApp.status
+            if loginItem == .enabled { loginError = nil }
         }
 
         SettingsSection(title: "Aspetto") {
             SettingsGroup {
-                SettingsRow("Tema", detail: "Colori di Galaxy Connect. Sistema segue l'aspetto di macOS.") {
+                SettingsRow("Tema") {
                     Picker("Tema", selection: Binding(
                         get: { appearance },
                         set: { new in ThemeSwitcher.switchTo(new) { appearance = new } }
@@ -166,44 +107,24 @@ struct GeneralPage: View {
                     .pickerStyle(.segmented)
                     .fixedSize()
                 }
-                SettingsRow("Lingua", detail: language == AppLanguage.atLaunch
-                            ? "Sistema segue la lingua di macOS."
-                            : "La nuova lingua si applica al riavvio di Galaxy Connect.") {
-                    HStack(spacing: 10) {
-                        if language != AppLanguage.atLaunch {
-                            Button("Riavvia ora") { Updater.shared.relaunch() }
-                                .buttonStyle(PrimaryButtonStyle())
-                        }
-                        Picker("Lingua", selection: Binding(
-                            get: { language },
-                            set: { language = $0; AppLanguage.save($0) }
-                        )) {
-                            ForEach(AppLanguage.allCases) { Text($0.title).tag($0) }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .fixedSize()
-                    }
-                }
+                LanguageRow(changed: language != AppLanguage.atLaunch,
+                            language: Binding(get: { language }, set: { language = $0; AppLanguage.save($0) }))
             }
         }
 
         SettingsSection(title: "Notifiche") {
             SettingsGroup {
                 SettingsToggleRow("Dispositivo collegato o scollegato",
-                                  detail: "Avvisa quando un telefono o un tablet si collega a questo Mac o si allontana.",
                                   isOn: $notifyConnections)
                     .onChange(of: notifyConnections) { _, enabled in if enabled { Notifier.requestPermission() } }
                 SettingsToggleRow("Immagine ricevuta",
-                                  detail: "Avvisa quando un'immagine copiata su un dispositivo arriva negli appunti del Mac.",
                                   isOn: $notifyImages)
                     .onChange(of: notifyImages) { _, enabled in if enabled { Notifier.requestPermission() } }
                 SettingsToggleRow("Batteria bassa",
-                                  detail: "Avvisa quando la batteria di un telefono o di un tablet collegato scende al \(AppModel.batteryLow)%.",
+                                  detail: "Quando un dispositivo scende al \(AppModel.batteryLow)%.",
                                   isOn: $notifyBattery)
                     .onChange(of: notifyBattery) { _, enabled in if enabled { Notifier.requestPermission() } }
                 SettingsToggleRow("Chiamata non risposta",
-                                  detail: "Avvisa quando una chiamata ha squillato sul Mac e non hai risposto qui. Serve che le chiamate siano attive.",
                                   isOn: $notifyMissedCalls)
                     .onChange(of: notifyMissedCalls) { _, enabled in if enabled { Notifier.requestPermission() } }
             }
@@ -211,8 +132,7 @@ struct GeneralPage: View {
 
         SettingsSection(title: "Avanzate") {
             SettingsGroup {
-                SettingsRow("Presentazione",
-                            detail: "Rivedi il benvenuto e la prova di come si collega un dispositivo.") {
+                SettingsRow("Presentazione") {
                     Button("Mostra") {
                         onboardingStarted = true
                         withAnimation(.easeInOut(duration: 0.35)) { onboardingDone = false }
@@ -220,7 +140,7 @@ struct GeneralPage: View {
                     .buttonStyle(OutlineButtonStyle())
                 }
                 SettingsRow("Ripristina le impostazioni",
-                            detail: "Riporta interruttori e preferenze ai valori iniziali. Account e dispositivi restano.") {
+                            detail: "Account e dispositivi restano.") {
                     Button("Ripristina…") { confirmReset = true }
                         .buttonStyle(OutlineButtonStyle(destructive: true))
                 }
@@ -251,14 +171,124 @@ struct GeneralPage: View {
         DebugSection()
     }
 
+    /// The account's row: a sign-in that didn't work says why in the row itself.
+    @ViewBuilder private func accountRow(_ face: AccountFace) -> some View {
+        switch face.account {
+        case .loading:
+            SettingsRow("Carico l'account…", detail: "Se macOS chiede la password, consenti l'accesso.") {
+                ProgressView().controlSize(.small)
+            }
+        case .signedOut:
+            SettingsRow(title: Text("Accedi con Samsung"), detail: face.error.map { .failure($0) }
+                        ?? Text("La password la inserisci solo sulla pagina di Samsung.")) {
+                Button("Accedi…") { model.signIn() }
+                    .buttonStyle(PrimaryButtonStyle())
+            }
+        case .unreadable(let error):
+            SettingsRow(title: Text("Non riesco a leggere l'account"), detail: .failure(error)) {
+                HStack(spacing: 10) {
+                    Button("Esci…") { confirmSignOut = true }
+                        .buttonStyle(OutlineButtonStyle())
+                    Button("Riprova") { model.retryRestore() }
+                        .buttonStyle(PrimaryButtonStyle())
+                }
+            }
+        case .signingIn(let step):
+            SettingsRow(title: Text("Accesso in corso"), detail: Text(verbatim: step)) {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Button("Annulla") { model.cancelSignIn() }
+                        .buttonStyle(OutlineButtonStyle())
+                }
+            }
+        case .signedIn(let login):
+            HStack(spacing: 14) {
+                RowText(title: Text("Account Samsung collegato")) {
+                    if let error = face.error {
+                        FittedText(.failure(error))
+                    } else {
+                        HStack(spacing: 4) {
+                            Text("Accesso come")
+                            RevealableText(text: login)
+                        }
+                    }
+                }
+                Button("Esci…") { confirmSignOut = true }
+                    .buttonStyle(OutlineButtonStyle())
+            }
+            .settingsRow()
+        }
+    }
+
     private func setLaunchAtLogin(_ enabled: Bool) {
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             loginError = nil
         } catch {
-            loginError = String(localized: "macOS non ha permesso di cambiare l'avvio automatico. Controlla Impostazioni di Sistema > Generali > Elementi login ed estensioni.")
+            loginError = String(localized: "macOS non l'ha permesso. Controlla Elementi login ed estensioni.")
         }
         loginItem = SMAppService.mainApp.status
+    }
+}
+
+/// What the account's row can show, here and in the welcome screens.
+struct AccountFace {
+    let account: AppModel.Account
+    var error: String?
+
+    static let all = [AccountFace(account: .loading), AccountFace(account: .unreadable(blankLines(2))), AccountFace(account: .signedOut),
+                      AccountFace(account: .signedOut, error: blankLines(2)), AccountFace(account: .signingIn(blankLines(2))),
+                      AccountFace(account: .signedIn(login: " ")), AccountFace(account: .signedIn(login: " "), error: blankLines(2))]
+}
+
+/// The switch that opens the app at login, with what macOS still needs for it or why it said no.
+struct LoginItemRow: View {
+    var needsApproval = false
+    var error: String?
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Steady((needsApproval, error), among: [(false, nil), (true, nil), (false, blankLines(2)), (true, blankLines(2))]) { needsApproval, error in
+            SettingsRow(title: Text("Apri all'accesso"), detail: detail(needsApproval: needsApproval, error: error)) {
+                HStack(spacing: 10) {
+                    if needsApproval {
+                        Button("Apri Impostazioni…") { SMAppService.openSystemSettingsLoginItems() }
+                            .buttonStyle(OutlineButtonStyle())
+                    }
+                    RowSwitch("Apri all'accesso", isOn: $isOn)
+                }
+            }
+        }
+    }
+
+    private func detail(needsApproval: Bool, error: String?) -> Text? {
+        if let error { return .failure(error) }
+        return needsApproval ? Text("Consentilo in Elementi login ed estensioni.") : nil
+    }
+}
+
+struct LanguageRow: View {
+    /// Not the one the app was started with: it needs a restart.
+    let changed: Bool
+    @Binding var language: AppLanguage
+
+    var body: some View {
+        Steady(changed, among: [false, true]) { changed in
+            SettingsRow("Lingua", detail: changed ? "Si applica al riavvio." : nil) {
+                HStack(spacing: 10) {
+                    if changed {
+                        Button("Riavvia ora") { Updater.shared.relaunch() }
+                            .buttonStyle(PrimaryButtonStyle())
+                    }
+                    Picker("Lingua", selection: $language) {
+                        ForEach(AppLanguage.allCases) { Text($0.title).tag($0) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .fixedSize()
+                }
+            }
+        }
     }
 }
 
@@ -271,9 +301,9 @@ struct ClipboardPage: View {
     var body: some View {
         ContentPage(title: "Appunti", settingsLabel: "Impostazioni degli appunti") {
             SettingsToggleRow("Appunti condivisi", detail: "Copia sul telefono, incolla sul Mac. E viceversa.", isOn: $clipboard)
-            SettingsToggleRow("Includi immagini", detail: "Le immagini passano via Wi‑Fi e usano più batteria sul telefono.", isOn: $images)
+            SettingsToggleRow("Includi immagini", detail: "Via Wi‑Fi: usa più batteria sul telefono.", isOn: $images)
                 .disabled(!clipboard)
-            SettingsRow("Cronologia", detail: "Elementi mostrati nella pagina e nel menu della barra dei menu.") {
+            SettingsRow("Cronologia") {
                 Picker("Cronologia", selection: $history) {
                     Text("Nessuno").tag(0)
                     Text("3 elementi").tag(3)
@@ -411,46 +441,73 @@ struct FindPage: View {
         SettingsSection(title: "Samsung Find") {
             SettingsGroup {
                 SettingsToggleRow("Trova questo Mac",
-                                  detail: "Il Mac compare in Samsung Find sui tuoi telefoni e tablet Galaxy, con posizione e batteria.",
+                                  detail: "Compare in Samsung Find con posizione e batteria.",
                                   isOn: Binding(get: { model.findEnabled }, set: { model.findEnabled = $0 }),
                                   disabled: !model.isSignedIn)
-                if model.findEnabled, let status {
-                    SettingsRow(title: status.title, detail: status.detail) {
-                        if model.findState == .starting { ProgressView().controlSize(.small) }
+                // Always there, also while it is off: turning it on moves nothing.
+                Steady(status, among: FindStatus.all) { status in
+                    SettingsRow(title: Text(status.title), detail: status.detail) {
+                        switch status {
+                        case .starting: ProgressView().controlSize(.small)
                         // Signing in over the saved account keeps this Mac's ID: signing out first would
                         // leave this entry behind in Samsung Find.
-                        if case .failed = model.findState { Button("Accedi…") { model.signIn() } }
+                        case .failed: Button("Accedi…") { model.signIn() }.buttonStyle(OutlineButtonStyle())
+                        default: EmptyView()
+                        }
                     }
                 }
-            }
-            if !model.isSignedIn {
-                Text("Accedi con Samsung in Generale per usare Samsung Find.")
-                    .font(.rowDetail).foregroundStyle(Theme.mutedForeground).padding(.horizontal, 12)
             }
         }
         SettingsSection(title: "Come funziona") {
             SettingsGroup {
                 SettingsRow("Posizione e batteria",
-                            detail: "Aprendo il Mac in Samsung Find vedi dove si trova e quanta batteria ha. Il Mac risponde solo mentre è acceso e Galaxy Connect è aperto.") { EmptyView() }
+                            detail: "Solo con il Mac acceso e Galaxy Connect aperto.") { EmptyView() }
                 SettingsRow("Cerca nelle vicinanze",
-                            detail: "Il Mac suona per 30 secondi. Samsung Find non mostra la distanza: macOS non permette di inviare il segnale Bluetooth che usa.") { EmptyView() }
+                            detail: "Il Mac suona per 30 secondi. La distanza non si vede.") { EmptyView() }
                 SettingsRow("Mac spento o in stop",
-                            detail: "Non è trovabile: la ricerca offline richiede il firmware dei Galaxy Book.") { EmptyView() }
+                            detail: "Non è trovabile.") { EmptyView() }
             }
         }
     }
 
-    /// What is happening, or why it does not work.
-    private var status: (title: Text, detail: Text)? {
-        switch model.findState {
-        case .off: return nil
-        case .starting: return (Text("Registro questo Mac…"), Text("Samsung Find lo mostra tra pochi secondi."))
-        // The reason comes from the server or the network: shown as is.
-        case .failed(let reason): return (Text("Samsung Find non risponde, riprovo tra poco"), Text(verbatim: reason))
-        case .active:
-            return model.findLocationAllowed
-                ? (Text("Attivo"), Text("Il Mac è visibile in Samsung Find."))
-                : (Text("Posizione non consentita"), Text("Consenti la posizione a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Localizzazione, altrimenti Samsung Find non vede dove si trova il Mac."))
+    private var status: FindStatus {
+        guard model.isSignedIn else { return .signedOut }
+        guard model.findEnabled else { return .off }
+        return switch model.findState {
+        case .off: .off
+        case .starting: .starting
+        case .failed(let reason): .failed(reason)
+        case .active: model.findLocationAllowed ? .active : .noLocation
+        }
+    }
+}
+
+/// What Samsung Find is doing, or why it does not work.
+enum FindStatus {
+    case signedOut, off, starting, active, noLocation
+    /// The reason comes from the server or the network: shown as is.
+    case failed(String)
+
+    static let all: [FindStatus] = [.signedOut, .off, .starting, .active, .noLocation, .failed(blankLines(2))]
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .signedOut, .off: "Non attivo"
+        case .starting: "Registro questo Mac…"
+        case .active: "Attivo"
+        case .noLocation: "Posizione non consentita"
+        case .failed: "Samsung Find non risponde, riprovo tra poco"
+        }
+    }
+
+    var detail: Text {
+        switch self {
+        case .signedOut: Text("Accedi con Samsung in Generale per usare Samsung Find.")
+        case .off: Text("Il Mac non compare in Samsung Find.")
+        case .starting: Text("Samsung Find lo mostra tra pochi secondi.")
+        case .active: Text("Il Mac è visibile in Samsung Find.")
+        case .noLocation: Text("Consentila in Privacy e sicurezza > Localizzazione.")
+        case .failed(let reason): .failure(reason)
         }
     }
 }
@@ -482,28 +539,42 @@ struct BudsPage: View {
                         }
                     }
                     SettingsToggleRow("Cambio automatico",
-                                      detail: "Quando il Mac inizia a riprodurre audio, le Buds passano al Mac. Il telefono le riprende quando riparte lì.",
+                                      detail: "Le Buds passano al Mac quando riproduce audio.",
                                       isOn: $model.budsAutoSwitch)
-                    SettingsRow(title: Text(verbatim: model.selectedBuds?.name ?? ""), detail: budsDetail) {
-                        switch model.budsState {
-                        case .switching:
-                            ProgressView().controlSize(.small)
-                        default:
-                            Button("Usa sul Mac") { model.moveAudioToMac() }
-                                .buttonStyle(OutlineButtonStyle())
-                        }
-                    }
+                    BudsRow(name: model.selectedBuds?.name ?? "", state: model.budsState) { model.moveAudioToMac() }
                 }
             }
         }
     }
 
-    private var budsDetail: Text? {
-        switch model.budsState {
-        case .idle: nil
+}
+
+/// The Buds in use, and a button that moves their audio here.
+struct BudsRow: View {
+    let name: String
+    let state: BudsController.State
+    let move: () -> Void
+
+    var body: some View {
+        Steady(state, among: [.idle, .switching, .onMac, .failed(blankLines(2))]) { state in
+            SettingsRow(title: Text(verbatim: name), detail: detail(state)) {
+                switch state {
+                case .switching:
+                    ProgressView().controlSize(.small)
+                default:
+                    Button("Usa sul Mac", action: move)
+                        .buttonStyle(OutlineButtonStyle())
+                }
+            }
+        }
+    }
+
+    private func detail(_ state: BudsController.State) -> Text {
+        switch state {
+        case .idle: Text("Sposta qui l'audio delle Buds.")
         case .switching: Text("Sposto l'audio sul Mac…")
         case .onMac: Text("Audio sul Mac")
-        case .failed(let reason): Text(verbatim: reason)
+        case .failed(let reason): .failure(reason)
         }
     }
 }
@@ -516,7 +587,7 @@ struct CallsPage: View {
     @AppStorage(Prefs.callPauseMedia) private var pauseMedia = true
     @AppStorage(Prefs.callResumeMedia) private var resumeMedia = true
 
-    private static let detail: LocalizedStringKey = "Resta collegato a Samsung: le chiamate in arrivo sul telefono squillano anche qui e puoi rispondere dal Mac. Il Mac non chiama mai da solo."
+    private static let detail: LocalizedStringKey = "Le chiamate del telefono squillano anche qui."
 
     var body: some View {
         let calls = model.callsController
@@ -526,11 +597,14 @@ struct CallsPage: View {
             SettingsToggleRow("Ricevi le chiamate su questo Mac", detail: Self.detail, isOn: isOn, disabled: disabled)
             PhoneBookRow(phoneBook: calls.phoneBook, busy: calls.call != nil)
             // macOS's permission prompt must not cover a ringing call.
-            SettingsToggleRow("Usa anche i Contatti del Mac", detail: contactsDetail(calls.contacts),
-                              isOn: Binding(get: { calls.contacts.isOn }, set: { calls.contacts.setOn($0) }),
-                              disabled: calls.call?.isRinging == true)
-            SettingsRow("Avviso di chiamata in arrivo",
-                        detail: "Come il Mac ti mostra chi chiama. Il pop-up ha l'aspetto di una notifica, con Accetta e Rifiuta sempre visibili; nella notifica di sistema macOS li mette sotto Opzioni.") {
+            Steady(calls.contacts.isBlocked, among: [false, true]) { blocked in
+                SettingsToggleRow("Usa anche i Contatti del Mac", detail: blocked
+                                    ? "Consentili in Privacy e sicurezza > Contatti."
+                                    : "Per chi non è nella rubrica del telefono.",
+                                  isOn: Binding(get: { calls.contacts.isOn }, set: { calls.contacts.setOn($0) }),
+                                  disabled: calls.call?.isRinging == true)
+            }
+            SettingsRow("Avviso di chiamata in arrivo") {
                 Picker("Avviso di chiamata in arrivo", selection: $callAlert) {
                     Text("Pop-up").tag(CallsController.Alert.popup)
                     Text("Notifica di sistema").tag(CallsController.Alert.notification)
@@ -542,10 +616,10 @@ struct CallsPage: View {
                 .onChange(of: callAlert) { _, alert in if alert == .notification { Notifier.requestPermission() } }
             }
             SettingsToggleRow("Metti in pausa musica e video",
-                              detail: "Quando arriva una chiamata, il Mac mette in pausa ciò che sta riproducendo. Funziona con le app e i siti che rispondono ai tasti multimediali.",
+                              detail: "Quando arriva una chiamata.",
                               isOn: $pauseMedia)
             SettingsToggleRow("Riprendi al termine della chiamata",
-                              detail: "Fa ripartire solo ciò che la chiamata ha messo in pausa.",
+                              detail: "Solo ciò che la chiamata ha messo in pausa.",
                               isOn: $resumeMedia, disabled: !pauseMedia)
         } content: {
             // As in Messages, the switch stays in view until calls are ready: it slides over and says it is connecting.
@@ -588,12 +662,6 @@ struct CallsPage: View {
         if case .failed(let message) = calls.phase { return message }
         return nil
     }
-
-    private func contactsDetail(_ contacts: CallerContacts) -> LocalizedStringKey {
-        contacts.isBlocked
-            ? "Consenti l'accesso a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Contatti."
-            : "Per chi non è nella rubrica del telefono. I contatti restano sul Mac."
-    }
 }
 
 private extension PhoneBook {
@@ -608,12 +676,16 @@ private struct PhoneBookRow: View {
     let busy: Bool
 
     var body: some View {
-        SettingsRow("Mostra i nomi della rubrica del telefono", detail: detail) {
+        Steady(status, among: PhoneBookStatus.all) { row($0) }
+    }
+
+    private func row(_ status: PhoneBookStatus) -> some View {
+        SettingsRow("Mostra i nomi della rubrica del telefono", detail: status.detail) {
             HStack(spacing: 10) {
-                if phoneBook.isReading {
+                if case .reading = status {
                     ProgressView().controlSize(.small)
-                } else if phoneBook.isOn, phoneBook.phone?.connected == true {
-                    Button(phoneBook.problem == nil ? "Aggiorna" : "Riprova") { phoneBook.readNow() }
+                } else if status.canRead(connected: phoneBook.phone?.connected == true) {
+                    Button(status.isProblem ? "Riprova" : "Aggiorna") { phoneBook.readNow() }
                         .buttonStyle(OutlineButtonStyle())
                         .disabled(busy)
                 }
@@ -627,21 +699,49 @@ private struct PhoneBookRow: View {
         }
     }
 
-    private var detail: LocalizedStringKey {
-        guard phoneBook.isOn else {
-            return "Copia sul Mac nomi e numeri dal telefono, via Bluetooth. Il telefono ti chiede di consentirlo. La copia è cifrata e si cancella quando spegni."
+    private var status: PhoneBookStatus {
+        guard phoneBook.isOn else { return .off }
+        if phoneBook.isReading { return .reading }
+        if let problem = phoneBook.problem, problem != .noAnswer || phoneBook.summary == nil { return .problem(problem) }
+        guard let summary = phoneBook.summary else { return .waiting }
+        return .read(count: summary.count, at: summary.readAt, stale: phoneBook.problem != nil)
+    }
+}
+
+/// How the copy of the phone's contacts is doing.
+enum PhoneBookStatus {
+    case off, waiting, reading
+    /// `stale`: the phone didn't answer the last time, and this is the copy from before.
+    case read(count: Int, at: Date, stale: Bool)
+    case problem(PhoneBook.Problem)
+
+    static let all: [PhoneBookStatus] = [.off, .waiting, .reading, .read(count: 10_000, at: .now, stale: false), .problem(.notPaired),
+                                         .problem(.refused), .problem(.locked), .problem(.unsupported), .problem(.noAnswer)]
+
+    var isProblem: Bool {
+        switch self {
+        case .problem, .read(_, _, stale: true): true
+        default: false
         }
-        if phoneBook.isReading { return "Leggo la rubrica… Se il telefono chiede l'accesso ai contatti, consentilo." }
-        switch phoneBook.problem {
-        case .notPaired: return "Il telefono non è associato a questo Mac via Bluetooth. Associalo in Impostazioni di Sistema > Bluetooth."
-        case .refused: return "Il telefono non ha consentito l'accesso. Premi Riprova e consentilo sul telefono; se non chiede nulla, attiva i contatti per questo Mac nelle sue impostazioni Bluetooth."
-        case .locked: return "Sblocca il telefono, poi premi Riprova."
-        case .unsupported: return "Il telefono non offre la rubrica via Bluetooth."
-        case .noAnswer where phoneBook.summary == nil: return "Il telefono non ha risposto. Tienilo vicino e premi Riprova."
-        case .noAnswer, nil: break
+    }
+
+    func canRead(connected: Bool) -> Bool {
+        if case .off = self { false } else { connected }
+    }
+
+    var detail: LocalizedStringKey {
+        switch self {
+        case .off: "Copiati via Bluetooth, cifrati sul Mac."
+        case .waiting: "Letta appena il telefono è collegato."
+        case .reading: "Consentilo sul telefono, se lo chiede."
+        case .read(let count, let date, _):
+            "\(count) contatti · \(date.formatted(date: .abbreviated, time: .shortened))"
+        case .problem(.notPaired): "Telefono non associato: fallo in Impostazioni di Sistema > Bluetooth."
+        case .problem(.refused): "Accesso negato: attiva i contatti nelle impostazioni Bluetooth del telefono."
+        case .problem(.locked): "Sblocca il telefono, poi premi Riprova."
+        case .problem(.unsupported): "Il telefono non offre la rubrica via Bluetooth."
+        case .problem(.noAnswer): "Non risponde. Avvicinalo e premi Riprova."
         }
-        guard let summary = phoneBook.summary else { return "La rubrica si legge appena il telefono è collegato." }
-        return "\(summary.count) contatti, letti \(summary.readAt.formatted(date: .abbreviated, time: .shortened)). Si aggiornano una volta al giorno."
     }
 }
 
@@ -858,7 +958,7 @@ struct NoDeviceView: View {
             ContentUnavailableView {
                 Label { Text("Carico l'account…") } icon: { ProgressView() }
             } description: {
-                Text("Se macOS chiede la password del Portachiavi, consenti l'accesso a Galaxy Connect.")
+                Text("Se macOS chiede la password, consenti l'accesso.")
             }
             .frame(maxWidth: .infinity, minHeight: 320)
         } else if case .unreadable(let error) = model.account {
@@ -909,7 +1009,7 @@ struct AboutPage: View {
         switch AppArchitecture.current {
         case .appleSilicon: "Apple Silicon (arm64)"
         case .intel: "Intel (x86_64)"
-        case .rosetta: "Intel (x86_64) con Rosetta. Senza Rosetta è più veloce: nel Finder apri le Informazioni dell'app e togli «Apri con Rosetta»."
+        case .rosetta: "Intel (x86_64) con Rosetta: è più lenta. Togli «Apri con Rosetta» nel Finder."
         }
     }
 
@@ -918,14 +1018,16 @@ struct AboutPage: View {
             SettingsGroup {
                 SettingsRow(title: Text("Versione"), detail: Text(verbatim: versionDetail)) { EmptyView() }
                 SettingsRow("Architettura", detail: architectureDetail) { EmptyView() }
-                UpdateRow(updater: updater)
+                UpdateRow(status: updater.status, lastCheck: updater.lastCheck, isReleaseBuild: updater.isReleaseBuild,
+                          canInstall: updater.canInstall, check: { updater.check() }, install: { updater.install() },
+                          restart: { updater.restart() })
                 if updater.isReleaseBuild {
                     SettingsToggleRow("Controlla automaticamente",
-                                      detail: "Cerca una nuova versione all'avvio e ogni sei ore e ti avvisa. La scarica solo quando premi Installa.",
+                                      detail: "All'avvio e ogni sei ore.",
                                       isOn: $updater.autoCheck)
                 }
                 SettingsToggleRow("Ricevi versioni beta",
-                                  detail: "Una nuova versione a ogni modifica, prima della release stabile. Può avere qualche problema in più.",
+                                  detail: "Più recenti, ma meno collaudate.",
                                   isOn: $updater.receiveBetas)
             }
             Text("Galaxy Connect non è affiliato a Samsung. Galaxy è un marchio di Samsung Electronics.")
@@ -948,23 +1050,43 @@ struct AboutPage: View {
 }
 
 /// What the updates are doing, and the button for the next step.
-private struct UpdateRow: View {
-    let updater: Updater
+struct UpdateRow: View {
+    let status: Updater.Status
+    var lastCheck: Date?
+    let isReleaseBuild: Bool
+    let canInstall: Bool
+    let check: () -> Void
+    let install: () -> Void
+    let restart: () -> Void
+
+    /// Everything an update goes through, with a version as long as they get.
+    static let states: [Updater.Status] = {
+        let page = URL(string: "https://github.com")!
+        let offer = UpdateOffer(version: AppVersion("10.10.10-beta.100")!, page: page,
+                                download: .init(url: page, sha256: "", size: 0, signature: page))
+        let reportedOnly = UpdateOffer(version: offer.version, page: page, download: nil)
+        return [.idle, .checking, .upToDate, .available(offer), .available(reportedOnly), .downloading(offer, progress: 1), .installing(offer),
+                .ready(offer), .failed(blankLines(2))]
+    }()
 
     var body: some View {
-        SettingsRow(title: Text("Aggiornamenti"), detail: Text(verbatim: detail)) {
+        Steady(status, among: Self.states) { row($0) }
+    }
+
+    private func row(_ status: Updater.Status) -> some View {
+        SettingsRow(title: Text("Aggiornamenti"), detail: detail(status)) {
             HStack(spacing: 8) {
-                switch updater.status {
+                switch status {
                 case .idle, .upToDate, .failed:
-                    Button("Controlla aggiornamenti") { updater.check() }
+                    Button("Controlla aggiornamenti") { check() }
                         .buttonStyle(OutlineButtonStyle())
                 case .checking:
                     ProgressView().controlSize(.small)
                 case .available(let offer):
                     Link("Novità", destination: offer.page)
                         .font(.system(size: 12.5))
-                    if offer.download != nil && updater.canInstall {
-                        Button("Installa") { updater.install() }
+                    if offer.download != nil && canInstall {
+                        Button("Installa") { install() }
                             .buttonStyle(PrimaryButtonStyle())
                     } else {
                         Link("Scarica", destination: offer.page)
@@ -975,40 +1097,35 @@ private struct UpdateRow: View {
                 case .installing:
                     ProgressView().controlSize(.small)
                 case .ready:
-                    Button("Riavvia ora") { updater.restart() }
+                    Button("Riavvia ora") { restart() }
                         .buttonStyle(PrimaryButtonStyle())
                 }
             }
         }
     }
 
-    private var detail: String {
-        switch updater.status {
+    private func detail(_ status: Updater.Status) -> Text {
+        switch status {
         case .idle:
-            return updater.lastCheck == nil ? String(localized: "Cerca una nuova versione su GitHub.") : String(localized: "Nessun controllo recente.")
+            return lastCheck == nil ? Text("Cerca una nuova versione.") : Text("Nessun controllo recente.")
         case .checking:
-            return String(localized: "Controllo in corso…")
+            return Text("Controllo in corso…")
         case .upToDate:
-            return String(localized: "Hai già l'ultima versione.")
+            return Text("Hai già l'ultima versione.")
         case .available(let offer):
-            if offer.download != nil && updater.canInstall {
-                return String(localized: "È disponibile Galaxy Connect \(offer.version.description).")
+            // A build from source is never replaced: nothing to explain there.
+            if isReleaseBuild && !canInstall {
+                return Text("\(offer.version.description): scaricala, la cartella dell'app non è scrivibile.")
             }
-            if !updater.isReleaseBuild {
-                return String(localized: "È disponibile Galaxy Connect \(offer.version.description). Questa copia è compilata dal codice sorgente: aggiornala da lì o scarica la release.")
-            }
-            if !updater.canInstall {
-                return String(localized: "È disponibile Galaxy Connect \(offer.version.description). Galaxy Connect non può scrivere nella cartella dell'app: scaricalo da GitHub.")
-            }
-            return String(localized: "È disponibile Galaxy Connect \(offer.version.description). Scaricalo da GitHub.")
+            return Text("È disponibile la \(offer.version.description).")
         case .downloading(let offer, let progress):
-            return String(localized: "Scarico Galaxy Connect \(offer.version.description)… \(Int(progress * 100))%")
+            return Text("Scarico la \(offer.version.description)… \(Int(progress * 100))%")
         case .installing(let offer):
-            return String(localized: "Controllo e preparo Galaxy Connect \(offer.version.description)…")
+            return Text("Preparo la \(offer.version.description)…")
         case .ready(let offer):
-            return String(localized: "Galaxy Connect \(offer.version.description) è pronto: prende il posto di questa versione quando riavvii o chiudi l'app.")
+            return Text("\(offer.version.description) pronta: riavvia per installarla.")
         case .failed(let message):
-            return String(localized: "Aggiornamento non riuscito: \(message)")
+            return .failure(message)
         }
     }
 }
@@ -1023,14 +1140,14 @@ private struct DebugSection: View {
                 SettingsToggleRow("Modalità debug",
                                   detail: debug.fromEnvironment
                                     ? "Attivata per questa esecuzione da GALAXY_CONNECT_DEBUG=1."
-                                    : "Mostra qui sotto i messaggi di diagnostica di Galaxy Connect. Password, token e contenuti degli appunti non compaiono mai.",
+                                    : "Mostra la diagnostica, mai password o appunti.",
                                   isOn: Binding(get: { debug.isEnabled }, set: { debug.enabledInSettings = $0 }),
                                   disabled: debug.fromEnvironment)
                 if debug.isEnabled {
                     SettingsToggleRow("Log dettagliato",
                                       detail: DebugLog.verboseByEnvironment
                                         ? "Attivato per questa esecuzione da GALAXY_CONNECT_DEBUG=2."
-                                        : "Registra anche ogni pacchetto scambiato con telefoni e tablet e lo stato delle Buds. Molte più righe: utile per i problemi di collegamento.",
+                                        : "Per i problemi di collegamento: molte più righe.",
                                       isOn: Binding(get: { DebugLog.verboseByEnvironment || debug.verboseInSettings },
                                                     set: { debug.verboseInSettings = $0 }),
                                       disabled: DebugLog.verboseByEnvironment)
@@ -1061,7 +1178,10 @@ private struct DebugLogView: View {
             .labelsHidden()
             .pickerStyle(.segmented)
             .fixedSize()
-            Text("\(shown.count) righe")
+            // As wide as it gets: with more digits the buttons could go to a second row, and the log would move.
+            Text("\(DebugLog.capacity) righe")
+                .hidden()
+                .overlay(alignment: .leading) { Text("\(shown.count) righe") }
                 .font(.rowDetail)
                 .foregroundStyle(Theme.mutedForeground)
                 .monospacedDigit()

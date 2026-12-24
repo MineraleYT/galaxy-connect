@@ -129,7 +129,7 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
 /// Decline / Accept buttons under the text. Hovering shows the close button on the corner, as on
 /// macOS's banners; it only hides the card (the call keeps ringing, and stays in the window).
 /// Caller text is shown as given, never as Markdown.
-private struct IncomingCallCard: View {
+struct IncomingCallCard: View {
     var caller: IncomingCallPanel.Caller
     let accept: () -> Void
     let decline: () -> Void
@@ -142,6 +142,7 @@ private struct IncomingCallCard: View {
     // Measured on macOS's banners: 344 pt wide, 14 pt side padding, text 59 pt from the left edge.
     private static let width: CGFloat = 344
     private static let radius: CGFloat = 20
+    private static let textHeight: CGFloat = 50   // three lines at 13 pt
     private static let accept = Color(nsColor: NSColor(srgbRed: 0x30 / 255, green: 0xD1 / 255, blue: 0x58 / 255, alpha: 1))   // systemGreen
     private static let decline = Color(nsColor: NSColor(srgbRed: 0xFF / 255, green: 0x45 / 255, blue: 0x3A / 255, alpha: 1))  // systemRed
 
@@ -197,7 +198,9 @@ private struct IncomingCallCard: View {
                 }
                 .monospacedDigit()
                 .foregroundStyle(.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                // Room for name and number from the start: the name may be found while it rings, and the
+                // buttons must not move under the pointer.
+                .frame(maxWidth: .infinity, minHeight: Self.textHeight, alignment: .topLeading)
             }
             .contentShape(Rectangle())
             .onTapGesture(perform: open)
