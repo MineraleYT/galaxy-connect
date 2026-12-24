@@ -223,6 +223,19 @@ Events supported: 1, 2, 5, 8, 9, 0x0A, 0x0B.
 - Two channels opened back to back (or within a second of the previous close) may
   close at once; one long-lived channel is fine.
 
+**Multi Control layout.** `DEVICE_LAYOUT_CHANGED` lists both screens in one plane, y down;
+the Mac stays at (0, 0). The phone's log (`adb logcat`, `MultiControl@…`) shows what
+`inputshare` 2.8 does with it:
+- `InputInjector: [startShare] startPoint` is the X, Y of FOCUS_DEVICE_CHANGED minus the
+  phone's own LEFT, TOP, in signed arithmetic: a phone-local X sent while LEFT was the
+  Mac's width gave `startPoint : -2876, 1019`, with no error.
+- `FocusChangeDetector: [startDetecting] in [LEFT]`: the edge that hands the focus back is
+  the one that touches the Mac in the layout. It is a few pixels wide (`Rect(0, -5 - 6, 2345)`).
+
+So a phone on the left goes at LEFT = -width, RIGHT = 0, and is entered near its right
+edge. galaxy-continuity-mac lays it out the same way. **The left side has not been tried on a
+device yet**: to check, look for `startDetecting] in [RIGHT]` and a positive `startPoint`.
+
 **Multi Control keys (works).** The phone's Multi Control service
 (`com.samsung.android.inputshare` 2.8) writes the 16-bit code of a `K` packet
 unchanged to a uinput keyboard (`libKeyboardLib.so`, `sendNativeKey`), so codes are

@@ -118,6 +118,7 @@ struct GeneralPage: View {
                         .labelsHidden()
                         .fixedSize()
                     }
+                    MultiControlShortcutRow()
                 }
             }
         }
@@ -230,6 +231,8 @@ struct GeneralPage: View {
                 Prefs.reset()
                 ThemeSwitcher.applySaved()
                 AppDelegate.applyDockPreference()
+                model.resetMultiControlSides()
+                model.multiControlShortcut = nil
                 model.defaultDeviceID = nil
                 model.findEnabled = false
                 model.budsAutoSwitch = false
