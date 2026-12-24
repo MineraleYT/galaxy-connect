@@ -1,0 +1,54 @@
+name: Retry jobs without a runner
+
+# GitHub has few macOS runners: a job that finds none within 15 minutes is cancelled and its run
+# fails without having run anything. This starts those jobs again, up to 3 attempts in all.
+# Runs that failed for any other reason are left alone.
+#
+# It has a write token and also follows runs of pull requests from forks, so it checks out and
+# runs nothing of theirs: it only reads the run's state through the API.
+# GitHub reads workflow_run workflows from the default branch: changes work once they are on main.
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - name: Run the failed jobs again if one never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_REF: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          # A job that never started has no runner; the annotation tells why.
+          jobs="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "cancelled" and .runner_id == 0) | .id')"
+          unacquired=""
+          for job in $jobs; do
+            messages="$(gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message')"
+            case "$messages" in *"was not acquired by Runner"*) unacquired="$job" ;; esac
+          done
+          if [ -z "$unacquired" ]; then echo "Every job got a runner: nothing to retry."; exit 0; fi
+
+          # Older code is not worth a runner, and its run could cancel the one of the newer code.
+          ref="$(jq -rn --arg ref "$HEAD_REF" '$ref | @uri')"
+          current="$(gh api "repos/$HEAD_REPO/commits/$ref" --jq .sha || true)"
+          if [ "$current" != "$HEAD_SHA" ]; then
+            echo "$HEAD_REF has moved on or is gone: not retrying."; exit 0
+          fi
+          gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs"
+          echo "Job $unacquired never got a runner: started the failed jobs again."
