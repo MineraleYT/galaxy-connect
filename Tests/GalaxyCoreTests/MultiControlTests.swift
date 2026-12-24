@@ -130,6 +130,86 @@ import Testing
         #expect(MultiControlEdge.returnPoint(leftAt: .zero, on: CGRect(x: 10, y: 10, width: 8, height: 1)) == CGPoint(x: 10, y: 10))
     }
 
+    /// The phone touches the Mac on the chosen side, and is entered 2 px inside
+    /// that edge. Coordinates minus the phone's LEFT must fall on its screen.
+    @Test(arguments: [(MultiControlSide.right, 1440, 2520, 1442, 2), (.left, -1080, 0, -3, 1077)])
+    func layoutAndEntryFollowTheSide(side: MultiControlSide, left: Int, right: Int, entryX: Int, localX: Int) throws {
+        var session = MultiControlSession(local: mac, hostWidth: 1440, hostHeight: 900, side: side)
+        let arrived = try session.receive(phoneInformation(#""LEFT":0,"TOP":0,"RIGHT":1080,"BOTTOM":2340"#))
+        let layout = try #require(sentParameters(arrived, "DEVICE_LAYOUT_CHANGED"))
+        let devices = try #require(layout["DEVICE_LIST"] as? [[String: Any]])
+        #expect(devices[0]["LEFT"] as? Int == 0 && devices[0]["RIGHT"] as? Int == 1440)
+        #expect(devices[1]["LEFT"] as? Int == left && devices[1]["RIGHT"] as? Int == right)
+        let taken = try session.takeControl(entry: 0)
+        let focus = try #require(sentParameters(taken, "FOCUS_DEVICE_CHANGED"))
+        #expect(focus["X"] as? Int == entryX && entryX - left == localX)
+        #expect(focus["Y"] as? Int == devices[1]["TOP"] as? Int)
+    }
+
+    /// Changing side tells a phone that is there; before that the first layout does.
+    @Test func movingToTheOtherSideSendsTheLayout() throws {
+        var session = MultiControlSession(local: mac, hostWidth: 1440, hostHeight: 900)
+        let early = try session.move(to: .left)
+        #expect(early.isEmpty && session.side == .left)
+        _ = try session.receive(phoneInformation(#""LEFT":0,"TOP":0,"RIGHT":1080,"BOTTOM":2340"#))
+        let same = try session.move(to: .left)
+        #expect(same.isEmpty)
+        let moved = try session.move(to: .right)
+        let layout = try #require(sentParameters(moved, "DEVICE_LAYOUT_CHANGED"))
+        #expect((layout["DEVICE_LIST"] as? [[String: Any]])?[1]["LEFT"] as? Int == 1440)
+        // Turned sideways on the left: still touching the Mac.
+        _ = try session.move(to: .left)
+        let rotated = try session.receive(phoneInformation(#""LEFT":-1080,"TOP":0,"RIGHT":1260,"BOTTOM":1080"#))
+        let turned = try #require(sentParameters(rotated, "DEVICE_LAYOUT_CHANGED"))
+        let phone = try #require((turned["DEVICE_LIST"] as? [[String: Any]])?[1])
+        #expect(phone["LEFT"] as? Int == -2340 && phone["RIGHT"] as? Int == 0)
+    }
+
+    /// The parameters of the first `name` message among the outputs.
+    private func sentParameters(_ outputs: [MultiControlSession.Output], _ name: String) -> [String: Any]? {
+        for case .send(let data) in outputs {
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], object["MSG"] as? String == name else { continue }
+            return object["PARAM"] as? [String: Any]
+        }
+        return nil
+    }
+
+    @Test func leftEdgeIsTheUncoveredLeftEdgeOfAnyScreen() {
+        // The external monitor on the left of the laptop, reaching higher.
+        let left = CGRect(x: -2560, y: -600, width: 2560, height: 1440)
+        let screens = [laptop, left]
+        #expect(MultiControlEdge.edgeScreen(at: CGPoint(x: 0, y: 870), side: .left, among: screens) == 0)
+        #expect(MultiControlEdge.edgeScreen(at: CGPoint(x: 0, y: 500), side: .left, among: screens) == nil)
+        #expect(MultiControlEdge.edgeScreen(at: CGPoint(x: -2560, y: 0), side: .left, among: screens) == 1)
+        #expect(MultiControlEdge.edgeScreen(at: CGPoint(x: 1439, y: 870), side: .left, among: screens) == nil)
+        #expect(MultiControlEdge.edgeScreen(at: CGPoint(x: 0, y: 870), side: .right, among: screens) == nil)
+        #expect(MultiControlEdge.outermostScreen(on: .left, among: screens) == 1)
+        #expect(MultiControlEdge.outermostScreen(on: .right, among: screens) == 0)
+        #expect(MultiControlEdge.outermostScreen(on: .left, among: []) == nil)
+    }
+
+    @Test func pointerReturnsInsideTheLeftEdge() {
+        #expect(MultiControlEdge.returnPoint(leftAt: CGPoint(x: 0, y: 870), on: laptop, side: .left) == CGPoint(x: 20, y: 870))
+        #expect(MultiControlEdge.returnPoint(leftAt: CGPoint(x: 1440, y: -900), on: external, side: .left, inset: 80) == CGPoint(x: 1520, y: -600))
+        #expect(MultiControlEdge.returnPoint(leftAt: .zero, on: CGRect(x: 10, y: 10, width: 8, height: 1), side: .left) == CGPoint(x: 17, y: 10))
+    }
+
+    /// With the Dock on the edge a touch is for the Dock; pushing on crosses.
+    @Test func theDockNeedsALongerPush() {
+        var push = MultiControlEdgePush()
+        func crosses(_ outward: CGFloat, _ time: TimeInterval, dock: Bool = true) -> Bool { push.push(outward, at: time, dock: dock) }
+        #expect(crosses(1, 0, dock: false))
+        #expect(!crosses(-5, 0, dock: false))
+        #expect(!crosses(200, 1))
+        // After a pause it starts over.
+        #expect(!crosses(200, 2))
+        #expect(crosses(60, 2.1))
+        // So does moving away from the edge.
+        #expect(!crosses(200, 2.2))
+        push.reset()
+        #expect(!crosses(200, 2.3))
+    }
+
     /// A key or button already down on the Mac when control moved to the phone
     /// comes back up on the Mac; the phone only sees what went down on it.
     @Test func heldBeforeCrossingIsReleasedOnTheMac() {

@@ -28,6 +28,12 @@ final class PhoneConnection {
     /// but not the status request: phones answer it only while "Auto Hotspot" is on,
     /// and One UI turns that off with airplane mode.
     var onBattery: ((Int?) -> Void)?
+    /// The app the device offers to continue here (Handoff), or nil when it stops.
+    var onHandoff: ((Handoff.Announcement?) -> Void)?
+    /// "Continua app" for this device: off, its announcements are ignored.
+    var continueAppsEnabled = true {
+        didSet { if !continueAppsEnabled { withdrawHandoff() } }
+    }
     /// The phone's "My devices" panel asks to switch a feature on or off; return whether it worked.
     var onFeatureRequest: ((MyDeviceCommand.Request) async -> Bool)?
     /// A device other than ours authenticated on our LAN announcement: hand it to its connection.
@@ -78,6 +84,10 @@ final class PhoneConnection {
     private var commandListener: NWListener?
     private var featureReply: CheckedContinuation<Bool, Never>?
     private var featureWaiters: [UInt8: CheckedContinuation<FeatureProtocol.Reply, Never>] = [:]
+    private var handoff = HandoffTracker()
+    private var handoffTimer: Timer?
+    /// `GET_DATA` requests on their way, per app: the page asked for and who waits for the answer.
+    private var handoffWaiters: [UInt8: (id: UUID, announcement: Handoff.Announcement, waiters: [CheckedContinuation<Handoff.Result?, Never>])] = [:]
     /// Latest request per waiter: a timeout acts only if its request is still the current one.
     private var featureReplyToken = 0
     private var featureWaiterTokens: [UInt8: Int] = [:]
@@ -282,6 +292,7 @@ final class PhoneConnection {
             #if DEBUG
             research.observe(advertisement: context)
             #endif
+            observeHandoff(context)
             guard clipboardEnabled else { return }
             settleOfflineCopy(context: context, fromAdvertisement: true)
             // Ask on Bluetooth, where the event came from: a Wi-Fi link may be dead without us knowing yet.
@@ -382,6 +393,11 @@ final class PhoneConnection {
         #if DEBUG
         if research.observe(packet, command, fingerprint: profile.accountFingerprint) { return }
         #endif
+        observeHandoff(packet.extendedContext)
+        // No return: the clipboard engine still reads the context these packets carry.
+        if let reply = Handoff.reply(handler: packet.handler, command: command) {
+            handoffWaiters.removeValue(forKey: reply.app)?.waiters.forEach { $0.resume(returning: reply.result) }
+        }
         if packet.handler == RemoteMedia.handler {
             if let event = RemoteMedia.parse(handler: packet.handler, command: command) { handleRemoteMedia(event, via: route) }
             return
@@ -568,6 +584,78 @@ final class PhoneConnection {
     }
     #endif
 
+    // MARK: Continue apps (Handoff, handler 3)
+
+    private func observeHandoff(_ context: Data) {
+        guard continueAppsEnabled, !context.isEmpty, let change = handoff.observe(context) else { return }
+        report(change)
+    }
+
+    private func report(_ change: HandoffTracker.Change) {
+        switch change {
+        case .offer(let announcement):
+            Log.link.info("Handoff: \(self.logTag, privacy: .public) offers app \(announcement.app, privacy: .public) sequence \(announcement.sequence, privacy: .public) version \(announcement.version, privacy: .public)")
+            watchHandoff()
+            onHandoff?(announcement)
+        case .withdraw:
+            Log.link.info("Handoff: \(self.logTag, privacy: .public) stopped offering")
+            stopWatchingHandoff()
+            onHandoff?(nil)
+        }
+    }
+
+    /// While something is offered: withdraws it once the device stops announcing it, even when no new context arrives.
+    private func watchHandoff() {
+        guard handoffTimer == nil else { return }
+        handoffTimer = .repeatingInMenus(every: 2, tolerance: 0.5) { [weak self] in
+            guard let self, let change = self.handoff.expire() else { return }
+            self.report(change)
+        }
+    }
+
+    private func stopWatchingHandoff() {
+        handoffTimer?.invalidate()
+        handoffTimer = nil
+    }
+
+    private func withdrawHandoff() {
+        stopWatchingHandoff()
+        guard handoff.current != nil else { return }
+        handoff.reset()
+        onHandoff?(nil)
+    }
+
+    /// Asks the device for the data of the app it offers (`GET_DATA`). Nil when it does not answer.
+    func fetchHandoff(_ announcement: Handoff.Announcement) async -> Handoff.Result? {
+        let app = announcement.app
+        // Answers carry only the app: one asked for the page before may bring that page. Wait for it, then ask.
+        while let pending = handoffWaiters[app], pending.announcement != announcement {
+            _ = await withCheckedContinuation { handoffWaiters[app]?.waiters.append($0) }
+        }
+        guard session != nil else { return nil }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Handoff.Result?, Never>) in
+            // A request already on its way for the same page answers this one too.
+            if handoffWaiters[app] != nil {
+                handoffWaiters[app]?.waiters.append(continuation)
+                return
+            }
+            let id = UUID()
+            handoffWaiters[app] = (id, announcement, [continuation])
+            send(.handoff, Handoff.getData(app: app))
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(8))
+                guard let self, self.handoffWaiters[app]?.id == id else { return }
+                self.handoffWaiters.removeValue(forKey: app)?.waiters.forEach { $0.resume(returning: nil) }
+            }
+        }
+    }
+
+    /// Tells the device its data was used here (`DATA_RECEIVED`).
+    func acknowledgeHandoff(app: UInt8) {
+        guard session != nil else { return }
+        send(.handoff, Handoff.dataReceived(app: app))
+    }
+
     /// Asks for the status, which carries the battery. The answer arrives through `onBattery`.
     func requestStatus() {
         guard session != nil else { return }
@@ -675,6 +763,10 @@ final class PhoneConnection {
         keepAliveTimer = nil
         statusTimer?.invalidate()
         statusTimer = nil
+        withdrawHandoff()
+        let handoffs = handoffWaiters
+        handoffWaiters = [:]
+        handoffs.values.flatMap(\.waiters).forEach { $0.resume(returning: nil) }
         statusCheck?.cancel()
         statusCheck = nil
         session = nil

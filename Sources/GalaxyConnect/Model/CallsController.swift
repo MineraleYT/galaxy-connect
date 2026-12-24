@@ -90,6 +90,11 @@ final class CallsController {
     @ObservationIgnored private var media: CallMediaControl?
     @ObservationIgnored private var ringer: Timer?
     @ObservationIgnored private let popup = IncomingCallPanel()
+    /// Pauses what plays on this Mac while there is a call.
+    @ObservationIgnored private let mediaHold = CallMediaHold(
+        player: MacMediaPlayer(),
+        shouldPause: { UserDefaults.standard.object(forKey: Prefs.callPauseMedia) as? Bool ?? true },
+        shouldResume: { UserDefaults.standard.object(forKey: Prefs.callResumeMedia) as? Bool ?? true })
     /// The call whose notification is on screen, to take it away once it stops ringing.
     @ObservationIgnored private var notifiedCallID: String?
 
@@ -221,6 +226,7 @@ final class CallsController {
             reconnecting = false
             lineCalls = []
             setCall(nil)
+            mediaHold.abandon()
             endMedia()
             if let failure, !(failure is CancellationError) {
                 Log.calls.error("Registration failed: \(LoggableError.describe(failure), privacy: .public)")
@@ -255,6 +261,7 @@ final class CallsController {
         registrar.onNotify = { [weak self, weak registrar] _ in
             guard let self, let registrar else { return }
             if self.lineCalls != registrar.lineCalls { self.lineCalls = registrar.lineCalls }
+            self.updateMediaHold()
             self.activity = Self.describe(registrar)
         }
         registrar.onIncomingCall = { [weak self, weak registrar] call in self?.incoming(call, next: { registrar?.nextRingingCall }) }
@@ -274,6 +281,7 @@ final class CallsController {
                 pacer.connectionLost(after: readySince.map { Date.now.timeIntervalSince($0) } ?? 0)
                 readySince = nil
                 lineCalls = []
+                mediaHold.abandon()
                 reconnecting = true
                 try await reconnect(registrar, pacer: pacer)
                 reconnecting = false
@@ -431,6 +439,7 @@ final class CallsController {
     private func setCall(_ value: IncomingCall?) {
         call = value
         callRevision &+= 1
+        updateMediaHold()
         if value?.isRinging == true {
             startRinging()
         } else {
@@ -441,6 +450,12 @@ final class CallsController {
                 notifiedCallID = nil
             }
         }
+    }
+
+    /// Counts the calls on the phone too: one answered there keeps the Mac's media paused until it ends.
+    private func updateMediaHold() {
+        let ringing = call?.isRinging == true || lineCalls.contains { $0.direction == .incoming && $0.isRinging }
+        mediaHold.update(ringing: ringing, busy: call != nil || !lineCalls.isEmpty)
     }
 
     /// Announces a call that started ringing here, as chosen on the Calls page. The notification
