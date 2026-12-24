@@ -992,6 +992,8 @@ private struct DeviceSheet: View {
         // How to use it goes in the row itself while it is on, not in a note below.
         let side = model.multiControlSide(of: device.id)
         let multiDetail: LocalizedStringKey = switch multiHere ? model.multiControl : .off {
+        case .ready where DockSide.current == side:
+            "Il Dock è su questo lato: per passare al dispositivo continua a spingere il puntatore contro il bordo. Esc tre volte per tornare al Mac."
         case .ready: side == .right
             ? "Spingi il puntatore oltre il bordo destro dello schermo. Esc tre volte per tornare al Mac."
             : "Spingi il puntatore oltre il bordo sinistro dello schermo. Esc tre volte per tornare al Mac."
@@ -1004,26 +1006,9 @@ private struct DeviceSheet: View {
         }
         FeatureRow(symbol: "cursorarrow.motionlines", title: "Multi Control", detail: multiDetail,
                    busy: multiHere && model.multiControl == .connecting,
-                   isOn: multiHere && (model.multiControl == .ready || model.multiControl == .controlling)) { on in
+                   isOn: multiHere && (model.multiControl == .ready || model.multiControl == .controlling),
+                   extra: AnyView(sidePicker(device))) { on in
             on ? model.connectMultiControl(on: device) : model.disconnectMultiControl()
-        }
-        SettingsRow(title: "Lato del Mac",
-                    detail: DockSide.current == side
-                        ? "Il Dock è su questo lato: per passare al dispositivo continua a spingere il puntatore contro il bordo."
-                        : "Da che parte tieni \(device.name)") {
-            // As in FeatureRow, to line up with the rows around it.
-            Image(systemName: "arrow.left.and.right")
-                .font(.system(size: 15))
-                .foregroundStyle(Theme.mutedForeground)
-                .frame(width: 22)
-        } accessory: {
-            Picker("Lato del Mac", selection: Binding(get: { side }, set: { model.setMultiControlSide($0, of: device.id) })) {
-                Text("Sinistra").tag(MultiControlSide.left)
-                Text("Destra").tag(MultiControlSide.right)
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .fixedSize()
         }
         let storageHere = model.storageDeviceID == device.id
         let mountedURL: URL? = if storageHere, case .mounted(let url) = model.storage { url } else { nil }
@@ -1086,6 +1071,19 @@ private struct DeviceSheet: View {
                 on ? model.requestSecondScreen() : model.stopSecondScreen()
             }
         }
+    }
+
+    /// Which side of the Mac the device is on, in Multi Control's own row. Arrows, to leave the text its room.
+    private func sidePicker(_ device: Device) -> some View {
+        Picker("Lato del Mac", selection: Binding(get: { model.multiControlSide(of: device.id) },
+                                                  set: { model.setMultiControlSide($0, of: device.id) })) {
+            Image(systemName: "arrow.left").accessibilityLabel("Sinistra").tag(MultiControlSide.left)
+            Image(systemName: "arrow.right").accessibilityLabel("Destra").tag(MultiControlSide.right)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .fixedSize()
+        .help("Da che parte tieni \(device.name)")
     }
 
     /// Anteprima while on; otherwise how to get a system camera if there is none.
