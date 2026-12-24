@@ -560,9 +560,7 @@ final class AppModel {
     /// The phone whose contacts name the callers: the one chosen in General, else the first.
     private func applyPhoneBook() {
         let phones = devices.filter { $0.kind == .phone }
-        let phoneBook = callsController.phoneBook
-        phoneBook.sharesLink = { [weak self] id in self?.phoneMediaDevices.contains(id) == true }
-        phoneBook.setPhone(phones.first { $0.id == defaultDeviceID } ?? phones.first)
+        callsController.phoneBook.setPhone(phones.first { $0.id == defaultDeviceID } ?? phones.first)
     }
 
     /// Play/pause, next, previous (over Multi Control) and volume (over AVRCP when it is up).

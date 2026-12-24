@@ -21,6 +21,22 @@ import Testing
         PhoneBookSession.packet(code, Data([0xCB, 0, 0, 0, 1]) + PhoneBookSession.header(id, Data(text.utf8)))
     }
 
+    /// The answer of a Galaxy S26 Ultra.
+    @Test func findsTheChannel() {
+        let answer = Data([0x07, 0, 1, 0, 0x1E, 0, 0x1B, 0x35, 0x19, 0x36, 0, 0x16, 0x09, 0, 4, 0x35, 0x11, 0x35, 3, 0x19, 1, 0,
+                           0x35, 5, 0x19, 0, 3, 0x08, 0x13, 0x35, 3, 0x19, 0, 8, 0])
+        var search = PhoneBookSearch()
+        #expect(search.receive(answer) == .channel(19))
+        var split = PhoneBookSearch()
+        #expect(split.receive(answer.prefix(20)) == nil)
+        #expect(split.receive(answer.dropFirst(20)) == .channel(19))
+        var empty = PhoneBookSearch()
+        #expect(empty.receive(Data([0x07, 0, 1, 0, 5, 0, 2, 0x35, 0, 0])) == PhoneBookSearch.Answer.none)
+        var error = PhoneBookSearch()
+        #expect(error.receive(Data([0x01, 0, 1, 0, 2, 0, 3])) == PhoneBookSearch.Answer.none)
+        #expect(PhoneBookSearch.request.count == 5 + Int(PhoneBookSearch.request[4]))
+    }
+
     @Test func asksForNamesAndNumbersOnly() throws {
         var session = PhoneBookSession()
         #expect(session.start() == Data([0x80, 0, 26, 0x10, 0, 0x20, 0, 0x46, 0, 19]) + PhoneBookSession.target)

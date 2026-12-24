@@ -29,8 +29,6 @@ final class PhoneBook {
     @ObservationIgnored var onChange: (() -> Void)?
     /// Whether there is a call on this Mac: the contacts are read later.
     @ObservationIgnored var isCalling: () -> Bool = { false }
-    /// Whether something else uses the Bluetooth classic link to the phone (Media control).
-    @ObservationIgnored var sharesLink: (_ phone: String) -> Bool = { _ in false }
 
     private static let freshness: TimeInterval = 24 * 3600
     /// Between attempts nobody asked for.
@@ -138,7 +136,7 @@ final class PhoneBook {
             do {
                 let reader = try PhoneBookReader(address: id)
                 self.reader = reader
-                let cards = try await reader.read(keepsLink: { sharesLink(id) })
+                let cards = try await reader.read()
                 let contacts = await Task.detached(priority: .utility) { VCard.contacts(from: cards) }.value
                 guard isOn, self.phone?.id == id else { return }
                 Log.link.info("Phone book: read \(contacts.count, privacy: .public) contacts")

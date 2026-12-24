@@ -140,6 +140,42 @@ public struct PhoneBookSession {
     }
 }
 
+/// Asks a phone which RFCOMM channel its contacts are on: one Bluetooth service discovery (SDP) request over
+/// L2CAP. `IOBluetoothDevice.performSDPQuery` can't: it never answers while only a BLE link is up.
+public struct PhoneBookSearch {
+    public enum Answer: Equatable, Sendable {
+        case channel(UInt8)
+        /// The phone doesn't offer its contacts.
+        case none
+    }
+
+    /// The L2CAP channel (PSM) of every device's service list.
+    public static let psm: UInt16 = 1
+
+    /// Protocols (attribute 4) of the services of class `0x112F`, in 512 bytes at most.
+    public static let request = Data([0x06, 0, 1, 0, 13, 0x35, 3, 0x19, 0x11, 0x2F, 0x02, 0x00, 0x35, 3, 0x09, 0, 4, 0])
+
+    private var received = Data()
+
+    public init() {}
+
+    /// Nil until the answer is whole.
+    public mutating func receive(_ data: Data) -> Answer? {
+        received.append(data)
+        let bytes = [UInt8](received)
+        guard bytes.count >= 5 else { return nil }
+        let end = 5 + (Int(bytes[3]) << 8 | Int(bytes[4]))
+        guard bytes.count >= end else { return nil }
+        // RFCOMM (UUID 3) followed by its channel, a one-byte number from 1 to 30.
+        let rfcomm: [UInt8] = [0x19, 0, 3, 0x08]
+        guard bytes[0] == 0x07, end >= 10 else { return Answer.none }
+        for start in 5..<(end - 4) where Array(bytes[start..<start + 4]) == rfcomm && (1...30).contains(bytes[start + 4]) {
+            return .channel(bytes[start + 4])
+        }
+        return Answer.none
+    }
+}
+
 /// Names and numbers out of vCard 3.0 text.
 public enum VCard {
     public static func contacts(from data: Data) -> [ContactDirectory.Contact] {

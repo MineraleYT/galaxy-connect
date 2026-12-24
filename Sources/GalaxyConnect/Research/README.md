@@ -132,16 +132,31 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 ### Caller names from the phone's contacts
 
 Calls bring a number, rarely a name. Where can the phone's own contacts come from? Studied on
-24 December 2026. **Nothing here was tried on a phone yet.** "Verified" means read in the source or
-page named: AOSP files are from branch `android16-release`, and One UI may differ.
+24 December 2026. "Read in the source" is AOSP's branch `android16-release`; "tried" is a Galaxy S26 Ultra
+(One UI 9, Android 17) with macOS 27.3. **Downloading the contacts was not tried yet**, only up to their count.
 
 | Route | On the phone | Verdict |
 |---|---|---|
-| Bluetooth PBAP | allow access to contacts once | **implemented as a prototype, untested** |
+| Bluetooth PBAP | allow access to contacts once | **implemented; tried up to the count of contacts** |
 | Samsung account and calling service (CMC) | – | no source of contacts found |
 | Own Android app (PR #229) | install an APK, one more permission | fallback |
 
-#### Verified
+#### Tried on the phone
+
+- One UI offers PBAP on RFCOMM channel 19, shows AOSP's request (`BluetoothPermissionActivity`) and remembers
+  the yes: later connections go straight through.
+- CONNECT and a GET of `telecom/pb.vcf` with a maximum of 0 entries (count only) work, 5 to 7 s from start to end,
+  most of it bringing up the classic link.
+- **`performSDPQuery` never answers while only the BLE link is up.** `IOBluetoothDevice.isConnected()` is true
+  for the BLE link too, so macOS returns success, opens no classic link and never calls back. `openConnection` before it
+  does not help. `openL2CAPChannelAsync` does bring the classic link up, so the app opens SDP (PSM 1)
+  and asks by itself (`PhoneBookSearch`).
+- With the channels closed macOS drops the classic link in about 4 s. `closeConnection()` is not
+  needed, and `isConnected()` can't tell when it would be.
+- The continuity link stayed up in the three runs that closed their channels before quitting. It dropped once, for 2 s, during
+  runs of a test tool that quit right after closing its channel; the cause was not confirmed.
+
+#### Read in the source
 
 **PBAP, the phone's side** (`packages/modules/Bluetooth`, `com.android.bluetooth.pbap`).
 - The server listens on RFCOMM and on L2CAP, both "secure": the other side must be paired and the
@@ -160,8 +175,8 @@ page named: AOSP files are from branch `android16-release`, and One UI may diffe
   The property selector drops what isn't asked for (photos, notes, addresses). Packets are 8 KB at most.
 
 **PBAP, the Mac's side.** macOS has no PBAP client API, only the service UUIDs. The public
-IOBluetooth has what a client needs: `performSDPQuery`, `openRFCOMMChannelAsync` (the app already uses both
-for Buds) and `IOBluetoothOBEXSession`. We write OBEX ourselves: three kinds of packet, testable without Bluetooth.
+IOBluetooth has what a client needs: L2CAP and RFCOMM channels (the app already uses both) and
+`IOBluetoothOBEXSession`. We write OBEX ourselves: three kinds of packet, testable without Bluetooth.
 
 **Samsung account and CMC.** The incoming INVITE has the number in the From display name and a
 token as SIP user. The device enrollment has services for calls, messages and their logs, none for
@@ -173,13 +188,6 @@ tablet uses its own contacts, not ones sent with the call. No endpoint was calle
 
 #### Hypotheses, still to check on a phone
 
-- One UI keeps AOSP's behaviour: same record, same request, answer remembered.
-- macOS lets an app open the PBAP channel, as it does for AVRCP and Buds.
-- With the continuity link already up, opening RFCOMM leaves it alone, as AVRCP does. The app reads
-  only then, and closes the classic link afterwards if it was not up before.
-- `IOBluetoothDevice.isConnected()` is about the classic link only. If it also counts the BLE one, the
-  app leaves the classic link to time out by itself.
-- `closeConnection()` with the continuity link up closes only the classic link.
 - Some thousands of contacts take seconds, not minutes.
 - Samsung Cloud syncs contacts for Samsung's own apps, but whether this Mac's sign-in could read them is
   unknown. It would also hold only the contacts saved in the Samsung account.
