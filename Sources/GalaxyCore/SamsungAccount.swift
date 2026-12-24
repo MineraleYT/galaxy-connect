@@ -257,32 +257,48 @@ public actor SamsungAccount {
     }
 
     func authorizeService(_ original: SamsungCredentials) async throws -> SamsungCredentials {
+        let token = try await authorize(client: Self.continuityClient, account: original,
+                                        refusal: "Samsung non ha autorizzato Galaxy Connect.") { authorization in
+            if let data = authorization["auth_data"] as? [String: Any], let user = data["userId"] as? String, user != original.userID {
+                throw GalaxyError.rejected("Samsung ha restituito un account diverso.")
+            }
+        }
+        let value = try updating(original, token: token)
+        try saveRefreshed(value)
+        return value
+    }
+
+    /// Turns the account's sign-in into a token for one of Samsung's OAuth clients (PKCE code exchange).
+    /// `refusal` is the error when Samsung gives no code; `check` sees the authorization before the code is spent.
+    func authorize(client: String, scope: String? = "offline.access", account: SamsungCredentials, refusal: String,
+                   check: ([String: Any]) throws -> Void = { _ in }) async throws -> [String: Any] {
         let verifier = SignInCrypto.randomURLSafe(bytes: 32)
-        var target = URLComponents(string: original.authServer + "/auth/oauth2/v2/authorize")!
-        target.queryItems = [
-            "response_type": "code", "serviceType": "M", "client_id": Self.continuityClient, "scope": "offline.access",
+        var query = [
+            "response_type": "code", "serviceType": "M", "client_id": client,
             "code_challenge": SignInCrypto.pkceChallenge(verifier), "code_challenge_method": "S256", "childAccountSupported": "Y",
-            "userauth_token": original.masterToken, "physical_address_text": original.deviceID, "login_id": original.loginID,
-        ].sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            "userauth_token": account.masterToken, "physical_address_text": account.deviceID, "login_id": account.loginID,
+        ]
+        query["scope"] = scope
+        var target = URLComponents(string: account.authServer + "/auth/oauth2/v2/authorize")!
+        target.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         let authorization: [String: Any]
         do {
             authorization = try await json(target.url!)
         } catch let error as SamsungHTTPError where [400, 401, 403].contains(error.status) {
             throw GalaxyError.rejected("L'accesso Samsung è scaduto. Accedi di nuovo.")
         }
-        guard let code = authorization["code"] as? String, !code.isEmpty else {
-            throw GalaxyError.rejected("Samsung non ha autorizzato Galaxy Connect.")
-        }
-        if let data = authorization["auth_data"] as? [String: Any], let user = data["userId"] as? String, user != original.userID {
-            throw GalaxyError.rejected("Samsung ha restituito un account diverso.")
-        }
-        let token = try await json(URL(string: original.authServer + "/auth/oauth2/token")!, form: [
-            "grant_type": "authorization_code", "code": code, "client_id": Self.continuityClient, "client_secret": "",
-            "physical_address_text": original.deviceID, "code_verifier": verifier,
+        guard let code = authorization["code"] as? String, !code.isEmpty else { throw GalaxyError.rejected(refusal) }
+        try check(authorization)
+        return try await json(URL(string: account.authServer + "/auth/oauth2/token")!, form: [
+            "grant_type": "authorization_code", "code": code, "client_id": client, "client_secret": "",
+            "physical_address_text": account.deviceID, "code_verifier": verifier,
         ])
-        let value = try updating(original, token: token)
-        try saveRefreshed(value)
-        return value
+    }
+
+    /// When a token just received expires; an hour when Samsung does not say.
+    func tokenExpiry(_ token: [String: Any]) -> Date {
+        let seconds = (token["expires_in"] as? NSNumber)?.doubleValue ?? Double(token["expires_in"] as? String ?? "") ?? 3600
+        return now().addingTimeInterval(seconds)
     }
 
     func updating(_ original: SamsungCredentials, token: [String: Any]) throws -> SamsungCredentials {
@@ -290,8 +306,7 @@ public actor SamsungAccount {
         var value = original
         value.accessToken = access
         if let refresh = token["refresh_token"] as? String, !refresh.isEmpty { value.refreshToken = refresh }
-        let seconds = (token["expires_in"] as? NSNumber)?.doubleValue ?? Double(token["expires_in"] as? String ?? "") ?? 3600
-        value.accessExpires = now().addingTimeInterval(seconds)
+        value.accessExpires = tokenExpiry(token)
         return value
     }
 

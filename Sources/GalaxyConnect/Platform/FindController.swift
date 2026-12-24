@@ -107,7 +107,7 @@ final class FindController: NSObject, CLLocationManagerDelegate {
                         // Not fatal: the device registration below still lists this Mac.
                         Log.account.error("Find push registration failed: \(LoggableError.describe(error), privacy: .public)")
                     }
-                    try await account.registerForFind(appVersion: Self.appVersion)
+                    try await account.registerForFind(appVersion: Updater.installedVersionString)
                     registered = true
                 }
                 let operations = try await account.pendingFindOperations()
@@ -208,11 +208,6 @@ final class FindController: NSObject, CLLocationManagerDelegate {
             return min(100, max(0, current * 100 / maximum))
         }
         return nil
-    }
-
-    static var appVersion: String {
-        let info = Bundle.main.infoDictionary ?? [:]
-        return (info["GalaxyConnectVersion"] as? String) ?? (info["CFBundleShortVersionString"] as? String) ?? "0.0.0"
     }
 
     // MARK: Location

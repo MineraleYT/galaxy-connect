@@ -184,30 +184,10 @@ public enum CameraShare {
 
 /// The few RTSP requests the phone's server ("MCF RTSP SERVER") understands.
 /// It looks the stream up by our IP, so the URL carries no path.
-public struct RTSPRequest: Equatable, Sendable {
-    public var method: String
-    public var url: String
-    public var cseq: Int
-    public var headers: [(String, String)]
-
-    public init(method: String, url: String, cseq: Int, headers: [(String, String)] = []) {
-        self.method = method
-        self.url = url
-        self.cseq = cseq
-        self.headers = headers
+public extension RTSPMessage {
+    static func request(_ method: String, _ url: String, cseq: Int, headers: [(String, String)] = []) -> RTSPMessage {
+        RTSPMessage(startLine: "\(method) \(url) RTSP/1.0", headers: [("CSeq", "\(cseq)"), ("User-Agent", "GalaxyConnect")] + headers)
     }
-
-    public static func == (a: RTSPRequest, b: RTSPRequest) -> Bool {
-        a.method == b.method && a.url == b.url && a.cseq == b.cseq && a.headers.map { "\($0.0):\($0.1)" } == b.headers.map { "\($0.0):\($0.1)" }
-    }
-
-    public var encoded: Data {
-        var text = "\(method) \(url) RTSP/1.0\r\nCSeq: \(cseq)\r\nUser-Agent: GalaxyConnect\r\n"
-        for (name, value) in headers { text += "\(name): \(value)\r\n" }
-        return Data((text + "\r\n").utf8)
-    }
-
-    public static func base(host: String, port: UInt16) -> String { "rtsp://\(host):\(port)/" }
 }
 
 public struct RTSPResponse: Equatable, Sendable {

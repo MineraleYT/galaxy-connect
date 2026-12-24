@@ -183,31 +183,12 @@ extension SamsungAccount {
            cached.expires > now().addingTimeInterval(120) {
             return cached.access
         }
-        let verifier = SignInCrypto.randomURLSafe(bytes: 32)
-        var target = URLComponents(string: account.authServer + "/auth/oauth2/v2/authorize")!
-        target.queryItems = [
-            "response_type": "code", "serviceType": "M", "client_id": Self.findClient, "scope": "offline.access",
-            "code_challenge": SignInCrypto.pkceChallenge(verifier), "code_challenge_method": "S256", "childAccountSupported": "Y",
-            "userauth_token": account.masterToken, "physical_address_text": account.deviceID, "login_id": account.loginID,
-        ].sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
-        let authorization: [String: Any]
-        do {
-            authorization = try await json(target.url!)
-        } catch let error as SamsungHTTPError where [400, 401, 403].contains(error.status) {
-            throw GalaxyError.rejected("L'accesso Samsung è scaduto. Accedi di nuovo.")
-        }
-        guard let code = authorization["code"] as? String, !code.isEmpty else {
-            throw GalaxyError.rejected("Samsung non ha autorizzato Samsung Find.")
-        }
-        let token = try await json(URL(string: account.authServer + "/auth/oauth2/token")!, form: [
-            "grant_type": "authorization_code", "code": code, "client_id": Self.findClient, "client_secret": "",
-            "physical_address_text": account.deviceID, "code_verifier": verifier,
-        ])
+        let token = try await authorize(client: Self.findClient, account: account,
+                                        refusal: "Samsung non ha autorizzato Samsung Find.")
         guard let access = token["access_token"] as? String, !access.isEmpty else {
             throw GalaxyError.rejected("Samsung non ha rilasciato l'autorizzazione per Samsung Find.")
         }
-        let seconds = (token["expires_in"] as? NSNumber)?.doubleValue ?? Double(token["expires_in"] as? String ?? "") ?? 3600
-        findToken = (access, now().addingTimeInterval(seconds), account.userID, account.deviceID)
+        findToken = (access, tokenExpiry(token), account.userID, account.deviceID)
         return access
     }
 

@@ -965,10 +965,7 @@ final class PhoneConnection {
             // Photos and image scans also go to the clipboard (and its history), like a copied image.
             if let text = RemoteMedia.text(data, name: name) {
                 // Document scan returned as text (OCR): paste it directly.
-                let pasteboard = NSPasteboard.general
-                pasteboard.clearContents()
-                pasteboard.setString(text, forType: .string)
-                PasteboardWrites.record(pasteboard.changeCount)
+                Self.writeToPasteboard(.text(text, html: nil))
                 self.onRemoteMedia?(.text(text))
                 return
             }
@@ -1013,19 +1010,15 @@ final class PhoneConnection {
 
     /// `report` false: the caller announces the image itself (remote media).
     private func deliverImage(_ data: Data, name: String, report: Bool = true) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        if let image = NSImage(data: data) { pasteboard.writeObjects([image]) }
-        let ext = (name as NSString).pathExtension.lowercased()
-        let type: NSPasteboard.PasteboardType? = switch ext {
-        case "png": .png
-        case "jpg", "jpeg": NSPasteboard.PasteboardType("public.jpeg")
-        case "heic": NSPasteboard.PasteboardType("public.heic")
-        default: nil
-        }
-        if let type { pasteboard.setData(data, forType: type) }
-        PasteboardWrites.record(pasteboard.changeCount)
+        Self.writeToPasteboard(.image(data, name: name))
         if report { onImage?(data, name) }
+    }
+
+    /// Puts something received on the Mac pasteboard, noted as ours so it is not announced back.
+    private static func writeToPasteboard(_ content: ClipItem.Content) {
+        let pasteboard = NSPasteboard.general
+        ClipItem(content: content, source: nil).write(to: pasteboard)
+        PasteboardWrites.record(pasteboard.changeCount)
     }
 
     private func perform(_ outputs: [ClipboardEngine.Output], via route: Route?) {
@@ -1034,11 +1027,7 @@ final class PhoneConnection {
             case .send(let handler, let command):
                 send(handler, command, via: route)
             case .received(let clip):
-                let pasteboard = NSPasteboard.general
-                pasteboard.clearContents()
-                pasteboard.setString(clip.text, forType: .string)
-                if let html = clip.html { pasteboard.setString(html, forType: .html) }
-                PasteboardWrites.record(pasteboard.changeCount)
+                Self.writeToPasteboard(.text(clip.text, html: clip.html))
                 Log.clipboard.info("Received \(clip.type, privacy: .public) clip, \(clip.text.count, privacy: .public) chars")
                 onClip?(clip)
             case .unsupported(let kind):

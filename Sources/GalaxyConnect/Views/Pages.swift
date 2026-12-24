@@ -38,13 +38,7 @@ struct GeneralPage: View {
                             .buttonStyle(PrimaryButtonStyle())
                     }
                 case .unreadable(let error):
-                    HStack(spacing: 14) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Non riesco a leggere l'account").font(.rowTitle).foregroundStyle(Theme.foreground)
-                            Text(verbatim: error).font(.rowDetail).foregroundStyle(Theme.mutedForeground)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    SettingsRow(title: Text("Non riesco a leggere l'account"), detail: Text(verbatim: error)) {
                         HStack(spacing: 10) {
                             Button("Esci…") { confirmSignOut = true }
                                 .buttonStyle(OutlineButtonStyle())
@@ -52,9 +46,6 @@ struct GeneralPage: View {
                                 .buttonStyle(PrimaryButtonStyle())
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .frame(minHeight: 52)
                 case .signingIn(let step):
                     SettingsRow(title: Text("Accesso in corso"), detail: Text(verbatim: step)) {
                         HStack(spacing: 10) {
@@ -334,7 +325,7 @@ private struct ClipHistoryRow: View {
                     .foregroundStyle(Theme.foreground)
                     .lineLimit(2)
                     .truncationMode(.tail)
-                Text(verbatim: subtitle)
+                Text(verbatim: clip.subtitle(at: now))
                     .font(.rowDetail)
                     .foregroundStyle(Theme.mutedForeground)
                     .monospacedDigit()
@@ -351,7 +342,7 @@ private struct ClipHistoryRow: View {
                 .help("Togli dalla cronologia")
             }
             .labelStyle(.iconOnly)
-            .buttonStyle(IconButtonStyle())
+            .buttonStyle(OutlineButtonStyle(iconOnly: true))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -405,13 +396,19 @@ private struct ClipHistoryRow: View {
                 .frame(width: 36)
         }
     }
+}
 
-    private var subtitle: String {
-        let source = clip.source ?? String(localized: "Questo Mac")
-        let when = now.timeIntervalSince(clip.receivedAt) < 60
+extension ClipItem {
+    /// Where it was copied and how long ago.
+    func subtitle(at now: Date) -> String { "\(source ?? String(localized: "Questo Mac")) · \(receivedAt.ago(at: now))" }
+}
+
+private extension Date {
+    /// "adesso" in the first minute, then "5 min fa".
+    func ago(at now: Date) -> String {
+        now.timeIntervalSince(self) < 60
             ? String(localized: "adesso")
-            : clip.receivedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
-        return "\(source) · \(when)"
+            : formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
     }
 }
 
@@ -667,7 +664,7 @@ private struct RecentCallRow: View {
                     .monospacedDigit()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(verbatim: when)
+            Text(verbatim: call.endedAt.ago(at: now))
                 .font(.rowDetail)
                 .foregroundStyle(Theme.mutedForeground)
                 .monospacedDigit()
@@ -686,7 +683,7 @@ private struct RecentCallRow: View {
                 .help("Togli dalla cronologia")
             }
             .labelStyle(.iconOnly)
-            .buttonStyle(IconButtonStyle())
+            .buttonStyle(OutlineButtonStyle(iconOnly: true))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -700,12 +697,6 @@ private struct RecentCallRow: View {
         }
         let seconds = Int(duration)
         return String(localized: "Risposta su questo Mac · \(String(format: "%d:%02d", seconds / 60, seconds % 60))")
-    }
-
-    private var when: String {
-        now.timeIntervalSince(call.endedAt) < 60
-            ? String(localized: "adesso")
-            : call.endedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
     }
 }
 
