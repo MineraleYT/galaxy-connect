@@ -35,6 +35,7 @@ Control, or click it to open its panel with everything it can do.
 | Camera share | The phone's camera as a webcam, through OBS's virtual camera or in a preview window | Working |
 | Take photo, scan document | From the menu bar: the phone takes it, the result lands in the clipboard and Downloads | Working |
 | Calls | Calls to the phone ring on the Mac too; answer and talk through the Mac | Beta |
+| Messages | Read and send the phone's text messages (SMS) from the Mac | Beta |
 | Second screen | A Galaxy Tab as a second display, over a USB cable | Beta |
 | Media control | What the phone plays, with play/pause, next, previous and volume, in the app and the menu bar | Beta |
 | Galaxy Buds | Buds switch to the Mac by themselves | Beta |
@@ -90,6 +91,9 @@ key signed.
   Wi-Fi-only tablets don't report it.
 - **Phone files in Finder:** turn on **Storage share** in the phone's Connected devices
   settings.
+- **Messages:** on the phone, turn on texts in Settings > Connected devices > Call & text on
+  other devices, then turn on **Messages on this Mac** in the app. The Mac checks for new
+  messages every few seconds while the app is open; messages stay in memory only.
 - **Media control:** pair the phone with the Mac over Bluetooth, then turn on **Media
   control** in the phone's panel. Play/pause and track changes go through Multi Control and
   turn the phone's screen on.
@@ -182,11 +186,12 @@ for screenshots and UI work. The screenshots above come from it.
 
 | Variable | Values |
 |---|---|
-| `GALAXY_CONNECT_DEMO_PAGE` | `general`, `devices`, `clipboard`, `calls`, `buds`, `about` |
+| `GALAXY_CONNECT_DEMO_PAGE` | `general`, `devices`, `clipboard`, `calls`, `texts`, `buds`, `find`, `about` |
 | `GALAXY_CONNECT_DEMO_APPEARANCE` | `light`, `dark`, `system` |
 | `GALAXY_CONNECT_DEMO_SIZE` | `WxH` (for example `1100x720`) or `full` |
 | `GALAXY_CONNECT_DEMO_SIDEBAR` | `0` hides the sidebar, `1` shows it |
 | `GALAXY_CONNECT_DEMO_DOCKED` | `1`: the tablet is connected with Multi Control on |
+| `GALAXY_CONNECT_DEMO_TEXTS` | with `PAGE=texts`: `open` shows a conversation instead of the list |
 | `GALAXY_CONNECT_DEMO_SHEET` | with `DOCKED=1`: `phone` or `1` (the tablet) opens that device's panel |
 | `GALAXY_CONNECT_WALLPAPER` | a picture's path to use instead of the desktop's behind the Devices hub, or `none` for the plain gradient (the welcome screens have their own backdrop) |
 

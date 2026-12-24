@@ -6,7 +6,7 @@ import GalaxyCore
 /// Pages of the main window, in sidebar order.
 enum Page: String, CaseIterable, Identifiable, Hashable {
     case general, devices
-    case clipboard, calls, buds, find
+    case clipboard, calls, texts, buds, find
     case about
 
     var id: String { rawValue }
@@ -17,6 +17,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .devices: "Dispositivi"
         case .clipboard: "Appunti"
         case .calls: "Chiamate"
+        case .texts: "Messaggi"
         case .buds: "Buds"
         case .find: "Trova"
         case .about: "Informazioni"
@@ -29,6 +30,7 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .devices: "ipad.and.iphone"
         case .clipboard: "doc.on.clipboard"
         case .calls: "phone"
+        case .texts: "message"
         case .buds: "earbuds"
         case .find: "location.magnifyingglass"
         case .about: "info.circle"
@@ -37,14 +39,14 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
 
     /// Settings that apply to every device. Actions on one device (files, Multi Control,
     /// hotspot, second screen) live on that device's card in Dispositivi.
-    static let features: [Page] = [.clipboard, .calls, .buds, .find]
+    static let features: [Page] = [.clipboard, .calls, .texts, .buds, .find]
 
     /// Features whose protocol work is not finished yet. Shown with a badge,
     /// and their pages explain that instead of offering controls that do nothing.
     var inDevelopment: Bool { false }
 
     var badge: LocalizedStringKey? {
-        if self == .calls || self == .buds || self == .find { return "Beta" }
+        if self == .calls || self == .texts || self == .buds || self == .find { return "Beta" }
         return inDevelopment ? "Presto" : nil
     }
 }
@@ -243,10 +245,24 @@ final class AppModel {
 
     @ObservationIgnored private let samsung = SamsungAccount(http: URLSessionHTTPClient(), store: KeychainCredentialStore(),
                                                                        deviceName: { MacName.current })
+    /// This Mac's one device on the phone line, for calls and texts.
+    @ObservationIgnored private lazy var cmcEnrollment: CMCEnrollment = {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let journal = FileCallingJournal(url: support.appendingPathComponent("Galaxy Connect/cmc-pending-cleanup.json"))
+        return CMCEnrollment(account: samsung, journal: journal) { Log.calls.notice("\($0, privacy: .public)") }
+    }()
     @ObservationIgnored private(set) lazy var callsController: CallsController = {
-        let controller = CallsController(account: samsung)
+        let controller = CallsController(account: samsung, enrollment: cmcEnrollment)
         controller.onShowCall = { [weak self] in
             self?.page = .calls
+            NotificationCenter.default.post(name: .showMainWindow, object: nil)
+        }
+        return controller
+    }()
+    @ObservationIgnored private(set) lazy var textsController: TextsController = {
+        let controller = TextsController(account: samsung, enrollment: cmcEnrollment)
+        controller.onShow = { [weak self] in
+            self?.page = .texts
             NotificationCenter.default.post(name: .showMainWindow, object: nil)
         }
         return controller
@@ -731,6 +747,9 @@ final class AppModel {
         account = .signedIn(login: login)
         if let saved { apply(saved) }
         applyFind()
+        // Calls and texts start turned off: a device the last run left on the line (quit or crashed with
+        // them on) would make the phone count on a Mac that is not listening.
+        cmcEnrollment.recoverLeftoverInBackground()
         // Renew keys and the device list in the background.
         do {
             _ = try await renewProfile()
@@ -852,6 +871,7 @@ final class AppModel {
                 apply(profile)
                 scheduleKeyRenewal()
                 applyFind()
+                cmcEnrollment.recoverLeftoverInBackground()
             } catch is CancellationError {
                 Log.account.info("Sign-in cancelled")
                 account = before
@@ -875,8 +895,10 @@ final class AppModel {
         keyRenewal = nil
         // Calls belong to the account: hang up and remove this Mac from the line
         // (the lease it holds still carries its own tokens, so this works after the Keychain is cleared).
+        // Texts too: they share that device, and their texts belong to the account.
         callsController.cancel()
         callsController.phoneBook.signedOut()
+        textsController.cancel()
         endSessions(keeping: [])
         connections.values.forEach { $0.stop() }
         connections = [:]
@@ -897,6 +919,7 @@ final class AppModel {
     /// and the calling registration belong to the real account on this Mac: never touched here.
     private func signOutDemo() {
         callsController.cancel() // pretends too in demo mode
+        textsController.cancel()
         multiControl = .off
         multiControlDeviceID = nil
         presentedDeviceID = nil
@@ -1344,6 +1367,7 @@ final class AppModel {
             }
         }
         callsController.loadDemo(phone: devices.first)
+        textsController.loadDemo()
         phoneMediaDevices = ["phone"]
         var song = NowPlaying()
         song.title = "Clair de lune"
@@ -1404,6 +1428,8 @@ enum Prefs {
     static let hideDockIcon = "general.hideDockIcon"
     static let notifyBattery = "general.notify.battery"
     static let notifyMissedCalls = "general.notify.missedCalls"
+    /// A notification for every text that arrives while texts are on (Messages page). On unless turned off.
+    static let notifyTexts = "feature.texts.notify"
     /// The phone or tablet features use when none is chosen; empty means automatic.
     static let defaultDevice = "general.defaultDevice"
     /// A release build looks for updates by itself (Informazioni).
@@ -1420,7 +1446,7 @@ enum Prefs {
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
     private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, files, multiControl,
                                      budsSwitch, budsDevice, secondScreen, phoneMedia, openWindowAtLaunch, appearance,
-                                     notifyConnections, notifyImages, notifyBattery, notifyMissedCalls, callPhoneBook, callContacts,
+                                     notifyConnections, notifyImages, notifyBattery, notifyMissedCalls, notifyTexts, callPhoneBook, callContacts,
                                      hideDockIcon, defaultDevice, find]
 
     static func reset() {

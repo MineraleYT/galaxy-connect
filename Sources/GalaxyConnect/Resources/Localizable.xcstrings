@@ -31,6 +31,36 @@
         }
       }
     },
+    "%@ · Consegnato" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Delivered"
+          }
+        }
+      }
+    },
+    "%@ · Invio dal telefono…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Sending from the phone…"
+          }
+        }
+      }
+    },
+    "%@ · Nessuna conferma dal telefono" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · No confirmation from the phone"
+          }
+        }
+      }
+    },
     "%@ · compilata dal codice sorgente" : {
       "localizations" : {
         "en" : {
@@ -197,6 +227,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sign in with Samsung in General to use Samsung Find."
+          }
+        }
+      }
+    },
+    "Accedi con Samsung in Generale per usare i messaggi." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in with Samsung in General to use messages."
           }
         }
       }
@@ -407,6 +447,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Also in the menu bar. Play, pause and track changes use Multi Control and turn on the phone's screen."
+          }
+        }
+      }
+    },
+    "Ancora nessun messaggio con questo numero." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No messages with this number yet."
           }
         }
       }
@@ -1691,6 +1741,16 @@
         }
       }
     },
+    "Conversazioni" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conversations"
+          }
+        }
+      }
+    },
     "Conversione del microfono non riuscita." : {
       "localizations" : {
         "en" : {
@@ -2051,6 +2111,16 @@
         }
       }
     },
+    "Fatto: le chiamate non arrivano più su questo Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Done: calls no longer come to this Mac."
+          }
+        }
+      }
+    },
     "Fatto: nessun dispositivo è stato lasciato sul tuo account." : {
       "localizations" : {
         "en" : {
@@ -2067,6 +2137,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Files in Finder"
+          }
+        }
+      }
+    },
+    "Finché non torna la connessione i nuovi messaggi non arrivano qui. Il Mac riprova da solo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New messages don't arrive here until the connection is back. The Mac keeps trying by itself."
           }
         }
       }
@@ -3051,6 +3131,16 @@
         }
       }
     },
+    "Invia" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send"
+          }
+        }
+      }
+    },
     "Invio TCP: %@" : {
       "localizations" : {
         "en" : {
@@ -3271,6 +3361,16 @@
         }
       }
     },
+    "Leggi e invia gli SMS del telefono da qui: il telefono li manda e li riceve per il Mac. Mentre l'app è aperta il Mac controlla i nuovi messaggi ogni pochi secondi. I messaggi restano solo in memoria." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read and send the phone's text messages from here: the phone sends and receives them for the Mac. While the app is open, the Mac checks for new messages every few seconds. Messages are kept in memory only."
+          }
+        }
+      }
+    },
     "Leggo la rubrica… Se il telefono chiede l'accesso ai contatti, consentilo." : {
       "localizations" : {
         "en" : {
@@ -3331,12 +3431,72 @@
         }
       }
     },
+    "MMS: aprilo sul telefono" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MMS: open it on the phone"
+          }
+        }
+      }
+    },
     "Mac spento o in stop" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mac off or asleep"
+          }
+        }
+      }
+    },
+    "Messaggi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messages"
+          }
+        }
+      }
+    },
+    "Messaggi attivi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messages on"
+          }
+        }
+      }
+    },
+    "Messaggi su questo Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Messages on this Mac"
+          }
+        }
+      }
+    },
+    "Messaggio" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Message"
+          }
+        }
+      }
+    },
+    "Messaggio da %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Message from %@"
           }
         }
       }
@@ -3417,6 +3577,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Show Camera"
+          }
+        }
+      }
+    },
+    "Mostra i messaggi precedenti" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show earlier messages"
           }
         }
       }
@@ -3591,6 +3761,16 @@
         }
       }
     },
+    "Nessun messaggio nelle ultime due settimane." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No messages in the last two weeks."
+          }
+        }
+      }
+    },
     "Nessun telefono" : {
       "localizations" : {
         "en" : {
@@ -3731,6 +3911,16 @@
         }
       }
     },
+    "Non letto" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unread"
+          }
+        }
+      }
+    },
     "Non raggiungibile" : {
       "localizations" : {
         "en" : {
@@ -3747,6 +3937,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Out of reach: turn on Bluetooth on the device"
+          }
+        }
+      }
+    },
+    "Non riesco a leggere i messaggi, riprovo…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can't read messages, trying again…"
           }
         }
       }
@@ -3811,12 +4011,12 @@
         }
       }
     },
-    "Non sono riuscito a confermare la rimozione. Il Mac ritenterà alla prossima apertura." : {
+    "Non sono riuscito a confermare la rimozione. Il Mac riprova tra poco e alla prossima apertura." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Couldn't confirm the removal. The Mac will try again next time it opens."
+            "value" : "I couldn't confirm the removal. The Mac tries again shortly and the next time it opens."
           }
         }
       }
@@ -3871,6 +4071,16 @@
         }
       }
     },
+    "Notifica i nuovi messaggi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notify new messages"
+          }
+        }
+      }
+    },
     "Notifiche" : {
       "localizations" : {
         "en" : {
@@ -3887,6 +4097,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "What's New"
+          }
+        }
+      }
+    },
+    "Numero di telefono" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phone number"
           }
         }
       }
@@ -4197,6 +4417,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This Mac doesn't support the Bluetooth features needed."
+          }
+        }
+      }
+    },
+    "Questo mittente usa un nome al posto del numero: non si può rispondere." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This sender uses a name instead of a number: you can't reply."
           }
         }
       }
@@ -4541,6 +4771,16 @@
         }
       }
     },
+    "Samsung non offre i messaggi su altri dispositivi per questa linea." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samsung doesn't offer texts on other devices for this line."
+          }
+        }
+      }
+    },
     "Sblocca il Portachiavi per usare Galaxy Connect (errore %d)." : {
       "localizations" : {
         "en" : {
@@ -4677,6 +4917,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bluetooth write failed."
+          }
+        }
+      }
+    },
+    "Scrivi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Write"
           }
         }
       }
@@ -4881,6 +5131,16 @@
         }
       }
     },
+    "Sul telefono devono essere attivi i messaggi in Impostazioni > Dispositivi connessi > Chiamate e messaggi su altri dispositivi." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On the phone, turn on texts in Settings > Connected devices > Call & text on other devices."
+          }
+        }
+      }
+    },
     "Sulla linea adesso" : {
       "localizations" : {
         "en" : {
@@ -4967,6 +5227,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Remove from history"
+          }
+        }
+      }
+    },
+    "Tolgo le chiamate dalla registrazione di questo Mac (resta per i messaggi)…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taking calls off this Mac's registration (it stays for messages)…"
           }
         }
       }
@@ -5061,6 +5331,16 @@
         }
       }
     },
+    "Tu: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You: %@"
+          }
+        }
+      }
+    },
     "Tutti i dispositivi sono collegati." : {
       "localizations" : {
         "en" : {
@@ -5077,6 +5357,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "All"
+          }
+        }
+      }
+    },
+    "Ultimo controllo: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last checked: %@"
+          }
+        }
+      }
+    },
+    "Una notifica per ogni SMS che arriva mentre i messaggi sono attivi." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A notification for every text message that arrives while messages are on."
           }
         }
       }
