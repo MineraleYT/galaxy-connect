@@ -13,9 +13,11 @@
 > [Issues](https://github.com/MineraleYT/galaxy-connect/issues).
 
 <p align="center">
-  <img src="docs/media/galaxy-connect-tour.gif" alt="A tour of Galaxy Connect: drag the phone onto the Mac, Multi Control, the device panel, the shared clipboard, messages and calls">
+  <img src="docs/media/galaxy-connect-tour.webp" alt="A tour of Galaxy Connect: drag the phone onto the Mac, Multi Control, the device panel, the shared clipboard, messages and calls">
   <br>
   <a href="docs/media/galaxy-connect-tour.mp4">Watch the full video with sound</a>
+  <br>
+  <sub>3D models: <a href="https://sketchfab.com/3d-models/f6b0b940fb6a4286b18a674ef32af2d3">MacBook Pro 14"</a> by akshatmittal and <a href="https://sketchfab.com/3d-models/9cdcd5cff5e9496e88820d306acf4455">Galaxy S25 Ultra</a> by Roberto Domínguez, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, screens and materials changed.</sub>
 </p>
 
 ## What it does
