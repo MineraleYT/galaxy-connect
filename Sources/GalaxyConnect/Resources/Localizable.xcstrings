@@ -2431,12 +2431,12 @@
         }
       }
     },
-    "Il Dock è su questo lato: per passare al dispositivo continua a spingere il puntatore contro il bordo." : {
+    "Il Dock è su questo lato: per passare al dispositivo continua a spingere il puntatore contro il bordo. Esc tre volte per tornare al Mac." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The Dock is on this side: to move to the device, keep pushing the pointer against the edge."
+            "value" : "The Dock is on this side: to move to the device, keep pushing the pointer against the edge. Press Esc three times to return to the Mac."
           }
         }
       }
