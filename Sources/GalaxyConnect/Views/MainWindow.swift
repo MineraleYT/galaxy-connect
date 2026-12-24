@@ -483,9 +483,9 @@ struct PageContainer: View {
                 .padding(Self.hubInset)
                 .ignoresSafeArea(edges: .top)
                 .background(Theme.ground)
-        } else if page == .texts, model.textsController.isOn {
-            // The chat scrolls inside its box, which fills the page: same margins as the other pages.
-            TextsPage()
+        } else if page.fillsWindow {
+            // A `ContentPage`: it scrolls inside its box. Same margins as the other pages.
+            PageContent(page: page)
                 .frame(maxWidth: Self.readingWidth, maxHeight: .infinity, alignment: .top)
                 .padding(.horizontal, 28)
                 .padding(.top, 10)
@@ -520,6 +520,11 @@ struct PageContainer: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewport = $0 }
         .background(Theme.ground)
     }
+}
+
+private extension Page {
+    /// Whether the page has something to look at, in a box as tall as the window, and not only settings.
+    var fillsWindow: Bool { self == .calls || self == .texts }
 }
 
 private struct PageContent: View {

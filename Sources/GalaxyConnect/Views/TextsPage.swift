@@ -2,155 +2,80 @@ import SwiftUI
 import AppKit
 import GalaxyCore
 
-/// Texts (SMS) through the phone. Off: the switch and what it needs. On: the chat, which fills the page and never
-/// changes size: only the conversations and the texts scroll. Numbers and texts come from outside the app: always
-/// `Text(verbatim:)`, never Markdown.
+/// Texts (SMS) through the phone: the conversations and the open one. Numbers and texts come from outside the app:
+/// always `Text(verbatim:)`, never Markdown.
 struct TextsPage: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        let texts = model.textsController
-        if texts.isOn {
-            TextsChat()
-        } else {
-            VStack(alignment: .leading, spacing: 20) {
-                SettingsSection(title: "Messaggi") {
-                    TextsSettings()
-                    if model.account == .signedOut {
-                        Text("Accedi con Samsung in Generale per usare i messaggi.")
-                            .font(.rowDetail).foregroundStyle(Theme.mutedForeground).padding(.horizontal, 12)
-                    } else {
-                        Text("Sul telefono devono essere attivi i messaggi in Impostazioni > Dispositivi connessi > Chiamate e messaggi su altri dispositivi.")
-                            .font(.rowDetail).foregroundStyle(Theme.mutedForeground).padding(.horizontal, 12)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                if case .failed(let message) = texts.phase {
-                    Label(message, systemImage: "exclamationmark.triangle")
-                        .font(.rowDetail)
-                        .foregroundStyle(Theme.destructive)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 12)
-                }
-            }
-        }
-    }
-}
-
-/// The switches: on the page while texts are off, behind the gear while they are on.
-private struct TextsSettings: View {
     @Environment(AppModel.self) private var model
     @AppStorage(Prefs.notifyTexts) private var notify = true
 
+    private static let detail: LocalizedStringKey = "Leggi e invia gli SMS del telefono da qui: il telefono li manda e li riceve per il Mac. Mentre l'app è aperta il Mac controlla i nuovi messaggi ogni pochi secondi. I messaggi restano solo in memoria."
+
     var body: some View {
         let texts = model.textsController
-        SettingsGroup {
-            SettingsRow("Messaggi su questo Mac",
-                        detail: "Leggi e invia gli SMS del telefono da qui: il telefono li manda e li riceve per il Mac. Mentre l'app è aperta il Mac controlla i nuovi messaggi ogni pochi secondi. I messaggi restano solo in memoria.") {
-                HStack(spacing: 10) {
-                    if texts.phase == .stopping || (texts.isRunning && !texts.isOn) {
-                        ProgressView().controlSize(.small)
-                    }
-                    Toggle("Messaggi su questo Mac", isOn: Binding(
-                        get: { texts.isOn || texts.isRunning },
-                        set: { $0 ? texts.turnOn() : texts.cancel() }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(Theme.primary)
-                    .disabled(texts.phase == .stopping || (!model.isSignedIn && !texts.isOn && !texts.isRunning))
-                }
-            }
-            if texts.isRunning {
-                TextsStatusRow(isOn: texts.isOn, lastSync: texts.lastSync, error: texts.syncError)
-            }
+        let isOn = Binding(get: { texts.isOn || texts.isRunning }, set: { $0 ? texts.turnOn() : texts.cancel() })
+        let disabled = texts.phase == .stopping || (!model.isSignedIn && !texts.isOn && !texts.isRunning)
+        ContentPage(title: "Messaggi", settingsLabel: "Impostazioni dei messaggi", status: status(texts)) {
+            SettingsToggleRow("Messaggi su questo Mac", detail: Self.detail, isOn: isOn, disabled: disabled)
             SettingsToggleRow("Notifica i nuovi messaggi", detail: "Una notifica per ogni SMS che arriva mentre i messaggi sono attivi.",
                               isOn: $notify)
                 .onChange(of: notify) { _, enabled in if enabled { Notifier.requestPermission() } }
+        } content: {
+            if texts.isOn {
+                TextsChat()
+            } else {
+                ContentOff(icon: "message", title: "Messaggi su questo Mac", detail: Self.detail, isOn: isOn, disabled: disabled,
+                           progress: texts.phase == .stopping ? "Spengo i messaggi…" : texts.isRunning ? "Collegamento a Samsung…" : nil,
+                           error: failure(texts),
+                           hint: model.account == .signedOut
+                               ? "Accedi con Samsung in Generale per usare i messaggi."
+                               : "Sul telefono devono essere attivi i messaggi in Impostazioni > Dispositivi connessi > Chiamate e messaggi su altri dispositivi.")
+            }
         }
     }
-}
 
-/// Whether the Mac is still connecting, reading the store, or can't reach it for now.
-private struct TextsStatusRow: View {
-    let isOn: Bool
-    let lastSync: Date?
-    let error: String?
-
-    var body: some View {
-        if !isOn {
-            SettingsRow(title: "Collegamento a Samsung…", detail: "Può volerci qualche secondo.") {
-                IconTile(systemName: "message")
-            } accessory: { ProgressView().controlSize(.small) }
-        } else if error != nil {
-            SettingsRow(title: "Non riesco a leggere i messaggi, riprovo…",
-                        detail: "Finché non torna la connessione i nuovi messaggi non arrivano qui. Il Mac riprova da solo.") {
-                IconTile(systemName: "exclamationmark.bubble")
-            } accessory: { ProgressView().controlSize(.small) }
-        } else {
-            SettingsRow(title: "Messaggi attivi",
-                        detail: LocalizedStringKey("Ultimo controllo: \((lastSync ?? .now).formatted(date: .omitted, time: .shortened))")) {
-                IconTile(systemName: "checkmark")
-            } accessory: { EmptyView() }
+    private func status(_ texts: TextsController) -> PageStatus? {
+        guard texts.isOn else { return nil }
+        guard texts.syncError == nil else {
+            return .problem("Non riesco a leggere i messaggi, riprovo…",
+                            detail: "Finché non torna la connessione i nuovi messaggi non arrivano qui. Il Mac riprova da solo.")
         }
+        return .ready("Attivi", detail: "Ultimo controllo: \((texts.lastSync ?? .now).formatted(date: .omitted, time: .shortened))")
+    }
+
+    private func failure(_ texts: TextsController) -> String? {
+        if case .failed(let message) = texts.phase { return message }
+        return nil
     }
 }
 
 // MARK: Chat
 
-/// Sizes shared by the two halves of the chat, so that their bars line up.
-private enum ChatLayout {
-    static let bar: CGFloat = 52
-    static let list: CGFloat = 250
-    /// Narrower than this there is room for one half at a time.
-    static let bothFrom: CGFloat = 600
-}
-
-/// The conversations and the open one, side by side in one box.
+/// The conversations and the open one, side by side.
 private struct TextsChat: View {
+    private static let listWidth: CGFloat = 250
+    /// Narrower than this there is room for one half at a time.
+    private static let bothFrom: CGFloat = 600
+
     @Environment(AppModel.self) private var model
     /// What is being written, by conversation.
     @State private var drafts: [String: String] = [:]
-    @State private var showsSettings = false
 
     var body: some View {
         let texts = model.textsController
-        SettingsSection(title: "Messaggi") {
-            GeometryReader { box in
-                let both = box.size.width >= ChatLayout.bothFrom
-                HStack(spacing: 0) {
-                    if both || texts.openParty == nil {
-                        ConversationList(selected: both ? texts.openParty : nil)
-                            .frame(width: both ? ChatLayout.list : nil)
-                    }
-                    if both { Rectangle().fill(Theme.borderSoft).frame(width: 1) }
-                    if let party = texts.openParty {
-                        ConversationView(party: party, draft: draft(party), showsBack: !both)
-                            .id(party)
-                    } else if both {
-                        ChatPlaceholder(icon: "message", text: "Scegli una conversazione o cerca un contatto.")
-                    }
+        GeometryReader { box in
+            let both = box.size.width >= Self.bothFrom
+            HStack(spacing: 0) {
+                if both || texts.openParty == nil {
+                    ConversationList(selected: both ? texts.openParty : nil)
+                        .frame(width: both ? Self.listWidth : nil)
                 }
-            }
-            .background(Theme.groupFill)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous).strokeBorder(Theme.border))
-        } accessory: {
-            HStack(spacing: 10) {
-                if texts.syncError != nil {
-                    Label("Non riesco a leggere i messaggi, riprovo…", systemImage: "exclamationmark.triangle")
-                        .font(.rowDetail)
-                        .foregroundStyle(Theme.warning)
-                        .lineLimit(1)
+                if both { Rectangle().fill(Theme.borderSoft).frame(width: 1) }
+                if let party = texts.openParty {
+                    ConversationView(party: party, draft: draft(party), showsBack: !both)
+                        .id(party)
+                } else if both {
+                    ContentPlaceholder(icon: "message", text: "Scegli una conversazione o cerca un contatto.")
                 }
-                Button { showsSettings.toggle() } label: { Label("Impostazioni dei messaggi", systemImage: "gearshape") }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(OutlineButtonStyle(iconOnly: true))
-                    .help("Impostazioni dei messaggi")
-                    .popover(isPresented: $showsSettings, arrowEdge: .bottom) {
-                        TextsSettings().frame(width: 400).padding(14)
-                    }
             }
         }
         // Here and not on the conversation: switching between two would report the old one's end last.
@@ -166,41 +91,6 @@ private struct TextsChat: View {
     private func draft(_ party: String) -> Binding<String> {
         Binding(get: { drafts[party] ?? "" }, set: { drafts[party] = $0.isEmpty ? nil : $0 })
     }
-}
-
-/// A line in the middle of an empty half.
-private struct ChatPlaceholder: View {
-    let icon: String
-    let text: LocalizedStringKey
-
-    var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 22)).foregroundStyle(Theme.faint)
-            Text(text)
-                .font(.rowDetail)
-                .foregroundStyle(Theme.mutedForeground)
-                .multilineTextAlignment(.center)
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-private extension View {
-    /// The box around a text field: as tall as the buttons, so they line up.
-    func chatField() -> some View {
-        textFieldStyle(.plain)
-            .font(.system(size: 13))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .frame(minHeight: Theme.rowHeight)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).strokeBorder(Theme.input))
-    }
-}
-
-private struct Hairline: View {
-    var body: some View { Rectangle().fill(Theme.borderSoft).frame(height: 1) }
 }
 
 /// Every conversation, newest first. The field above takes a contact's name or a new number: what it finds takes
@@ -220,14 +110,13 @@ private struct ConversationList: View {
                     .onSubmit { if results.count == 1 { open(results[0].number) } }
                     .onExitCommand { query = "" }
             }
-            .chatField()
-            .padding(.horizontal, 12)
-            .frame(height: ChatLayout.bar)
+            .contentField()
+            .contentBar()
             Hairline()
             if !isSearching, texts.inbox.conversations.isEmpty {
-                ChatPlaceholder(icon: "tray", text: "Nessun messaggio nelle ultime due settimane.")
+                ContentPlaceholder(icon: "tray", text: "Nessun messaggio nelle ultime due settimane.")
             } else if isSearching, results.isEmpty {
-                ChatPlaceholder(icon: "person.slash", text: model.callsController.hasContacts
+                ContentPlaceholder(icon: "person.slash", text: model.callsController.hasContacts
                     ? "Nessun contatto con questo nome."
                     : "Per cercare per nome, attiva i nomi della rubrica nella pagina Chiamate.")
             } else {
@@ -251,7 +140,7 @@ private struct ConversationList: View {
                         .padding(6)
                     }
                 }
-                .scrollIndicators(.never)
+                .contentScroll()
             }
         }
     }
@@ -350,27 +239,24 @@ private struct ConversationView: View {
             header
             Hairline()
             if all.isEmpty {
-                ChatPlaceholder(icon: "message", text: "Ancora nessun messaggio con questo numero.")
+                ContentPlaceholder(icon: "message", text: "Ancora nessun messaggio con questo numero.")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(ChatLine.lines(all)) { ChatLineView(line: $0) }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
+                    .padding(ContentLayout.inset)
                 }
                 // Opens at the latest text and stays there when one arrives.
                 .defaultScrollAnchor(.bottom)
-                // With a mouse the bar takes width: it would push the texts aside when it comes.
-                .scrollIndicators(.never)
+                .contentScroll()
             }
             Hairline()
             if PhoneNumber.normalized(party) == nil {
                 Text("Questo mittente usa un nome al posto del numero: non si può rispondere.")
                     .font(.rowDetail).foregroundStyle(Theme.mutedForeground)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 14)
-                    .frame(maxWidth: .infinity, minHeight: ChatLayout.bar)
+                    .contentBar()
             } else {
                 composer
             }
@@ -403,8 +289,7 @@ private struct ConversationView: View {
             .labelStyle(.iconOnly)
             .buttonStyle(OutlineButtonStyle(iconOnly: true))
         }
-        .padding(.horizontal, 14)
-        .frame(height: ChatLayout.bar)
+        .contentBar()
     }
 
     private var composer: some View {
@@ -423,7 +308,7 @@ private struct ConversationView: View {
                     .focused($focused)
                     .disabled(texts.sending)
                     .onSubmit(send)
-                    .chatField()
+                    .contentField()
                 Button(action: send) {
                     // The button keeps its width while the text is going out.
                     Text("Invia").opacity(texts.sending ? 0 : 1)
@@ -434,7 +319,7 @@ private struct ConversationView: View {
                 .opacity(blocked ? 0.5 : 1)
             }
         }
-        .padding(12)
+        .padding(ContentLayout.inset)
     }
 
     private func send() {

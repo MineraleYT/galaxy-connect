@@ -192,6 +192,7 @@ for screenshots and UI work. The screenshots above come from it.
 | `GALAXY_CONNECT_DEMO_SIZE` | `WxH` (for example `1100x720`) or `full` |
 | `GALAXY_CONNECT_DEMO_SIDEBAR` | `0` hides the sidebar, `1` shows it |
 | `GALAXY_CONNECT_DEMO_DOCKED` | `1`: the tablet is connected with Multi Control on |
+| `GALAXY_CONNECT_DEMO_OFF` | `1`: calls and messages are turned off |
 | `GALAXY_CONNECT_DEMO_TEXTS` | with `PAGE=texts`: `open` shows a conversation instead of the list |
 | `GALAXY_CONNECT_DEMO_SHEET` | with `DOCKED=1`: `phone` or `1` (the tablet) opens that device's panel |
 | `GALAXY_CONNECT_WALLPAPER` | a picture's path to use instead of the desktop's behind the Devices hub, or `none` for the plain gradient (the welcome screens have their own backdrop) |

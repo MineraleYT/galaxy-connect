@@ -1372,6 +1372,10 @@ final class AppModel {
         }
         callsController.loadDemo(phone: devices.first)
         textsController.loadDemo()
+        if ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO_OFF"] == "1" {
+            callsController.cancel()
+            textsController.cancel()
+        }
         phoneMediaDevices = ["phone"]
         var song = NowPlaying()
         song.title = "Clair de lune"

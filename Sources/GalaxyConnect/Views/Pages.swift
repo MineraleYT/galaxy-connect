@@ -518,107 +518,53 @@ struct BudsPage: View {
     }
 }
 
-/// Calls are still being built. Everything here starts from an explicit click, and this Mac never dials.
+/// Calls on this Mac: the call in progress, always at the top of the box, and the ones before. Everything here starts
+/// from an explicit click, and this Mac never dials.
 struct CallsPage: View {
     @Environment(AppModel.self) private var model
     @AppStorage(Prefs.callAlert) private var callAlert = CallsController.Alert.popup
 
+    private static let detail: LocalizedStringKey = "Resta collegato a Samsung: le chiamate in arrivo sul telefono squillano anche qui e puoi rispondere dal Mac. Il Mac non chiama mai da solo."
+
     var body: some View {
         let calls = model.callsController
-        VStack(alignment: .leading, spacing: 20) {
-            if let call = calls.call {
-                CallCard(call: call, revision: calls.callRevision)
+        // While it is still connecting the switch already shows on, and switching it off cancels.
+        let isOn = Binding(get: { calls.isOn || calls.isRunning }, set: { $0 ? calls.turnOn() : calls.cancel() })
+        let disabled = !model.isSignedIn && !calls.isOn && !calls.isRunning
+        ContentPage(title: "Chiamate", settingsLabel: "Impostazioni delle chiamate", status: status(calls), interrupted: calls.call?.isRinging == true) {
+            SettingsToggleRow("Ricevi le chiamate su questo Mac", detail: Self.detail, isOn: isOn, disabled: disabled)
+            PhoneBookRow(phoneBook: calls.phoneBook, busy: calls.call != nil)
+            // macOS's permission prompt must not cover a ringing call.
+            SettingsToggleRow("Usa anche i Contatti del Mac", detail: contactsDetail(calls.contacts),
+                              isOn: Binding(get: { calls.contacts.isOn }, set: { calls.contacts.setOn($0) }),
+                              disabled: calls.call?.isRinging == true)
+            SettingsRow("Avviso di chiamata in arrivo",
+                        detail: "Come il Mac ti mostra chi chiama. Il pop-up ha l'aspetto di una notifica, con Accetta e Rifiuta sempre visibili; nella notifica di sistema macOS li mette sotto Opzioni.") {
+                Picker("Avviso di chiamata in arrivo", selection: $callAlert) {
+                    Text("Pop-up").tag(CallsController.Alert.popup)
+                    Text("Notifica di sistema").tag(CallsController.Alert.notification)
+                    Text("Apri la finestra").tag(CallsController.Alert.window)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                .onChange(of: callAlert) { _, alert in if alert == .notification { Notifier.requestPermission() } }
             }
-
-            SettingsSection(title: "Chiamate") {
-                SettingsGroup {
-                    SettingsRow("Ricevi le chiamate su questo Mac",
-                                detail: "Resta collegato a Samsung: le chiamate in arrivo sul telefono squillano anche qui e puoi rispondere dal Mac. Il Mac non chiama mai da solo.") {
-                        // The classic switch, as on the other pages. While it is still
-                        // connecting it already shows on, with a spinner beside it, and
-                        // switching it off cancels.
-                        HStack(spacing: 10) {
-                            if calls.isRunning && !calls.isOn {
-                                ProgressView().controlSize(.small)
-                            }
-                            Toggle("Ricevi le chiamate su questo Mac", isOn: Binding(
-                                get: { calls.isOn || calls.isRunning },
-                                set: { $0 ? calls.turnOn() : calls.cancel() }
-                            ))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .tint(Theme.primary)
-                            .disabled(!model.isSignedIn && !calls.isOn && !calls.isRunning)
-                        }
-                    }
-                    if calls.isOn {
-                        CallsStatusRow(readySince: calls.readySince, reconnecting: calls.reconnecting)
-                    }
-                    PhoneBookRow(phoneBook: calls.phoneBook, busy: calls.call != nil)
-                    // macOS's permission prompt must not cover a ringing call.
-                    SettingsToggleRow("Usa anche i Contatti del Mac", detail: contactsDetail(calls.contacts),
-                                      isOn: Binding(get: { calls.contacts.isOn }, set: { calls.contacts.setOn($0) }),
-                                      disabled: calls.call?.isRinging == true)
-                    SettingsRow("Avviso di chiamata in arrivo",
-                                detail: "Come il Mac ti mostra chi chiama. Il pop-up ha l'aspetto di una notifica, con Accetta e Rifiuta sempre visibili; nella notifica di sistema macOS li mette sotto Opzioni.") {
-                        Picker("Avviso di chiamata in arrivo", selection: $callAlert) {
-                            Text("Pop-up").tag(CallsController.Alert.popup)
-                            Text("Notifica di sistema").tag(CallsController.Alert.notification)
-                            Text("Apri la finestra").tag(CallsController.Alert.window)
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .fixedSize()
-                        .onChange(of: callAlert) { _, alert in if alert == .notification { Notifier.requestPermission() } }
+        } content: {
+            if calls.isOn || calls.call != nil {
+                CurrentCallBar()
+                Hairline()
+                HistoryList(items: calls.recentCalls, emptyIcon: "phone", emptyText: "Le chiamate che arrivano su questo Mac compaiono qui.",
+                            clear: calls.clearRecentCalls) { call, now in
+                    RecentCallRow(call: call, caller: calls.identify(call.caller).label, now: now) {
+                        withAnimation(.smooth(duration: 0.25)) { calls.removeRecentCall(call) }
                     }
                 }
-                if model.account == .signedOut {
-                    Text("Accedi con Samsung in Generale per usare le chiamate.")
-                        .font(.rowDetail).foregroundStyle(Theme.mutedForeground).padding(.horizontal, 12)
-                }
-            }
-
-            if calls.isOn && !calls.lineCalls.isEmpty {
-                SettingsSection(title: "Sulla linea adesso") {
-                    SettingsGroup {
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            VStack(spacing: 0) {
-                                ForEach(calls.lineCalls) { call in
-                                    LineCallRow(call: call, now: context.date)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if !calls.recentCalls.isEmpty {
-                SettingsSection(title: "Cronologia") {
-                    SettingsGroup {
-                        TimelineView(.periodic(from: .now, by: 30)) { context in
-                            VStack(spacing: 0) {
-                                ForEach(Array(calls.recentCalls.enumerated()), id: \.element.id) { index, call in
-                                    if index > 0 { Rectangle().fill(Theme.borderSoft).frame(height: 1) }
-                                    RecentCallRow(call: call, caller: calls.identify(call.caller).label, now: context.date) {
-                                        withAnimation(.smooth(duration: 0.25)) { calls.removeRecentCall(call) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } accessory: {
-                    Button("Svuota") { calls.clearRecentCalls() }
-                        .buttonStyle(OutlineButtonStyle())
-                }
-            }
-
-            if case .failed(let message) = calls.phase {
-                Label(message, systemImage: "exclamationmark.triangle")
-                    .font(.rowDetail)
-                    .foregroundStyle(Theme.destructive)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 12)
+            } else {
+                ContentOff(icon: "phone", title: "Ricevi le chiamate su questo Mac", detail: Self.detail, isOn: isOn, disabled: disabled,
+                           progress: calls.isRunning ? "Collegamento a Samsung…" : nil,
+                           error: failure(calls),
+                           hint: model.account == .signedOut ? "Accedi con Samsung in Generale per usare le chiamate." : nil)
             }
         }
         .task {
@@ -627,11 +573,34 @@ struct CallsPage: View {
         }
     }
 
+    private func status(_ calls: CallsController) -> PageStatus? {
+        guard calls.isOn else { return nil }
+        if calls.reconnecting {
+            return .busy("Connessione persa, mi ricollego…",
+                         detail: "Finché non torna la connessione le chiamate non squillano qui. Il Mac riprova da solo.")
+        }
+        guard let readySince = calls.readySince else { return .busy("Collegamento a Samsung…", detail: "Può volerci qualche secondo.") }
+        if calls.phoneBook.needsAttention {
+            return .problem("Rubrica non letta", detail: "Apri le impostazioni delle chiamate per vedere cosa serve.")
+        }
+        return .ready("Attive", detail: "Le chiamate in arrivo squillano anche qui · dalle \(readySince.formatted(date: .omitted, time: .shortened))")
+    }
+
+    private func failure(_ calls: CallsController) -> String? {
+        if case .failed(let message) = calls.phase { return message }
+        return nil
+    }
+
     private func contactsDetail(_ contacts: CallerContacts) -> LocalizedStringKey {
         contacts.isBlocked
             ? "Consenti l'accesso a Galaxy Connect in Impostazioni di Sistema > Privacy e sicurezza > Contatti."
             : "Per chi non è nella rubrica del telefono. I contatti restano sul Mac."
     }
+}
+
+private extension PhoneBook {
+    /// The user has something to do before names can show, and nothing else would tell them.
+    var needsAttention: Bool { isOn && !isReading && problem != nil && (summary == nil || problem != .noAnswer) }
 }
 
 /// Names from the phone's contacts: the switch, how the copy is doing, and a button to read it again.
@@ -678,31 +647,6 @@ private struct PhoneBookRow: View {
     }
 }
 
-/// Whether calls already ring here, or this Mac is still registering with Samsung (for the first time,
-/// or again after the connection dropped).
-private struct CallsStatusRow: View {
-    let readySince: Date?
-    let reconnecting: Bool
-
-    var body: some View {
-        if reconnecting {
-            SettingsRow(title: "Connessione persa, mi ricollego…",
-                        detail: "Finché non torna la connessione le chiamate non squillano qui. Il Mac riprova da solo.") {
-                IconTile(systemName: "phone.connection")
-            } accessory: { ProgressView().controlSize(.small) }
-        } else if let readySince {
-            SettingsRow(title: "Pronto a ricevere chiamate",
-                        detail: LocalizedStringKey("Le chiamate in arrivo squillano anche qui · dalle \(readySince.formatted(date: .omitted, time: .shortened))")) {
-                IconTile(systemName: "checkmark")
-            } accessory: { EmptyView() }
-        } else {
-            SettingsRow(title: "Collegamento a Samsung…", detail: "Può volerci qualche secondo.") {
-                IconTile(systemName: "phone.connection")
-            } accessory: { ProgressView().controlSize(.small) }
-        }
-    }
-}
-
 /// A call that rang on this Mac: who, when, and whether it was answered here.
 /// The caller is shown as given, never as Markdown.
 private struct RecentCallRow: View {
@@ -713,7 +657,7 @@ private struct RecentCallRow: View {
     let remove: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 10) {
             IconTile(systemName: call.duration == nil ? "phone.down" : "phone.arrow.down.left")
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: caller.isEmpty ? String(localized: "Numero sconosciuto") : caller)
@@ -747,9 +691,7 @@ private struct RecentCallRow: View {
             .labelStyle(.iconOnly)
             .buttonStyle(OutlineButtonStyle(iconOnly: true))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(minHeight: 52)
+        .contentBar()
     }
 
     private var detail: String {
@@ -757,18 +699,66 @@ private struct RecentCallRow: View {
             // The network doesn't say whether it was answered on the phone instead.
             return String(localized: "Non risposta su questo Mac")
         }
-        let seconds = Int(duration)
-        return String(localized: "Risposta su questo Mac · \(String(format: "%d:%02d", seconds / 60, seconds % 60))")
+        return String(localized: "Risposta su questo Mac · \(CallTime.text(duration))")
+    }
+}
+
+/// The top of the Calls box: the call on this Mac, else one on the phone's line, else that there is none. It is always
+/// there and always as tall, so nothing moves under the pointer when a call comes.
+private struct CurrentCallBar: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let calls = model.callsController
+        // The clock runs only during a call.
+        Group {
+            if let call = calls.call {
+                TimelineView(.periodic(from: .now, by: 1)) { CallBar(call: call, now: $0.date) }
+                    .background(Theme.primary.opacity(0.12))
+            } else if let call = calls.lineCalls.first {
+                TimelineView(.periodic(from: .now, by: 1)) { LineCallBar(call: call, others: calls.lineCalls.count - 1, now: $0.date) }
+            } else {
+                BarRow(icon: "phone", title: Text("Nessuna chiamata in corso"),
+                       detail: calls.callError.map { Text(verbatim: $0) } ?? Text("Quando il telefono squilla, rispondi da qui."),
+                       isError: calls.callError != nil) { EmptyView() }
+            }
+        }
+        // `call` is not observable: its changes are counted.
+        .id(calls.callRevision)
+    }
+}
+
+private struct BarRow<Accessory: View>: View {
+    let icon: String
+    let title: Text
+    let detail: Text
+    var isError = false
+    @ViewBuilder let accessory: Accessory
+
+    var body: some View {
+        HStack(spacing: 10) {
+            IconTile(systemName: icon)
+            VStack(alignment: .leading, spacing: 1) {
+                title.font(.rowTitle).foregroundStyle(Theme.foreground)
+                detail.font(.rowDetail)
+                    .foregroundStyle(isError ? Theme.destructive : Theme.mutedForeground)
+                    .monospacedDigit()
+                    .help(detail)
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            accessory
+        }
+        .contentBar()
     }
 }
 
 /// The call on this Mac: answer or decline while it rings, then mute and hang up.
 /// The caller is shown as given, never as Markdown.
-private struct CallCard: View {
+private struct CallBar: View {
     @Environment(AppModel.self) private var model
     let call: IncomingCall
-    /// Changes whenever the call does, so the card redraws.
-    let revision: Int
+    let now: Date
 
     private var title: String {
         let caller = model.callsController.identify(call.caller).label
@@ -777,36 +767,20 @@ private struct CallCard: View {
 
     var body: some View {
         let calls = model.callsController
-        SettingsSection(title: call.isRinging ? "Chiamata in arrivo" : "Chiamata") {
-            SettingsGroup {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    SettingsRow(title: Text(verbatim: title), detail: Text(verbatim: status(at: context.date))) {
-                        IconTile(systemName: call.isRinging ? "phone.arrow.down.left" : "phone.fill")
-                    } accessory: {
-                        controls(calls)
-                    }
-                }
-                if let error = calls.callError {
-                    Text(error).font(.rowDetail).foregroundStyle(Theme.destructive)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 10)
-                }
-            }
+        BarRow(icon: call.isRinging ? "phone.arrow.down.left" : "phone.fill", title: Text(verbatim: title),
+               detail: Text(verbatim: calls.callError ?? status(muted: calls.muted)), isError: calls.callError != nil) {
+            HStack(spacing: 8) { controls(calls) }
         }
-        .id(revision)
     }
 
     @ViewBuilder private func controls(_ calls: CallsController) -> some View {
         switch call.state {
         case .ringing:
-            HStack(spacing: 10) {
-                Button("Rifiuta") { calls.decline() }.buttonStyle(OutlineButtonStyle(destructive: true))
-                Button("Rispondi") { calls.answer() }.buttonStyle(PrimaryButtonStyle())
-            }
+            Button("Rifiuta") { calls.decline() }.buttonStyle(OutlineButtonStyle(destructive: true))
+            Button("Rispondi") { calls.answer() }.buttonStyle(PrimaryButtonStyle())
         case .connecting, .active:
-            HStack(spacing: 10) {
-                Button(calls.muted ? "Riattiva microfono" : "Muto") { calls.toggleMute() }.buttonStyle(OutlineButtonStyle())
-                Button("Riaggancia") { calls.hangUp() }.buttonStyle(OutlineButtonStyle(destructive: true))
-            }
+            Button(calls.muted ? "Riattiva microfono" : "Muto") { calls.toggleMute() }.buttonStyle(OutlineButtonStyle())
+            Button("Riaggancia") { calls.hangUp() }.buttonStyle(OutlineButtonStyle(destructive: true))
         case .ending:
             ProgressView().controlSize(.small)
         case .ended:
@@ -814,29 +788,28 @@ private struct CallCard: View {
         }
     }
 
-    private func status(at now: Date) -> String {
+    private func status(muted: Bool) -> String {
         switch call.state {
         case .ringing:
-            return String(localized: "Squilla anche sul telefono")
+            return String(localized: "Chiamata in arrivo · squilla anche sul telefono")
         case .connecting:
             return String(localized: "Collegamento…")
         case .active:
-            let seconds = max(0, Int(now.timeIntervalSince(call.connectedAt ?? now)))
-            let time = String(format: "%d:%02d", seconds / 60, seconds % 60)
-            return call.onHold ? String(localized: "In attesa · \(time)") : (calls(muted: true) ? String(localized: "Microfono disattivato · \(time)") : time)
+            let time = CallTime.text(now.timeIntervalSince(call.connectedAt ?? now))
+            return call.onHold ? String(localized: "In attesa · \(time)") : (muted ? String(localized: "Microfono disattivato · \(time)") : time)
         case .ending:
             return String(localized: "Chiusura…")
         case .ended:
             return ""
         }
     }
-
-    private func calls(muted: Bool) -> Bool { model.callsController.muted == muted }
 }
 
-/// One call on the line: direction, state, and how long this Mac has seen it.
-private struct LineCallRow: View {
+/// A call on the line but not on this Mac: direction, state, and how long this Mac has seen it.
+private struct LineCallBar: View {
     let call: LineCall
+    /// How many more there are on the line.
+    let others: Int
     let now: Date
 
     private var symbol: String {
@@ -861,17 +834,21 @@ private struct LineCallRow: View {
         return call.isRinging ? "Sta squillando" : "In conversazione"
     }
 
-    private var elapsed: String {
-        let seconds = max(0, Int(now.timeIntervalSince(call.since)))
-        return String(format: "%d:%02d", seconds / 60, seconds % 60)
-    }
-
     var body: some View {
-        SettingsRow(title: title, detail: detail) {
-            IconTile(systemName: symbol)
-        } accessory: {
-            Text(elapsed).font(.rowDetail).monospacedDigit().foregroundStyle(Theme.mutedForeground)
+        BarRow(icon: symbol, title: Text(title), detail: Text(detail)) {
+            HStack(spacing: 8) {
+                if others > 0 { Text(verbatim: "+\(others)") }
+                Text(verbatim: CallTime.text(now.timeIntervalSince(call.since)))
+            }
+            .font(.rowDetail).monospacedDigit().foregroundStyle(Theme.mutedForeground)
         }
+    }
+}
+
+private enum CallTime {
+    static func text(_ duration: TimeInterval) -> String {
+        let seconds = max(0, Int(duration))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 }
 

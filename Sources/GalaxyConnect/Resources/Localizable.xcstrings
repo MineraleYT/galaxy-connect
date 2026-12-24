@@ -671,6 +671,16 @@
         }
       }
     },
+    "Apri le impostazioni delle chiamate per vedere cosa serve." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open the call settings to see what is needed."
+          }
+        }
+      }
+    },
     "Architettura" : {
       "localizations" : {
         "en" : {
@@ -737,6 +747,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Turned on for this run by GALAXY_CONNECT_DEBUG=2."
+          }
+        }
+      }
+    },
+    "Attive" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On"
+          }
+        }
+      }
+    },
+    "Attivi" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On"
           }
         }
       }
@@ -1031,16 +1061,6 @@
         }
       }
     },
-    "Chiamata" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Call"
-          }
-        }
-      }
-    },
     "Chiamata da %@" : {
       "localizations" : {
         "en" : {
@@ -1067,6 +1087,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Incoming call from %@"
+          }
+        }
+      }
+    },
+    "Chiamata in arrivo · squilla anche sul telefono" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incoming call · also ringing on the phone"
           }
         }
       }
@@ -2951,6 +2981,16 @@
         }
       }
     },
+    "Impostazioni delle chiamate" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Call settings"
+          }
+        }
+      }
+    },
     "Impostazioni dispositivo…" : {
       "localizations" : {
         "en" : {
@@ -3361,6 +3401,16 @@
         }
       }
     },
+    "Le chiamate che arrivano su questo Mac compaiono qui." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calls that come in on this Mac show up here."
+          }
+        }
+      }
+    },
     "Le chiamate in arrivo squillano anche qui · dalle %@" : {
       "localizations" : {
         "en" : {
@@ -3477,16 +3527,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Messages"
-          }
-        }
-      }
-    },
-    "Messaggi attivi" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Messages on"
           }
         }
       }
@@ -3807,6 +3847,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No Buds paired"
+          }
+        }
+      }
+    },
+    "Nessuna chiamata in corso" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No call in progress"
           }
         }
       }
@@ -4341,16 +4391,6 @@
         }
       }
     },
-    "Pronto a ricevere chiamate" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ready for calls"
-          }
-        }
-      }
-    },
     "Pronto: le chiamate in arrivo squillano anche su questo Mac." : {
       "localizations" : {
         "en" : {
@@ -4387,6 +4427,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "When the Mac starts playing audio, the Buds switch to the Mac. The phone takes them back when it plays again."
+          }
+        }
+      }
+    },
+    "Quando il telefono squilla, rispondi da qui." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When the phone rings, answer from here."
           }
         }
       }
@@ -4771,6 +4821,16 @@
         }
       }
     },
+    "Rubrica non letta" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contacts not read"
+          }
+        }
+      }
+    },
     "Salvata in Download (%@)." : {
       "localizations" : {
         "en" : {
@@ -5091,6 +5151,16 @@
         }
       }
     },
+    "Spengo i messaggi…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turning messages off…"
+          }
+        }
+      }
+    },
     "Spingi il puntatore oltre il bordo destro dello schermo. Esc tre volte per tornare al Mac." : {
       "localizations" : {
         "en" : {
@@ -5141,16 +5211,6 @@
         }
       }
     },
-    "Squilla anche sul telefono" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Also ringing on the phone"
-          }
-        }
-      }
-    },
     "Sta squillando" : {
       "localizations" : {
         "en" : {
@@ -5187,16 +5247,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "On the phone, turn on texts in Settings > Connected devices > Call & text on other devices."
-          }
-        }
-      }
-    },
-    "Sulla linea adesso" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "On the line now"
           }
         }
       }
