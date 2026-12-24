@@ -502,7 +502,30 @@ final class AppModel {
         // One Multi Control session per phone: the user's replaces the one for media keys.
         if mediaKeysDeviceID == id { mediaKeys.disconnect(); mediaKeysDeviceID = nil }
         multiControlDeviceID = id
-        multi.connect(using: connection, local: profile.localAddress, kind: devices.first { $0.id == id }?.kind ?? .phone)
+        multi.connect(using: connection, local: profile.localAddress, kind: devices.first { $0.id == id }?.kind ?? .phone,
+                      side: multiControlSide(of: id))
+    }
+
+    /// Where the user said each device is; those missing are on the right.
+    private var multiControlSides = (UserDefaults.standard.dictionary(forKey: Prefs.multiControlSides) as? [String: String] ?? [:])
+        .compactMapValues(MultiControlSide.init)
+
+    func multiControlSide(of id: String?) -> MultiControlSide { id.flatMap { multiControlSides[$0] } ?? .right }
+
+    func setMultiControlSide(_ side: MultiControlSide, of id: String) {
+        multiControlSides[id] = side
+        // Demo devices aren't real: saving them would replace the user's real choices.
+        guard !isDemo else { return }
+        UserDefaults.standard.set(multiControlSides.mapValues(\.rawValue), forKey: Prefs.multiControlSides)
+        if multiControlDeviceID == id { multi.setSide(side) }
+        if mediaKeysDeviceID == id { mediaKeys.setSide(side) }
+    }
+
+    /// Back to the right for every device, after the preferences were reset.
+    func resetMultiControlSides() {
+        multiControlSides = [:]
+        multi.setSide(.right)
+        mediaKeys.setSide(.right)
     }
 
     func disconnectMultiControl() {
@@ -575,7 +598,7 @@ final class AppModel {
         }
         mediaKeysError = nil
         switch mediaKeys.state {
-        case .off, .failed: mediaKeys.connect(using: connection, local: profile.localAddress)
+        case .off, .failed: mediaKeys.connect(using: connection, local: profile.localAddress, side: multiControlSide(of: device.id))
         default: break
         }
         mediaKeys.pressMedia(key)
@@ -1366,6 +1389,8 @@ enum Prefs {
     static let callAlert = "feature.calls.alert"
     static let files = "feature.files"
     static let multiControl = "feature.multiControl"
+    /// The side of the Mac each phone or tablet is on: [device id: MultiControlSide].
+    static let multiControlSides = "feature.multiControl.sides"
     static let budsSwitch = "feature.buds.autoSwitch"
     static let budsDevice = "feature.buds.device"
     static let secondScreen = "feature.secondScreen"
@@ -1399,7 +1424,7 @@ enum Prefs {
     static let onboardingStarted = "onboarding.started"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
-    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, files, multiControl,
+    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, callAlert, files, multiControl, multiControlSides,
                                      budsSwitch, budsDevice, secondScreen, phoneMedia, openWindowAtLaunch, appearance,
                                      notifyConnections, notifyImages, notifyBattery, notifyMissedCalls,
                                      hideDockIcon, defaultDevice, find]

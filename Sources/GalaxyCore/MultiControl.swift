@@ -56,6 +56,11 @@ public enum MultiControlWire {
     }
 }
 
+/// The side of the Mac the phone or tablet sits on.
+public enum MultiControlSide: String, CaseIterable, Sendable {
+    case left, right
+}
+
 /// Control-plane state: device information exchange, layout, focus.
 public struct MultiControlSession: Sendable {
     public enum Output: Equatable, Sendable {
@@ -68,6 +73,7 @@ public struct MultiControlSession: Sendable {
     public let ownID: String
     let hostWidth: Int
     let hostHeight: Int
+    public private(set) var side: MultiControlSide
     public private(set) var phoneID: String?
     public private(set) var phoneSize = (width: 1080, height: 2400)
     /// The phone's display entry, kept as JSON so the struct stays Sendable.
@@ -77,10 +83,18 @@ public struct MultiControlSession: Sendable {
     private var resends = 0
     public private(set) var controlling = false
 
-    public init(local: BluetoothAddress, hostWidth: Int, hostHeight: Int) {
+    public init(local: BluetoothAddress, hostWidth: Int, hostHeight: Int, side: MultiControlSide = .right) {
         ownID = MultiControlWire.deviceID(local)
         self.hostWidth = hostWidth
         self.hostHeight = hostHeight
+        self.side = side
+    }
+
+    /// Moves the phone to the other side of the Mac, telling it if it is there already.
+    public mutating func move(to side: MultiControlSide) throws -> [Output] {
+        guard side != self.side else { return [] }
+        self.side = side
+        return phoneID == nil ? [] : try layout()
     }
 
     var ownDisplay: [String: Any] {
@@ -173,32 +187,38 @@ public struct MultiControlSession: Sendable {
         return min(max(edge(to, fallback) - edge(from, 0), 1), maxScreenSide)
     }
 
-    /// Top-left corner of the phone screen in the shared layout.
-    var phoneOrigin: (x: Int, y: Int) { (hostWidth, max(0, (hostHeight - phoneSize.height) / 2)) }
+    /// Top-left corner of the phone screen in the shared layout. The Mac stays at
+    /// (0, 0), so a phone on the left has negative x: the phone only takes signed
+    /// differences from its own LEFT (see "Multi Control layout" in Research/README.md).
+    var phoneOrigin: (x: Int, y: Int) {
+        (side == .right ? hostWidth : -phoneSize.width, max(0, (hostHeight - phoneSize.height) / 2))
+    }
 
-    /// The phone sits to the right of the Mac screen, vertically centered.
+    /// The phone sits beside the Mac screen, vertically centered. It gives the
+    /// focus back at the edge that touches the Mac.
     func layout() throws -> [Output] {
         var remote = ((try? JSONSerialization.jsonObject(with: phoneDisplay)) as? [String: Any]) ?? [:]
-        let top = phoneOrigin.y
-        remote["LEFT"] = hostWidth
-        remote["TOP"] = top
-        remote["RIGHT"] = hostWidth + phoneSize.width
-        remote["BOTTOM"] = top + phoneSize.height
+        let origin = phoneOrigin
+        remote["LEFT"] = origin.x
+        remote["TOP"] = origin.y
+        remote["RIGHT"] = origin.x + phoneSize.width
+        remote["BOTTOM"] = origin.y + phoneSize.height
         return [.send(try MultiControlWire.message("DEVICE_LAYOUT_CHANGED", ["DEVICE_LIST": [ownDisplay, remote]], from: ownID))]
     }
 
-    /// Move input focus to the phone; `entry` is the vertical position (0...1) on its left edge.
+    /// Move input focus to the phone; `entry` is the vertical position (0...1) on the edge that touches the Mac.
     public mutating func takeControl(entry: Double = 0.5) throws -> [Output] {
         guard let phoneID else { throw GalaxyError.rejected("Aspetto le informazioni sullo schermo del telefono.") }
         sequence += 1
         controlling = true
-        // Coordinates are in the shared layout (see `layout()`), where the phone
-        // starts at x = hostWidth. Enter 2 px inside its left edge: its left
-        // edge itself already counts as leaving the phone.
+        // Coordinates are in the shared layout (see `layout()`). Enter 2 px inside
+        // the edge that touches the Mac: that edge itself already counts as
+        // leaving the phone.
         let origin = phoneOrigin
         let fraction = entry.isFinite ? min(max(entry, 0), 1) : 0.5
         let y = origin.y + Int(Double(max(0, phoneSize.height - 1)) * fraction)
-        let x = origin.x + min(2, max(0, phoneSize.width - 1))
+        let inset = min(2, max(0, phoneSize.width - 1))
+        let x = side == .right ? origin.x + inset : origin.x + phoneSize.width - 1 - inset
         return [.send(try MultiControlWire.message("FOCUS_DEVICE_CHANGED", ["TARGET": phoneID, "X": x, "Y": y, "SEQ": sequence], from: ownID))]
     }
 
@@ -321,26 +341,62 @@ public enum ScanCodes {
 /// Screens are display bounds in global display coordinates (origin at the top
 /// left of the main display, y growing down), as `CGDisplayBounds` gives them.
 public enum MultiControlEdge {
-    /// The index of the screen under `point` whose right edge it is at (within
-    /// `margin`) with no other screen to its right at that height; nil elsewhere.
-    public static func edgeScreen(at point: CGPoint, among screens: [CGRect], margin: CGFloat = 2) -> Int? {
+    /// The index of the screen under `point` whose edge on `side` it is at (within
+    /// `margin`) with no other screen beyond it at that height; nil elsewhere.
+    public static func edgeScreen(at point: CGPoint, side: MultiControlSide = .right, among screens: [CGRect], margin: CGFloat = 2) -> Int? {
         func contains(_ rect: CGRect, _ p: CGPoint) -> Bool {
             p.x >= rect.minX && p.x < rect.maxX && p.y >= rect.minY && p.y < rect.maxY
         }
         guard let index = screens.firstIndex(where: { contains($0, point) }) else { return nil }
         let screen = screens[index]
-        guard point.x >= screen.maxX - margin else { return nil }
-        let beyond = CGPoint(x: screen.maxX + margin, y: point.y)
+        let atEdge = side == .right ? point.x >= screen.maxX - margin : point.x < screen.minX + margin
+        guard atEdge else { return nil }
+        let beyond = CGPoint(x: side == .right ? screen.maxX + margin : screen.minX - margin, y: point.y)
         guard !screens.indices.contains(where: { $0 != index && contains(screens[$0], beyond) }) else { return nil }
         return index
     }
 
-    /// Where the pointer goes when control comes back: `inset` inside the right
-    /// edge of the screen it left from, at the height it left at, kept on that
+    /// The index of the screen furthest out on `side`.
+    public static func outermostScreen(on side: MultiControlSide, among screens: [CGRect]) -> Int? {
+        side == .right ? screens.indices.max { screens[$0].maxX < screens[$1].maxX }
+                       : screens.indices.min { screens[$0].minX < screens[$1].minX }
+    }
+
+    /// Where the pointer goes when control comes back: `inset` inside the edge on
+    /// `side` of the screen it left from, at the height it left at, kept on that
     /// screen (it may have been rearranged meanwhile).
-    public static func returnPoint(leftAt anchor: CGPoint, on screen: CGRect, inset: CGFloat = 20) -> CGPoint {
-        let x = max(screen.minX, screen.maxX - inset)
+    public static func returnPoint(leftAt anchor: CGPoint, on screen: CGRect, side: MultiControlSide = .right, inset: CGFloat = 20) -> CGPoint {
+        let x = side == .right ? max(screen.minX, screen.maxX - inset) : min(screen.minX + inset, max(screen.minX, screen.maxX - 1))
         let y = min(max(anchor.y, screen.minY), max(screen.minY, screen.maxY - 1))
         return CGPoint(x: x, y: y)
     }
+}
+
+/// How hard the pointer has to be pushed against the edge before it crosses.
+/// Normally touching it is enough. With the Dock on that edge the pointer goes
+/// there to use the Dock, so it crosses only after being pushed on for a while.
+public struct MultiControlEdgePush: Sendable {
+    /// How far (in points) the mouse has to keep pushing past an edge that has the Dock.
+    public static let dockResistance: CGFloat = 250
+    /// A pause this long starts the push over.
+    static let pause: TimeInterval = 0.4
+
+    private var pushed: CGFloat = 0
+    private var last = -TimeInterval.infinity
+
+    public init() {}
+
+    /// A movement of `outward` points at the edge, at `time` (seconds, any origin).
+    /// True when the pointer crosses.
+    public mutating func push(_ outward: CGFloat, at time: TimeInterval, dock: Bool) -> Bool {
+        if time - last > Self.pause { pushed = 0 }
+        last = time
+        pushed += max(0, outward)
+        guard outward > 0, !dock || pushed >= Self.dockResistance else { return false }
+        reset()
+        return true
+    }
+
+    /// The pointer moved away from the edge.
+    public mutating func reset() { pushed = 0 }
 }

@@ -1771,6 +1771,16 @@
         }
       }
     },
+    "Da che parte tieni %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Which side you keep %@ on"
+          }
+        }
+      }
+    },
     "Da consentire in Impostazioni di Sistema" : {
       "localizations" : {
         "en" : {
@@ -1797,6 +1807,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Debug"
+          }
+        }
+      }
+    },
+    "Destra" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Right"
           }
         }
       }
@@ -2337,6 +2357,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bluetooth is off."
+          }
+        }
+      }
+    },
+    "Il Dock è su questo lato: per passare al dispositivo continua a spingere il puntatore contro il bordo." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Dock is on this side: to move to the device, keep pushing the pointer against the edge."
           }
         }
       }
@@ -3137,6 +3167,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The new language applies when Galaxy Connect restarts."
+          }
+        }
+      }
+    },
+    "Lato del Mac" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Side of the Mac"
           }
         }
       }
@@ -4641,6 +4681,16 @@
         }
       }
     },
+    "Sinistra" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Left"
+          }
+        }
+      }
+    },
     "Sistema" : {
       "localizations" : {
         "en" : {
@@ -4687,6 +4737,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Push the pointer past the right edge of the screen. Press Esc three times to come back to the Mac."
+          }
+        }
+      }
+    },
+    "Spingi il puntatore oltre il bordo sinistro dello schermo. Esc tre volte per tornare al Mac." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push the pointer past the left edge of the screen. Press Esc three times to come back to the Mac."
           }
         }
       }
