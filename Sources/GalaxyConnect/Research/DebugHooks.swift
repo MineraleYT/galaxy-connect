@@ -28,7 +28,11 @@ extension AppModel {
                 Log.link.info("Continue apps: no suggestion")
                 return
             }
-            model.continueApp(suggestion)
+            // The hook works with the menu closed too, when nothing has asked for a new page yet.
+            Task {
+                await model.loadPage(for: suggestion)
+                if let current = model.continueSuggestions.first(where: { $0.id == suggestion.id }) { model.continueApp(current) }
+            }
         }
         observe("hotspot") { model, _ in
             if let phone = model.devices.first(where: { $0.kind == .phone && $0.connected }) { model.connectToHotspot(on: phone) }

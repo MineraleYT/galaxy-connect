@@ -89,22 +89,20 @@ struct ContinueSuggestion: Identifiable, Equatable {
     let deviceID: String
     var deviceName: String
     var deviceKind: Device.Kind
-    var announcement: Handoff.Announcement
-    /// The page, once the device sent it for this announcement.
-    var page: URL?
+    var offer: OfferedPage
     var opening = false
 
     var id: String { deviceID }
+    var announcement: Handoff.Announcement { offer.announcement }
+    /// The page, once the device sent it for this announcement.
+    var page: URL? { offer.page }
 
     var appName: String {
         announcement.app == Handoff.App.samsungInternetBeta ? "Samsung Internet Beta" : "Samsung Internet"
     }
 
-    /// The page's domain without "www.", once known.
-    var domain: String? {
-        guard let host = page?.host(percentEncoded: false) else { return nil }
-        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-    }
+    /// The page's domain, once known; the previous page's while the device moves to another one.
+    var domain: String? { offer.domain }
 }
 
 /// One entry of the shared clipboard history: what was copied, on which device, and when.
@@ -1131,12 +1129,26 @@ final class AppModel {
             continueSuggestions.removeAll { $0.deviceID == id }
             return
         }
-        let suggestion = ContinueSuggestion(deviceID: id, deviceName: device.name, deviceKind: device.kind, announcement: announcement)
-        if let index = continueSuggestions.firstIndex(where: { $0.deviceID == id }) {
-            continueSuggestions[index] = suggestion
-        } else {
-            continueSuggestions.append(suggestion)
+        guard let index = continueSuggestions.firstIndex(where: { $0.deviceID == id }) else {
+            continueSuggestions.append(ContinueSuggestion(deviceID: id, deviceName: device.name, deviceKind: device.kind,
+                                                          offer: OfferedPage(announcement: announcement)))
+            return
         }
+        var suggestion = continueSuggestions[index]
+        suggestion.offer.announce(announcement)
+        suggestion.opening = false
+        continueSuggestions[index] = suggestion
+        guard suggestion.offer.isChanging else { return }
+        // The request itself may take longer to give up, and is not sent while the menu is closed.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(OfferedPage.previousLifetime))
+            self?.forgetPreviousPage(for: suggestion)
+        }
+    }
+
+    private func forgetPreviousPage(for suggestion: ContinueSuggestion) {
+        guard let index = continueSuggestions.firstIndex(where: { $0.deviceID == suggestion.deviceID }) else { return }
+        continueSuggestions[index].offer.forgetPrevious(for: suggestion.announcement)
     }
 
     /// Asks the device for the page of a suggestion on screen, so it can show its domain.
@@ -1144,13 +1156,16 @@ final class AppModel {
     /// page was used (`DATA_RECEIVED`) only once it is opened.
     func loadPage(for suggestion: ContinueSuggestion) async {
         guard suggestion.page == nil else { return }
-        _ = await page(for: suggestion)
+        if case .failure = await page(for: suggestion) { forgetPreviousPage(for: suggestion) }
     }
 
     /// Opens the device's page in the default browser. `current` is the suggestion as shown when it was
     /// clicked: if the device moved on just then, the page opened is still the one whose domain was on screen.
+    /// While the domain shown is the previous page's, the click does nothing: that page is gone from the
+    /// device, and the new one is not what was clicked.
     func continueApp(_ current: ContinueSuggestion) {
-        guard let live = continueSuggestions.first(where: { $0.id == current.id }), !live.opening else { return }
+        guard let live = continueSuggestions.first(where: { $0.id == current.id }), !live.opening,
+              !current.offer.isChanging else { return }
         setOpening(true, for: current)
         Task { [weak self] in
             guard let self else { return }
@@ -1192,8 +1207,8 @@ final class AppModel {
                 return .failure(PageFailure(message: String(localized: "Questa pagina non si può aprire sul Mac.")))
             }
             // Remember it while the device still offers the same page.
-            if let index = continueSuggestions.firstIndex(where: { $0.deviceID == suggestion.deviceID && $0.announcement == suggestion.announcement }) {
-                continueSuggestions[index].page = url
+            if let index = continueSuggestions.firstIndex(where: { $0.deviceID == suggestion.deviceID }) {
+                continueSuggestions[index].offer.loaded(url, for: suggestion.announcement)
             }
             return .success(url)
         case .noData, .unknownApp:
@@ -1477,8 +1492,8 @@ final class AppModel {
         phoneMediaState["phone"] = .ready
         continueSuggestions = [
             ContinueSuggestion(deviceID: "phone", deviceName: devices[0].name, deviceKind: .phone,
-                               announcement: Handoff.Announcement(sequence: 1, app: Handoff.App.samsungInternet, version: 1),
-                               page: URL(string: "https://en.wikipedia.org/wiki/Clair_de_lune_(Debussy)")),
+                               offer: OfferedPage(announcement: .init(sequence: 1, app: Handoff.App.samsungInternet, version: 1),
+                                                  page: URL(string: "https://en.wikipedia.org/wiki/Clair_de_lune_(Debussy)"))),
         ]
         // A colourful stand-in screenshot: a black symbol would vanish on the dark theme.
         let demoImage = NSImage(size: NSSize(width: 160, height: 100), flipped: false) { rect in

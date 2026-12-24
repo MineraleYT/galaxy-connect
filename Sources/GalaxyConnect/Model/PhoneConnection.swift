@@ -594,7 +594,7 @@ final class PhoneConnection {
     private func report(_ change: HandoffTracker.Change) {
         switch change {
         case .offer(let announcement):
-            Log.link.info("Handoff: \(self.logTag, privacy: .public) offers app \(announcement.app, privacy: .public) version \(announcement.version, privacy: .public)")
+            Log.link.info("Handoff: \(self.logTag, privacy: .public) offers app \(announcement.app, privacy: .public) sequence \(announcement.sequence, privacy: .public) version \(announcement.version, privacy: .public)")
             watchHandoff()
             onHandoff?(announcement)
         case .withdraw:

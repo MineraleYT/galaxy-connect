@@ -37,6 +37,15 @@ public enum Handoff {
             self.app = app
             self.version = version
         }
+
+        /// Whether this one comes shortly before `other`. The sequence decides, and the version when it is the
+        /// same. Versions start over after 15 (seen on One UI 8). Farther back, or another app under the same
+        /// sequence, is not an order that can be told: a count that restarted, a real change.
+        func precedes(_ other: Announcement) -> Bool {
+            let behind = other.sequence &- sequence
+            if behind != 0 { return behind <= 8 }
+            return app == other.app && (1...8).contains((other.version &- version) & 15)
+        }
     }
 
     /// What a context says about handoff: `nil` when it is not a readable context,
@@ -132,9 +141,14 @@ public struct HandoffTracker: Sendable {
     public static let absenceGrace: TimeInterval = 4
     /// Without any context confirming it for this long, the suggestion is stale.
     public static let staleAfter: TimeInterval = 120
+    /// For this long after a new announcement, older ones are advertisements still going around: seen
+    /// alternating with the new one for 1.6 s. Past it they are believed, in case the count did restart.
+    public static let supersededFor: TimeInterval = 10
 
     public private(set) var current: Handoff.Announcement?
     private var lastSeen = Date.distantPast
+    /// When `current` was first heard.
+    private var offeredAt = Date.distantPast
     private var missingSince: Date?
 
     public init() {}
@@ -146,11 +160,15 @@ public struct HandoffTracker: Sendable {
             if current != nil, missingSince == nil { missingSince = now }
             return expire(now: now)
         }
+        if let current, announcement.precedes(current), now.timeIntervalSince(offeredAt) < Self.supersededFor {
+            return expire(now: now)
+        }
         missingSince = nil
         lastSeen = now
         guard announcement != current else { return nil }
         // The event sequence moves when the app changes; the version when its content does.
         current = announcement
+        offeredAt = now
         return .offer(announcement)
     }
 
@@ -167,6 +185,55 @@ public struct HandoffTracker: Sendable {
         current = nil
         missingSince = nil
         lastSeen = .distantPast
+        offeredAt = .distantPast
+    }
+}
+
+/// The page a device offers, and what to show for it while its URL is on the way.
+///
+/// When the device moves to another page the previous one stays on screen until the new one arrives,
+/// so its domain does not blink. It is only shown: while it is, nothing can be opened.
+public struct OfferedPage: Equatable, Sendable {
+    /// How long the previous page may stay on screen without news of the new one.
+    public static let previousLifetime: TimeInterval = 2
+
+    public private(set) var announcement: Handoff.Announcement
+    /// The page of `announcement`, once the device sent it.
+    public private(set) var page: URL?
+    private var previous: URL?
+
+    public init(announcement: Handoff.Announcement, page: URL? = nil) {
+        self.announcement = announcement
+        self.page = page
+    }
+
+    /// The previous page is on screen, waiting for the new one.
+    public var isChanging: Bool { page == nil && previous != nil }
+
+    /// The domain to show, without "www.": nil when no page is known.
+    public var domain: String? {
+        guard let host = (page ?? previous)?.host(percentEncoded: false) else { return nil }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    /// The device moved to another page. A page of another app is not kept.
+    public mutating func announce(_ next: Handoff.Announcement) {
+        guard next != announcement else { return }
+        previous = next.app == announcement.app ? page ?? previous : nil
+        page = nil
+        announcement = next
+    }
+
+    /// The page of `announcement` arrived. Ignored when the device has moved on since.
+    public mutating func loaded(_ url: URL, for announcement: Handoff.Announcement) {
+        guard announcement == self.announcement else { return }
+        page = url
+        previous = nil
+    }
+
+    /// The page of `announcement` did not arrive, or not in time: stops showing the previous one.
+    public mutating func forgetPrevious(for announcement: Handoff.Announcement) {
+        if announcement == self.announcement { previous = nil }
     }
 }
 

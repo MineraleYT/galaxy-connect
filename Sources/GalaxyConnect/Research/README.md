@@ -128,12 +128,15 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
   (seen: `42 03 1a 01 00` → `42 03 1d 01 03` → `42 03 1e 01 07`…).
 - Between two pages the item can be missing from one or two advertisements
   (~2 s), so the app withdraws a suggestion only after 4 s without it, or
-  after 2 min without any context confirming it. Leaving the app removes the item;
-  the suggestion going away in the menu is covered by tests, not yet watched on a device.
+  after 2 min without any context confirming it. Leaving the app removes the item
+  (seen on a Galaxy S26 Ultra: back on the Home screen, the suggestion goes away).
+- At a page change the old and the new announcement alternate for a while, 1.6 s in one log (version
+  13, 12, 13, 12…: advertisements still going around). For 10 s after a new announcement the app
+  ignores the ones that come before it. Versions start over after 15 (seen: 14, 15, 0, 1).
 - After a reconnection the device announces the page still open again. The app remembers the
   announcement (sequence, app, version) of the last page opened from each device and does not offer
-  it again; only in memory, so it does after a restart of the Mac app. Not checked on a device:
-  that sequence and version stay the same across a reconnection.
+  it again; only in memory, so it does after a restart of the Mac app. On a Galaxy S26 Ultra
+  the opened page did not come back after Bluetooth was turned off and on.
 - `GET_DATA`: command 1 request `[app code]` → response `[app code, result
   (1 ok, 2 no data, 4 unknown app)] + UTF-8 data`. Verified on Galaxy S26 Ultra
   (One UI 8): asked while the item is missing → `01 02`; unknown app `05` → `05 04`.
@@ -149,7 +152,8 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 - What the app does: the suggestion appears in the menu bar menu as soon as the
   item is announced. The menu asks `GET_DATA` only while the suggestion is on
   screen (to show the domain); a click opens `handoffDataUrl` (only `http`/`https`)
-  with `NSWorkspace`, then sends `DATA_RECEIVED`. Windows sends `GET_DATA` only on
+  with `NSWorkspace`, then sends `DATA_RECEIVED`. When the page changes, the previous domain stays
+  until the answer comes (2 s at most), and clicks are ignored meanwhile. Windows sends `GET_DATA` only on
   the click.
 
 ### Phone media control

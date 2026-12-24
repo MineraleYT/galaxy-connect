@@ -192,4 +192,116 @@ import Testing
         #expect(Handoff.webPage(Data(padded.utf8)) == nil)
         #expect(Handoff.webPage(Data(#"{"handoffDataUrl":"smb://example.com/share"}"#.utf8)) == nil)
     }
+
+    // MARK: Old advertisements
+
+    private func offers(_ heard: [(at: TimeInterval, item: [UInt8])]) -> [UInt8] {
+        var tracker = HandoffTracker()
+        let start = Date(timeIntervalSince1970: 1_000)
+        return heard.compactMap { heard in
+            guard case .offer(let offer) = tracker.observe(phone([3] + heard.item), now: start + heard.at) else { return nil }
+            return offer.version
+        }
+    }
+
+    /// A page change as logged with a Galaxy S26 Ultra: old and new alternate for 1.6 s. The log has
+    /// only the versions, so both with the sequence standing still and moving with them.
+    @Test(arguments: [UInt8(0), 1]) func oldAdvertisementsDoNotOfferThePreviousPage(sequenceStep: UInt8) {
+        let log: [(TimeInterval, UInt8)] = [(0, 12), (51.035, 13), (51.293, 12), (51.365, 13), (51.915, 12), (51.992, 13),
+                                            (52.225, 12), (52.352, 13), (52.531, 12), (52.652, 13)]
+        #expect(offers(log.map { ($0.0, [0x20 + sequenceStep * $0.1, 1, $0.1]) }) == [12, 13])
+    }
+
+    @Test func versionsStartOverAfter15() {
+        let versions: [UInt8] = [14, 15, 14, 15, 0, 15, 0, 1, 0, 1]
+        #expect(offers(versions.enumerated().map { (Double($0.offset) * 0.3, [0x20, 1, $0.element]) }) == [14, 15, 0, 1])
+        // And so may sequences, after 255.
+        #expect(offers([(0, [255, 1, 4]), (1, [0, 1, 5]), (1.2, [255, 1, 4]), (1.4, [0, 1, 5])]) == [4, 5])
+    }
+
+    /// Right after connecting, the newest can be heard first, in a command.
+    @Test func anOldAdvertisementHeardLaterIsIgnoredToo() {
+        #expect(offers([(0, [0x20, 1, 13]), (0.2, [0x20, 1, 12]), (0.4, [0x20, 1, 13])]) == [13])
+    }
+
+    @Test func realChangesAreNotTakenForOldOnes() {
+        // Another app, with the next sequence or the same one; a new sequence with a lower version.
+        #expect(offers([(0, [0x20, 1, 9]), (0.5, [0x21, 2, 1]), (1, [0x22, 1, 2])]) == [9, 1, 2])
+        #expect(offers([(0, [0x20, 1, 9]), (0.5, [0x20, 2, 8])]) == [9, 8])
+        #expect(offers([(0, [0x20, 1, 9]), (0.5, [0x21, 1, 8])]) == [9, 8])
+        // A count that started over far back is a change at once, a little back after `supersededFor`.
+        #expect(offers([(0, [0x20, 1, 9]), (0.5, [1, 1, 1])]) == [9, 1])
+        #expect(offers([(0, [3, 1, 3]), (5, [1, 1, 1]), (HandoffTracker.supersededFor, [1, 1, 1])]) == [3, 1])
+    }
+
+    @Test func reconnectingAcceptsARestartedCount() {
+        var tracker = HandoffTracker()
+        let start = Date(timeIntervalSince1970: 1_000)
+        _ = tracker.observe(phone([3, 3, 1, 3]), now: start)
+        tracker.reset()
+        #expect(tracker.observe(phone([3, 1, 1, 1]), now: start + 1) == .offer(.init(sequence: 1, app: 1, version: 1)))
+    }
+
+    /// Old advertisements do not keep a page that is gone.
+    @Test func oldAdvertisementsDoNotDelayTheWithdrawal() {
+        var tracker = HandoffTracker()
+        let start = Date(timeIntervalSince1970: 1_000)
+        _ = tracker.observe(phone([3, 0x20, 1, 13]), now: start)
+        #expect(tracker.observe(phone(), now: start + 1) == nil)
+        #expect(tracker.observe(phone([3, 0x20, 1, 12]), now: start + 3) == nil)
+        #expect(tracker.observe(phone([3, 0x20, 1, 12]), now: start + 5) == .withdraw)
+    }
+
+    // MARK: What the menu shows
+
+    private let first = Handoff.Announcement(sequence: 1, app: 1, version: 1)
+    private let second = Handoff.Announcement(sequence: 2, app: 1, version: 2)
+    private let third = Handoff.Announcement(sequence: 3, app: 1, version: 3)
+    private let firstURL = URL(string: "https://www.example.com/a")!
+    private let secondURL = URL(string: "https://example.org/b")!
+
+    @Test func previousDomainStaysUntilTheNewPageArrives() {
+        var offer = OfferedPage(announcement: first)
+        // Nothing known yet: the menu shows the app's name, and a click may ask for the page.
+        #expect(offer.domain == nil && !offer.isChanging)
+        offer.loaded(firstURL, for: first)
+        #expect(offer.domain == "example.com" && offer.page == firstURL && !offer.isChanging)
+        offer.announce(second)
+        #expect(offer.domain == "example.com")
+        // Shown, but not to be opened.
+        #expect(offer.page == nil && offer.isChanging)
+        offer.loaded(secondURL, for: second)
+        #expect(offer.domain == "example.org" && offer.page == secondURL && !offer.isChanging)
+    }
+
+    @Test func previousDomainGoesWhenThePageDoesNotArrive() {
+        var offer = OfferedPage(announcement: first, page: firstURL)
+        offer.announce(second)
+        offer.forgetPrevious(for: second)
+        #expect(offer.domain == nil && !offer.isChanging)
+        // A late answer still counts, and forgetting later does not remove it.
+        offer.loaded(secondURL, for: second)
+        offer.forgetPrevious(for: second)
+        #expect(offer.domain == "example.org")
+    }
+
+    @Test func quickPageChangesKeepTheLastKnownDomain() {
+        var offer = OfferedPage(announcement: first, page: firstURL)
+        offer.announce(second)
+        offer.announce(third)
+        #expect(offer.domain == "example.com" && offer.isChanging)
+        // What was still on its way for the page in between changes nothing.
+        offer.loaded(secondURL, for: second)
+        offer.forgetPrevious(for: second)
+        #expect(offer.domain == "example.com" && offer.isChanging && offer.page == nil)
+        // The same page announced again neither.
+        offer.announce(third)
+        #expect(offer.domain == "example.com")
+    }
+
+    @Test func anotherBrowserDoesNotKeepTheDomain() {
+        var offer = OfferedPage(announcement: first, page: firstURL)
+        offer.announce(Handoff.Announcement(sequence: 2, app: Handoff.App.samsungInternetBeta, version: 1))
+        #expect(offer.domain == nil && !offer.isChanging)
+    }
 }
