@@ -2001,6 +2001,16 @@
         }
       }
     },
+    "Fa ripartire solo ciò che la chiamata ha messo in pausa." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only what the call paused starts playing again."
+          }
+        }
+      }
+    },
     "Fai clic su un dispositivo per vedere tutte le sue funzioni." : {
       "localizations" : {
         "en" : {
@@ -3261,6 +3271,16 @@
         }
       }
     },
+    "Metti in pausa musica e video" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause music and videos"
+          }
+        }
+      }
+    },
     "Mettilo in carica." : {
       "localizations" : {
         "en" : {
@@ -4011,6 +4031,16 @@
         }
       }
     },
+    "Quando arriva una chiamata, il Mac mette in pausa ciò che sta riproducendo. Funziona con le app e i siti che rispondono ai tasti multimediali." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When a call comes in, the Mac pauses what it is playing. Works with apps and websites that respond to the media keys."
+          }
+        }
+      }
+    },
     "Quando il Mac inizia a riprodurre audio, le Buds passano al Mac. Il telefono le riprende quando riparte lì." : {
       "localizations" : {
         "en" : {
@@ -4297,6 +4327,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Puts switches and preferences back to their defaults. Account and devices stay."
+          }
+        }
+      }
+    },
+    "Riprendi al termine della chiamata" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resume after the call"
           }
         }
       }

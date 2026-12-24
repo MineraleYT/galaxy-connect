@@ -522,6 +522,8 @@ struct BudsPage: View {
 struct CallsPage: View {
     @Environment(AppModel.self) private var model
     @AppStorage(Prefs.callAlert) private var callAlert = CallsController.Alert.popup
+    @AppStorage(Prefs.callPauseMedia) private var pauseMedia = true
+    @AppStorage(Prefs.callResumeMedia) private var resumeMedia = true
 
     var body: some View {
         let calls = model.callsController
@@ -567,6 +569,12 @@ struct CallsPage: View {
                         .fixedSize()
                         .onChange(of: callAlert) { _, alert in if alert == .notification { Notifier.requestPermission() } }
                     }
+                    SettingsToggleRow("Metti in pausa musica e video",
+                                      detail: "Quando arriva una chiamata, il Mac mette in pausa ciò che sta riproducendo. Funziona con le app e i siti che rispondono ai tasti multimediali.",
+                                      isOn: $pauseMedia)
+                    SettingsToggleRow("Riprendi al termine della chiamata",
+                                      detail: "Fa ripartire solo ciò che la chiamata ha messo in pausa.",
+                                      isOn: $resumeMedia, disabled: !pauseMedia)
                 }
                 if model.account == .signedOut {
                     Text("Accedi con Samsung in Generale per usare le chiamate.")

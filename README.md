@@ -34,7 +34,7 @@ Control, or click it to open its panel with everything it can do.
 | Phone battery | The phone's battery level on the Mac | Working |
 | Camera share | The phone's camera as a webcam, through OBS's virtual camera or in a preview window | Working |
 | Take photo, scan document | From the menu bar: the phone takes it, the result lands in the clipboard and Downloads | Working |
-| Calls | Calls to the phone ring on the Mac too; answer and talk through the Mac | Beta |
+| Calls | Calls to the phone ring on the Mac too; answer and talk through the Mac. Music and videos on the Mac pause during the call | Beta |
 | Second screen | A Galaxy Tab as a second display, over a USB cable | Beta |
 | Media control | What the phone plays, with play/pause, next, previous and volume, in the app and the menu bar | Beta |
 | Galaxy Buds | Buds switch to the Mac by themselves | Beta |
