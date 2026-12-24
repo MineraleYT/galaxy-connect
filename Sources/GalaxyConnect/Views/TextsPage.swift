@@ -118,7 +118,7 @@ private struct ConversationList: View {
             } else if isSearching, results.isEmpty {
                 ContentPlaceholder(icon: "person.slash", text: model.callsController.hasContacts
                     ? "Nessun contatto con questo nome."
-                    : "Per cercare per nome, attiva i nomi della rubrica nella pagina Chiamate.")
+                    : "Per cercare per nome, attiva i nomi della rubrica nelle impostazioni delle chiamate.")
             } else {
                 ScrollView {
                     TimelineView(.periodic(from: .now, by: 30)) { context in

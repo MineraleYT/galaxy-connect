@@ -4421,12 +4421,12 @@
         }
       }
     },
-    "Per cercare per nome, attiva i nomi della rubrica nella pagina Chiamate." : {
+    "Per cercare per nome, attiva i nomi della rubrica nelle impostazioni delle chiamate." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "To search by name, turn on names from the phone's contacts on the Calls page."
+            "value" : "To search by name, turn on names from the phone's contacts in the call settings."
           }
         }
       }

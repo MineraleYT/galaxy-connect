@@ -51,8 +51,8 @@ Control, or click it to open its panel with everything it can do.
     <td>Each device has a panel with its features.</td>
   </tr>
   <tr>
-    <td><img src="docs/images/clipboard.png" alt="Clipboard settings and the history of what was copied on each device"></td>
-    <td><img src="docs/images/calls.png" alt="Calls settings and the list of recent calls"></td>
+    <td><img src="docs/images/clipboard.png" alt="The history of what was copied on each device, with the settings behind a gear"></td>
+    <td><img src="docs/images/calls.png" alt="The current call and the list of recent calls, with the settings behind a gear"></td>
   </tr>
   <tr>
     <td>The clipboard history, from every device.</td>
@@ -107,8 +107,9 @@ key signed.
 - **Media control:** pair the phone with the Mac over Bluetooth, then turn on **Media
   control** in the phone's panel. Play/pause and track changes go through Multi Control and
   turn the phone's screen on.
-- **Callers' names:** pair the phone with the Mac over Bluetooth, turn on **Calls > Show names
-  from the phone's contacts** and allow access to contacts on the phone. **Also use the Mac's
+- **Callers' names:** pair the phone with the Mac over Bluetooth, turn on **Show names
+  from the phone's contacts** behind the gear on the Calls page, and allow access to contacts on
+  the phone. **Also use the Mac's
   Contacts** fills in who isn't there. Messages show the same names and find contacts by name.
   Numbers saved without a country code are taken as numbers of the Mac's region (System Settings >
   General > Language & Region). New: tried on a Galaxy S26 Ultra only.
