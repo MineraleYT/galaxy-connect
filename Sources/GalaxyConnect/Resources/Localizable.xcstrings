@@ -1081,16 +1081,6 @@
         }
       }
     },
-    "Chiamata in arrivo · squilla anche sul telefono" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Incoming call · also ringing on the phone"
-          }
-        }
-      }
-    },
     "Chiamata in arrivo." : {
       "localizations" : {
         "en" : {
@@ -2997,6 +2987,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Settings…"
+          }
+        }
+      }
+    },
+    "In arrivo · anche sul telefono" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incoming · also on the phone"
           }
         }
       }

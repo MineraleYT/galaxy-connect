@@ -105,7 +105,7 @@ struct ContentOff: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: icon).font(.system(size: 24)).foregroundStyle(Theme.faint).accessibilityHidden(true)
+            Image(systemName: icon).font(.system(size: 24)).foregroundStyle(Theme.faint).frame(height: 28).accessibilityHidden(true)
             VStack(spacing: 4) {
                 Text(title).font(.sectionTitle).foregroundStyle(Theme.foreground)
                 Text(detail).font(.rowDetail).foregroundStyle(Theme.mutedForeground)
@@ -115,7 +115,6 @@ struct ContentOff: View {
                 .toggleStyle(.switch)
                 .tint(Theme.primary)
                 .disabled(disabled)
-            // Room for the longest of these: the switch doesn't move when they change.
             Group {
                 if let progress {
                     PageStatusLabel(status: .busy(progress))
@@ -126,10 +125,11 @@ struct ContentOff: View {
                 }
             }
             .font(.rowDetail)
-            .frame(minHeight: 64, alignment: .top)
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
+        // Room for all of it: nothing moves when the last line comes and goes, or from page to page.
+        .frame(minHeight: 230, alignment: .top)
         .frame(maxWidth: 380)
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

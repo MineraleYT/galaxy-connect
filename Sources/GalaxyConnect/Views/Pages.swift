@@ -774,7 +774,7 @@ private struct CallBar: View {
     private func status(muted: Bool) -> String {
         switch call.state {
         case .ringing:
-            return String(localized: "Chiamata in arrivo · squilla anche sul telefono")
+            return String(localized: "In arrivo · anche sul telefono")
         case .connecting:
             return String(localized: "Collegamento…")
         case .active:
