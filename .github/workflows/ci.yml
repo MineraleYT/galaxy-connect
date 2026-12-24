@@ -5,7 +5,11 @@ on:
   push:
     branches: [main, dev]
     paths-ignore: ["**.md", "docs/**", "LICENSE"]
+  # A draft by someone else waits: it runs once it is marked ready for review, or when the owner
+  # pushes to it. The owner's own pull requests run at once, drafts too. On top of this, GitHub holds
+  # every run of an outside contributor until it is approved (Settings > Actions > General).
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore: ["**.md", "docs/**", "LICENSE"]
   workflow_dispatch:
 
@@ -21,6 +25,7 @@ concurrency:
 jobs:
   core-linux:
     name: Core tests (Linux)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.user.login == github.repository_owner || github.actor == github.repository_owner
     runs-on: ubuntu-24.04
     container: swift:6.2-noble
     steps:
@@ -33,7 +38,7 @@ jobs:
     name: App build (macOS)
     # On a push to main release.yml runs the same tests, build and checks: a second job here would
     # only take another of the few macOS runners.
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    if: (github.event_name != 'push' || github.ref != 'refs/heads/main') && (github.event_name != 'pull_request' || !github.event.pull_request.draft || github.event.pull_request.user.login == github.repository_owner || github.actor == github.repository_owner)
     # The repository variable MACOS_RUNNER names our own runner: a Mac mini that gives every job a new
     # VM with no access to the local network. Without the variable, and always for pull requests from
     # forks, the job runs on GitHub's. If the Mac is off, delete the variable: jobs don't switch alone.
