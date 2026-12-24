@@ -2,11 +2,12 @@ import SwiftUI
 import AppKit
 
 /// Shown in the main window until the user presses Fine: a welcome (with the
-/// note that the app is not Samsung's), sign-in, then a pretend device hub to
-/// try the drag-to-connect gesture on. Nothing in the demo really connects.
+/// note that the app is not Samsung's), sign-in, a pretend device hub to try the
+/// drag-to-connect gesture on, then where to find the project on GitHub.
+/// Nothing in the demo really connects.
 /// The step is not saved: quitting before Fine starts it over next time.
 struct OnboardingView: View {
-    enum Step: Int, CaseIterable { case welcome, account, demo }
+    enum Step: Int, CaseIterable { case welcome, account, demo, github }
 
     @Environment(AppModel.self) private var model
     /// The user moved past the welcome.
@@ -24,6 +25,7 @@ struct OnboardingView: View {
                 // Only if still on this step: sign-in may finish after the user went back.
                 case .account: AccountStep { if step == .account { go(to: .demo) } }
                 case .demo: demo
+                case .github: GitHubStep()
                 }
             }
             .id(step)
@@ -102,6 +104,10 @@ struct OnboardingView: View {
                         .keyboardShortcut(.defaultAction)
                         .disabled(!model.isSignedIn)
                 case .demo:
+                    Button("Continua") { go(to: .github) }
+                        .buttonStyle(OnboardingButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                case .github:
                     Button("Fine") { finish() }
                         .buttonStyle(OnboardingButtonStyle())
                         .keyboardShortcut(.defaultAction)
@@ -763,6 +769,57 @@ private struct StarField: View {
                 }
             }
         }
+    }
+}
+
+// MARK: GitHub
+
+/// The last step: a star for the project, and where to report problems.
+private struct GitHubStep: View {
+    private static let repository = URL(string: "https://github.com/MineraleYT/galaxy-connect")!
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 40))
+                    .foregroundStyle(Color(red: 1, green: 0.8, blue: 0.35))
+                    .frame(width: 96, height: 96)
+                    .background(Circle().fill(.black.opacity(0.3)))
+                    .overlay(Circle().strokeBorder(.white.opacity(0.1)))
+                    .accessibilityHidden(true)
+                VStack(spacing: 8) {
+                    Text("Tutto pronto!")
+                        .font(.system(size: 24, weight: .bold))
+                    Text("Galaxy Connect è gratuito e open source. Se ti piace, metti una stella al progetto su GitHub: aiuta altre persone a trovarlo.")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                // GitHub has no address that adds the star by itself: it is a click on the project's page.
+                Link(destination: Self.repository) {
+                    Label("Metti una stella su GitHub", systemImage: "star")
+                }
+                .buttonStyle(OnboardingButtonStyle())
+                VStack(spacing: 10) {
+                    Text("Qualcosa non funziona? Apri una issue su GitHub e descrivi il problema.")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Link("Apri una issue", destination: Self.repository.appending(path: "issues/new/choose"))
+                        .buttonStyle(OnboardingButtonStyle(prominent: false))
+                }
+                .padding(.top, 8)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 480)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(.center)
     }
 }
 
