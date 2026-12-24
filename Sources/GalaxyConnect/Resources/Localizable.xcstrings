@@ -451,16 +451,6 @@
         }
       }
     },
-    "All'avvio e ogni sei ore." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "At launch and every six hours."
-          }
-        }
-      }
-    },
     "Alza volume" : {
       "localizations" : {
         "en" : {
@@ -541,22 +531,22 @@
         }
       }
     },
+    "Aperta con Rosetta" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opened with Rosetta"
+          }
+        }
+      }
+    },
     "Apertura del controllo Buds non riuscita." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't open the Buds control channel."
-          }
-        }
-      }
-    },
-    "Apple Silicon (arm64)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apple Silicon (arm64)"
           }
         }
       }
@@ -587,16 +577,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Recent clipboard"
-          }
-        }
-      }
-    },
-    "Appunti, Buds, notifiche, tema e cronologia tornano ai valori iniziali." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Clipboard, Buds, notifications, theme and history go back to their defaults."
           }
         }
       }
@@ -707,16 +687,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open an Issue"
-          }
-        }
-      }
-    },
-    "Architettura" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Architecture"
           }
         }
       }
@@ -1017,16 +987,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Screen capture stopped: %@"
-          }
-        }
-      }
-    },
-    "Cerca nelle vicinanze" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Search nearby"
           }
         }
       }
@@ -1411,16 +1371,6 @@
         }
       }
     },
-    "Compare in Samsung Find con posizione e batteria." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "It appears in Samsung Find with location and battery."
-          }
-        }
-      }
-    },
     "Con mouse e tastiera del Mac" : {
       "localizations" : {
         "en" : {
@@ -1631,12 +1581,12 @@
         }
       }
     },
-    "Consentilo in Elementi login ed estensioni." : {
+    "Consentilo in Elementi login." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Allow it in Login Items & Extensions."
+            "value" : "Allow it in Login Items."
           }
         }
       }
@@ -2341,16 +2291,6 @@
         }
       }
     },
-    "Galaxy Connect è un progetto indipendente: non è affiliato a Samsung né approvato da Samsung. Galaxy è un marchio di Samsung Electronics." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Galaxy Connect is an independent project: it is not affiliated with or endorsed by Samsung. Galaxy is a trademark of Samsung Electronics."
-          }
-        }
-      }
-    },
     "Generale" : {
       "localizations" : {
         "en" : {
@@ -2487,16 +2427,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The Mac isn't on a network: the photo arrives over Wi-Fi."
-          }
-        }
-      }
-    },
-    "Il Mac suona per 30 secondi. La distanza non si vede." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The Mac rings for 30 seconds. Distance isn't shown."
           }
         }
       }
@@ -3151,26 +3081,6 @@
         }
       }
     },
-    "Intel (x86_64)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Intel (x86_64)"
-          }
-        }
-      }
-    },
-    "Intel (x86_64) con Rosetta: è più lenta. Togli «Apri con Rosetta» nel Finder." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Intel (x86_64) with Rosetta: slower. Turn off “Open using Rosetta” in the Finder."
-          }
-        }
-      }
-    },
     "Interrompi condivisione fotocamera" : {
       "localizations" : {
         "en" : {
@@ -3551,16 +3461,6 @@
         }
       }
     },
-    "Mac spento o in stop" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mac off or asleep"
-          }
-        }
-      }
-    },
     "Messaggi" : {
       "localizations" : {
         "en" : {
@@ -3597,16 +3497,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Message from %@"
-          }
-        }
-      }
-    },
-    "Metti in pausa musica e video" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pause music and videos"
           }
         }
       }
@@ -4241,16 +4131,6 @@
         }
       }
     },
-    "Non è trovabile." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "It can't be found."
-          }
-        }
-      }
-    },
     "Notifica di sistema" : {
       "localizations" : {
         "en" : {
@@ -4361,6 +4241,16 @@
         }
       }
     },
+    "Pausa musica e video durante le chiamate" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause music and video during calls"
+          }
+        }
+      }
+    },
     "Per cercare per nome, attiva i nomi della rubrica nelle impostazioni delle chiamate." : {
       "localizations" : {
         "en" : {
@@ -4377,16 +4267,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "For callers not in the phone's contacts."
-          }
-        }
-      }
-    },
-    "Per i problemi di collegamento: molte più righe." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "For connection problems: many more lines."
           }
         }
       }
@@ -4411,32 +4291,12 @@
         }
       }
     },
-    "Più recenti, ma meno collaudate." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Newer, but less tested."
-          }
-        }
-      }
-    },
     "Pop-up" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pop-up"
-          }
-        }
-      }
-    },
-    "Posizione e batteria" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Location and battery"
           }
         }
       }
@@ -4521,6 +4381,16 @@
         }
       }
     },
+    "Progetto indipendente, non affiliato a Samsung." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An independent project, not affiliated with Samsung."
+          }
+        }
+      }
+    },
     "Pronto: le chiamate in arrivo squillano anche su questo Mac." : {
       "localizations" : {
         "en" : {
@@ -4547,16 +4417,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Something not working? Open an issue on GitHub and describe the problem."
-          }
-        }
-      }
-    },
-    "Quando arriva una chiamata." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "When a call comes in."
           }
         }
       }
@@ -4847,16 +4707,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Removing a registration left over from a previous run…"
-          }
-        }
-      }
-    },
-    "Riprendi al termine della chiamata" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Resume after the call"
           }
         }
       }
@@ -5271,16 +5121,6 @@
         }
       }
     },
-    "Solo ciò che la chiamata ha messo in pausa." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Only what the call paused."
-          }
-        }
-      }
-    },
     "Solo con il Mac acceso e Galaxy Connect aperto." : {
       "localizations" : {
         "en" : {
@@ -5607,6 +5447,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Find this Mac"
+          }
+        }
+      }
+    },
+    "Trova, Chiamate, Messaggi e controllo multimediale si spengono. Appunti, Buds, notifiche, tema e cronologia tornano ai valori iniziali." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find, Calls, Messages and media control turn off. Clipboard, Buds, notifications, theme and history go back to their defaults."
           }
         }
       }
@@ -6057,6 +5907,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "It's in the clipboard: paste it with ⌘V."
+          }
+        }
+      }
+    },
+    "È più lenta: togli «Apri con Rosetta» nel Finder." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It's slower: turn off “Open using Rosetta” in Finder."
           }
         }
       }

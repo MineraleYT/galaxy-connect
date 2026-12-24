@@ -1647,10 +1647,8 @@ enum Prefs {
     static let find = "feature.find"
     /// How a call ringing here is announced: CallsController.Alert, the pop-up unless changed.
     static let callAlert = "feature.calls.alert"
-    /// A call pauses what plays on this Mac; on unless turned off.
+    /// What plays on this Mac pauses during a call; on unless turned off.
     static let callPauseMedia = "feature.calls.pauseMedia"
-    /// What a call paused plays again once it is over; on unless turned off.
-    static let callResumeMedia = "feature.calls.resumeMedia"
     /// The side of the Mac each phone or tablet is on: [device id: MultiControlSide].
     static let multiControlSides = "feature.multiControl.sides"
     /// MultiControlShortcut.saved; empty means none.
@@ -1691,7 +1689,7 @@ enum Prefs {
     static let onboardingStarted = "onboarding.started"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
-    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, texts, callAlert, callPauseMedia, callResumeMedia, multiControlSides, multiControlShortcut,
+    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, texts, callAlert, callPauseMedia, multiControlSides, multiControlShortcut,
                                      budsSwitch, budsDevice, phoneMedia, continueAppsOff, openWindowAtLaunch, appearance,
                                      notifyConnections, notifyImages, notifyBattery, notifyMissedCalls, notifyTexts, callPhoneBook, callContacts,
                                      hideDockIcon, defaultDevice, find]

@@ -164,11 +164,9 @@ struct GeneralPage: View {
                 for device in model.devices where !model.continueAppsEnabled(for: device) { model.setContinueApps(true, for: device) }
             }
         } message: {
-            Text("Appunti, Buds, notifiche, tema e cronologia tornano ai valori iniziali.")
+            Text("Trova, Chiamate, Messaggi e controllo multimediale si spengono. Appunti, Buds, notifiche, tema e cronologia tornano ai valori iniziali.")
         }
 
-        // Last, after Avanzate: only needed when something goes wrong.
-        DebugSection()
     }
 
     /// The account's row: a sign-in that didn't work says why in the row itself.
@@ -248,7 +246,7 @@ struct LoginItemRow: View {
     @Binding var isOn: Bool
 
     var body: some View {
-        Steady((needsApproval, error), among: [(false, nil), (true, nil), (false, blankLines(2)), (true, blankLines(2))]) { needsApproval, error in
+        Steady((needsApproval, error), among: [(false, nil), (true, nil), (false, blankLines(1)), (true, blankLines(1))]) { needsApproval, error in
             SettingsRow(title: Text("Apri all'accesso"), detail: detail(needsApproval: needsApproval, error: error)) {
                 HStack(spacing: 10) {
                     if needsApproval {
@@ -263,7 +261,7 @@ struct LoginItemRow: View {
 
     private func detail(needsApproval: Bool, error: String?) -> Text? {
         if let error { return .failure(error) }
-        return needsApproval ? Text("Consentilo in Elementi login ed estensioni.") : nil
+        return needsApproval ? Text("Consentilo in Elementi login.") : nil
     }
 }
 
@@ -441,7 +439,7 @@ struct FindPage: View {
         SettingsSection(title: "Samsung Find") {
             SettingsGroup {
                 SettingsToggleRow("Trova questo Mac",
-                                  detail: "Compare in Samsung Find con posizione e batteria.",
+                                  detail: "Solo con il Mac acceso e Galaxy Connect aperto.",
                                   isOn: Binding(get: { model.findEnabled }, set: { model.findEnabled = $0 }),
                                   disabled: !model.isSignedIn)
                 // Always there, also while it is off: turning it on moves nothing.
@@ -456,16 +454,6 @@ struct FindPage: View {
                         }
                     }
                 }
-            }
-        }
-        SettingsSection(title: "Come funziona") {
-            SettingsGroup {
-                SettingsRow("Posizione e batteria",
-                            detail: "Solo con il Mac acceso e Galaxy Connect aperto.") { EmptyView() }
-                SettingsRow("Cerca nelle vicinanze",
-                            detail: "Il Mac suona per 30 secondi. La distanza non si vede.") { EmptyView() }
-                SettingsRow("Mac spento o in stop",
-                            detail: "Non è trovabile.") { EmptyView() }
             }
         }
     }
@@ -585,7 +573,6 @@ struct CallsPage: View {
     @Environment(AppModel.self) private var model
     @AppStorage(Prefs.callAlert) private var callAlert = CallsController.Alert.popup
     @AppStorage(Prefs.callPauseMedia) private var pauseMedia = true
-    @AppStorage(Prefs.callResumeMedia) private var resumeMedia = true
 
     private static let detail: LocalizedStringKey = "Le chiamate del telefono squillano anche qui."
 
@@ -615,12 +602,7 @@ struct CallsPage: View {
                 .fixedSize()
                 .onChange(of: callAlert) { _, alert in if alert == .notification { Notifier.requestPermission() } }
             }
-            SettingsToggleRow("Metti in pausa musica e video",
-                              detail: "Quando arriva una chiamata.",
-                              isOn: $pauseMedia)
-            SettingsToggleRow("Riprendi al termine della chiamata",
-                              detail: "Solo ciò che la chiamata ha messo in pausa.",
-                              isOn: $resumeMedia, disabled: !pauseMedia)
+            SettingsToggleRow("Pausa musica e video durante le chiamate", isOn: $pauseMedia)
         } content: {
             // As in Messages, the switch stays in view until calls are ready: it slides over and says it is connecting.
             if calls.isOn && (calls.readySince != nil || calls.reconnecting) || calls.call != nil {
@@ -1002,33 +984,23 @@ struct AboutPage: View {
         var text = updater.currentVersionString
         if let build = updater.buildNumber, updater.isReleaseBuild { text += " (build \(build))" }
         if !updater.isReleaseBuild { text = String(localized: "\(text) · compilata dal codice sorgente") }
-        return text
-    }
-
-    private var architectureDetail: LocalizedStringKey {
-        switch AppArchitecture.current {
-        case .appleSilicon: "Apple Silicon (arm64)"
-        case .intel: "Intel (x86_64)"
-        case .rosetta: "Intel (x86_64) con Rosetta: è più lenta. Togli «Apri con Rosetta» nel Finder."
-        }
+        return text + " · " + (AppArchitecture.current == .appleSilicon ? "Apple Silicon" : "Intel")
     }
 
     var body: some View {
         SettingsSection(title: "Galaxy Connect") {
             SettingsGroup {
                 SettingsRow(title: Text("Versione"), detail: Text(verbatim: versionDetail)) { EmptyView() }
-                SettingsRow("Architettura", detail: architectureDetail) { EmptyView() }
+                if AppArchitecture.current == .rosetta {
+                    SettingsRow("Aperta con Rosetta", detail: "È più lenta: togli «Apri con Rosetta» nel Finder.") { EmptyView() }
+                }
                 UpdateRow(status: updater.status, lastCheck: updater.lastCheck, isReleaseBuild: updater.isReleaseBuild,
                           canInstall: updater.canInstall, check: { updater.check() }, install: { updater.install() },
                           restart: { updater.restart() })
                 if updater.isReleaseBuild {
-                    SettingsToggleRow("Controlla automaticamente",
-                                      detail: "All'avvio e ogni sei ore.",
-                                      isOn: $updater.autoCheck)
+                    SettingsToggleRow("Controlla automaticamente", isOn: $updater.autoCheck)
                 }
-                SettingsToggleRow("Ricevi versioni beta",
-                                  detail: "Più recenti, ma meno collaudate.",
-                                  isOn: $updater.receiveBetas)
+                SettingsToggleRow("Ricevi versioni beta", isOn: $updater.receiveBetas)
             }
             Text("Galaxy Connect non è affiliato a Samsung. Galaxy è un marchio di Samsung Electronics.")
                 .font(.rowDetail)
@@ -1046,6 +1018,9 @@ struct AboutPage: View {
             }
             .buttonStyle(OutlineButtonStyle())
         }
+
+        // Last: only needed when something goes wrong.
+        DebugSection()
     }
 }
 
@@ -1147,7 +1122,7 @@ private struct DebugSection: View {
                     SettingsToggleRow("Log dettagliato",
                                       detail: DebugLog.verboseByEnvironment
                                         ? "Attivato per questa esecuzione da GALAXY_CONNECT_DEBUG=2."
-                                        : "Per i problemi di collegamento: molte più righe.",
+                                        : nil,
                                       isOn: Binding(get: { DebugLog.verboseByEnvironment || debug.verboseInSettings },
                                                     set: { debug.verboseInSettings = $0 }),
                                       disabled: DebugLog.verboseByEnvironment)

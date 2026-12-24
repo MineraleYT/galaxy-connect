@@ -205,7 +205,7 @@ private struct WelcomeStep: View {
                 .frame(maxWidth: 520)
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: "info.circle")
-                    Text("Galaxy Connect è un progetto indipendente: non è affiliato a Samsung né approvato da Samsung. Galaxy è un marchio di Samsung Electronics.")
+                    Text("Progetto indipendente, non affiliato a Samsung.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.system(size: 11.5))

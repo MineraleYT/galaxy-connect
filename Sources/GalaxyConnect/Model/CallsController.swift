@@ -104,8 +104,7 @@ final class CallsController {
     /// Pauses what plays on this Mac while there is a call.
     @ObservationIgnored private let mediaHold = CallMediaHold(
         player: MacMediaPlayer(),
-        shouldPause: { UserDefaults.standard.object(forKey: Prefs.callPauseMedia) as? Bool ?? true },
-        shouldResume: { UserDefaults.standard.object(forKey: Prefs.callResumeMedia) as? Bool ?? true })
+        shouldPause: { UserDefaults.standard.object(forKey: Prefs.callPauseMedia) as? Bool ?? true })
     /// The call whose notification is on screen, to take it away once it stops ringing.
     @ObservationIgnored private var notifiedCallID: String?
     /// Who that notification names.

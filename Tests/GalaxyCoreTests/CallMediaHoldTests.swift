@@ -28,8 +28,8 @@ import Testing
         }
     }
 
-    private func hold(_ player: FakePlayer, grace: Duration = .zero, pause: Bool = true, resume: Bool = true) -> CallMediaHold {
-        CallMediaHold(player: player, settle: .zero, grace: grace, shouldPause: { pause }, shouldResume: { resume })
+    private func hold(_ player: FakePlayer, grace: Duration = .zero, pause: Bool = true) -> CallMediaHold {
+        CallMediaHold(player: player, settle: .zero, grace: grace, shouldPause: { pause })
     }
 
     @Test func pausesWhileRingingAndResumesAfterTheCall() async {
@@ -114,20 +114,12 @@ import Testing
         #expect(switched.log == ["pause"])
     }
 
-    @Test func followsTheSwitches() async {
+    @Test func followsTheSwitch() async {
         let off = FakePlayer(["music"])
         let first = hold(off, pause: false)
         first.update(ringing: true, busy: true)
         await first.task?.value
         #expect(off.log.isEmpty)
-
-        let stay = FakePlayer(["music"])
-        let second = hold(stay, resume: false)
-        second.update(ringing: true, busy: true)
-        await second.task?.value
-        second.update(ringing: false, busy: false)
-        await second.task?.value
-        #expect(stay.log == ["pause"])
     }
 
     @Test func pausesOnceAndNeverResumesWhenTheStateIsUnreadable() async {
