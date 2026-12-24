@@ -418,12 +418,13 @@ struct Orb: View {
     var glow: Double = 0.55
     var flare: Date = .distantPast
     @Environment(\.ambientMotion) private var motion
+    @Environment(\.ambientClock) private var clock
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motion.isPaused)) { context in
             // With Reduce Motion the light stays put and flares are left out.
             let still = motion == .reduced
-            let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
+            let t = still ? 0 : clock.time(at: context.date, motion: motion)
             let sinceFlare = context.date.timeIntervalSince(flare)
             let burst = !still && sinceFlare >= 0 && sinceFlare < 1.2 ? 1 - sinceFlare / 1.2 : 0
             ZStack {
@@ -607,10 +608,11 @@ struct Tether: Shape {
 /// Reduce Motion on, like the system's spinner; it only stops while the window is hidden.
 struct ConnectingArc: View {
     @Environment(\.ambientMotion) private var motion
+    @Environment(\.ambientClock) private var clock
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motion == .paused)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
+            let t = clock.time(at: context.date, motion: motion)
             Circle()
                 .trim(from: 0, to: 0.32)
                 .stroke(AngularGradient(colors: [Color(red: 0.2, green: 0.85, blue: 0.75), Color(red: 0.25, green: 0.45, blue: 1)], center: .center),
@@ -636,6 +638,7 @@ struct ParticleField: View {
     var flare: Date = .distantPast
 
     @Environment(\.ambientMotion) private var motion
+    @Environment(\.ambientClock) private var clock
 
     private struct Particle { var angle, start, period, phase, size, twinkle: Double }
 
@@ -656,7 +659,7 @@ struct ParticleField: View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motion.isPaused)) { context in
             // With Reduce Motion the specks stand still, gather or spread at once, and don't flare.
             let still = motion == .reduced
-            let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
+            let t = still ? 0 : clock.time(at: context.date, motion: motion)
             let sinceFlare = context.date.timeIntervalSince(flare)
             let burst = !still && sinceFlare >= 0 && sinceFlare < 1.5 ? 1 - sinceFlare / 1.5 : 0
             Canvas { canvas, size in

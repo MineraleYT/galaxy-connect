@@ -732,6 +732,7 @@ private struct OnboardingBackground: View {
 /// each twinkling at its own pace.
 private struct StarField: View {
     @Environment(\.ambientMotion) private var motion
+    @Environment(\.ambientClock) private var clock
 
     private struct Star { var x, y, size, phase, speed, brightness: Double }
 
@@ -751,7 +752,7 @@ private struct StarField: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 20, paused: motion.isPaused)) { context in
             // With Reduce Motion the stars keep a fixed brightness.
-            let t = motion == .reduced ? 0 : context.date.timeIntervalSinceReferenceDate
+            let t = motion == .reduced ? 0 : clock.time(at: context.date, motion: motion)
             Canvas { canvas, size in
                 for star in Self.stars {
                     let twinkle = 0.55 + 0.45 * sin(t * star.speed + star.phase)
