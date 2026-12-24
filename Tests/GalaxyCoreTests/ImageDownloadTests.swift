@@ -45,6 +45,30 @@ import Testing
         #expect(download.done)
     }
 
+    /// The phone picks the name; it becomes a file name on the Mac, so it gets the same cleaning
+    /// as a remote media file: no folders, no hidden files, nothing empty.
+    @Test(arguments: [
+        ("DCIM/Screenshots/Screenshot.png", "Screenshot.png"),
+        ("a\\b\\c.jpg", "c.jpg"),
+        (".hidden.png", "image"),
+        ("Pictures/..", "image"),
+        ("..", "image"),
+        ("", "image"),
+        ("/", "image"),
+        ("  spazi.png  ", "spazi.png"),
+        ("a:b\n.png", "ab.png"),
+    ])
+    func sanitisesPhoneName(relativePath: String, expected: String) throws {
+        let image = Data([1, 2, 3, 4])
+        var download = ImageDownload(sequence: 2)
+        let list = try JSONEncoder().encode([ClipboardData.URIEntry(relativePath: relativePath, uri: "content://clip/2", size: image.count, isFolder: false)])
+        _ = try download.receive(.chunk(list))
+        _ = try download.receive(.command(Command(id: 8, kind: .response, payload: Data([2, 0]))))
+        _ = try download.receive(.command(Command(id: 5, kind: .response, payload: Data([16]) + ClipboardData.length(image.count))))
+        let end = try download.receive(.chunk(image))
+        #expect(end.last == .finished(image, name: expected))
+    }
+
     @Test func rejectsOversizeAndMultipleFiles() throws {
         var download = ImageDownload(sequence: 1)
         let two = try JSONEncoder().encode([

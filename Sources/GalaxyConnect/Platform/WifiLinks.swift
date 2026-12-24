@@ -2,19 +2,38 @@ import Foundation
 import Network
 import GalaxyCore
 
+extension NWParameters {
+    /// TCP for links to a device on the LAN. A device that leaves the network
+    /// (airplane mode, Wi-Fi off) never closes its socket: without these
+    /// limits the link stays "up" for minutes and swallows every command.
+    /// Dropped after 6 s of unacknowledged data, or 3 failed probes when idle.
+    static var phoneLink: NWParameters {
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 5
+        tcp.keepaliveInterval = 2
+        tcp.keepaliveCount = 3
+        tcp.connectionDropTime = 6
+        return NWParameters(tls: nil, tcp: tcp)
+    }
+}
+
 /// A TCP socket carrying varint-framed messages. Main queue only.
 final class FramedSocket {
     var onFrame: ((Data) -> Void)?
     var onClose: ((String) -> Void)?
 
     private let connection: NWConnection
-    private var reader = FrameReader()
+    private var reader = FrameReader(maximumFrame: FrameReader.handshakeLimit)
     private var closed = false
+    /// Closes the socket if the peer has not authenticated in time (see `InboundAdmission`).
+    private var handshakeDeadline: DispatchWorkItem?
 
     init(connection: NWConnection) { self.connection = connection }
 
     convenience init(host: String, port: UInt16) {
-        self.init(connection: NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp))
+        self.init(connection: NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .phoneLink))
     }
 
     func start(onReady: @escaping () -> Void) {
@@ -26,8 +45,25 @@ final class FramedSocket {
             default: break
             }
         }
+        // The Mac lost the network (Wi-Fi off): give up now, so commands go back to Bluetooth.
+        connection.viabilityUpdateHandler = { [weak self] viable in
+            if !viable { self?.close(String(localized: "Rete non disponibile.")) }
+        }
+        let deadline = DispatchWorkItem { [weak self] in
+            self?.close(String(localized: "Il dispositivo non si è autenticato in tempo."))
+        }
+        handshakeDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + InboundAdmission.handshakeTimeout, execute: deadline)
         connection.start(queue: .main)
         receive()
+    }
+
+    /// The peer has authenticated: from now on it may send frames of any allowed size, and
+    /// the socket stays open past the handshake deadline.
+    func authenticated() {
+        handshakeDeadline?.cancel()
+        handshakeDeadline = nil
+        reader.maximumFrame = ProtoWire.maximumMessage
     }
 
     func send(_ message: Data) {
@@ -40,6 +76,8 @@ final class FramedSocket {
     func close(_ reason: String) {
         guard !closed else { return }
         closed = true
+        handshakeDeadline?.cancel()
+        handshakeDeadline = nil
         connection.cancel()
         onClose?(reason)
     }
@@ -50,7 +88,7 @@ final class FramedSocket {
             if let data, !data.isEmpty {
                 self.reader.append(data)
                 do {
-                    while let frame = try self.reader.next() { self.onFrame?(frame) }
+                    while !self.closed, let frame = try self.reader.next() { self.onFrame?(frame) }
                 } catch {
                     self.close(String(localized: "Dati non validi."))
                     return
@@ -76,6 +114,8 @@ final class CommandLink {
     var onCommand: ((CommandPacket, Command) -> Void)?
     var onClose: ((String) -> Void)?
     private(set) var ready = false
+    /// Whether the device opened this link to one of our listeners.
+    var isInbound: Bool { if case .responder = role { true } else { false } }
     /// The account device that authenticated on this link.
     private(set) var peer: BluetoothAddress?
     var sessionKey: Data? { session?.sessionKey }
@@ -166,13 +206,12 @@ final class CommandLink {
 
     private func becomeReady(_ result: Handshake.Result) {
         session = CommandSession(result: result, revision: profile.revision)
+        socket.authenticated()
         peer = result.peer.address
         ready = true
         // The phone drops an idle link after ~25 s.
-        keepAlive = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.send(.communication, Command(id: 3, kind: .request, payload: Data([1])), context: Data())
-            }
+        keepAlive = .repeatingInMenus(every: 10) { [weak self] in
+            self?.send(.communication, Command(id: 3, kind: .request, payload: Data([1])), context: Data())
         }
         Log.link.info("Wi-Fi command link ready")
         onReady?()
@@ -228,6 +267,7 @@ final class UploadConnection {
                 let (confirmation, result) = try initiator.finish(CommandPacket(decoding: frame))
                 socket.send(confirmation.encoded)
                 self.initiator = nil
+                socket.authenticated()
                 key = result.sessionKey
                 Log.clipboard.info("Upload channel authenticated; sending image")
                 try perform(upload.start())

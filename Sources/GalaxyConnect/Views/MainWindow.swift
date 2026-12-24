@@ -11,9 +11,20 @@ struct MainWindow: View {
     /// Where the app name in the title bar ends: the sidebar never gets narrower, so the name stays on one colour.
     @State private var titleEnd: CGFloat = 260
     @State private var dragStart: CGFloat?
+    @State private var windowWidth: CGFloat = 0
+    @AppStorage(Prefs.onboardingDone) private var onboardingDone = false
+    @AppStorage(Prefs.onboardingStarted) private var onboardingStarted = false
+    /// GALAXY_CONNECT_ONBOARDING=1 shows the welcome screens for this run, whatever was saved.
+    @State private var forcedOnboarding = ProcessInfo.processInfo.environment["GALAXY_CONNECT_ONBOARDING"] == "1"
 
     static let defaultSidebarWidth: CGFloat = 280
     static let maxSidebarWidth: CGFloat = 420
+    /// The page column keeps at least this width beside the sidebar, so settings rows
+    /// and the debug log's toolbar fit: a wide sidebar gives way when the window narrows.
+    static let minPageWidth: CGFloat = 480
+    /// The narrowest window: the sidebar at its narrowest (the title bar's app name
+    /// needs about 300 pt) next to the page column at its narrowest.
+    static let minWindowWidth: CGFloat = 300 + minPageWidth
 
     /// The page is the device hub, which runs up under the title bar.
     private var overHub: Bool { model.page == .devices && !model.devices.isEmpty }
@@ -23,14 +34,75 @@ struct MainWindow: View {
     private var hubLeading: CGFloat { (sidebarVisible ? sidebarWidth : 0) + PageContainer.hubInset }
 
     private var minSidebarWidth: CGFloat { max(220, titleEnd + 20) }
-    private var sidebarWidth: CGFloat { min(max(CGFloat(storedWidth), minSidebarWidth), Self.maxSidebarWidth) }
+    /// The widest the sidebar may be in this window. The saved width is left alone,
+    /// so it comes back when the window is widened again.
+    private var sidebarLimit: CGFloat {
+        guard windowWidth > 0 else { return Self.maxSidebarWidth }
+        return max(minSidebarWidth, min(Self.maxSidebarWidth, windowWidth - Self.minPageWidth))
+    }
+    private var sidebarWidth: CGFloat { min(max(CGFloat(storedWidth), minSidebarWidth), sidebarLimit) }
+
+    private static let isDemo = ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO"] == "1"
+
+    private enum Screen { case main, onboarding, waiting }
+
+    /// The welcome screens, until Fine is pressed. People who were already signed in
+    /// before they existed skip them; demo runs too, unless asked for. Until the saved
+    /// account is read it is not known which of the two to show, so neither shows; the
+    /// same while it can't be read (the waiting screen then offers a retry).
+    private var screen: Screen {
+        if forcedOnboarding { return .onboarding }
+        if onboardingDone || Self.isDemo { return .main }
+        switch model.account {
+        case .loading, .unreadable: return .waiting
+        case .signedIn: return onboardingStarted ? .onboarding : .main
+        case .signedOut, .signingIn: return .onboarding
+        }
+    }
+
+    var body: some View {
+        Group {
+            switch screen {
+            case .onboarding:
+                OnboardingView(begin: {
+                    // Only once past the welcome: a launch that merely showed it (the Keychain
+                    // read failing once for a signed-in user) does not count as a start.
+                    if !forcedOnboarding { onboardingStarted = true }
+                }, finish: {
+                    model.page = .devices
+                    // A forced run (screenshots, UI work) leaves what was saved alone.
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        if forcedOnboarding { forcedOnboarding = false } else { onboardingDone = true }
+                    }
+                })
+                .transition(.opacity)
+                .ignoresSafeArea()
+            case .waiting:
+                OnboardingWaitingView()
+                    .transition(.opacity)
+                    .ignoresSafeArea()
+            case .main:
+                main
+            }
+        }
+        .animation(.easeInOut(duration: 0.3), value: screen)
+        // The hub's and the welcome screens' animations stop when nobody can see them.
+        .ambientMotionGate()
+        .background(WindowChrome(metrics: $titleBar))
+        .onChange(of: model.account, initial: true) { _, account in
+            // Signed in from an earlier version: nothing to welcome them to. Demo and
+            // forced runs have a made-up account and must not decide that.
+            guard !forcedOnboarding, !Self.isDemo else { return }
+            if case .signedIn = account, !onboardingStarted { onboardingDone = true }
+        }
+    }
 
     // A hand-made split instead of NavigationSplitView: its sidebar stuttered while
     // sliding back in. Here the sidebar keeps its width and is only uncovered, so
     // nothing inside it re-lays out during the animation.
-    var body: some View {
+    private var main: some View {
         @Bindable var model = model
-        HStack(spacing: 0) {
+        return HStack(spacing: 0) {
             Sidebar(selection: $model.page)
                 .frame(width: sidebarWidth)
                 .frame(width: sidebarVisible ? sidebarWidth : 0, alignment: .trailing)
@@ -39,6 +111,7 @@ struct MainWindow: View {
                 .background(Theme.sidebar.ignoresSafeArea())
             PageContainer(page: model.page)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
         // Above both columns, so the edge can be grabbed from either side.
         .overlay(alignment: .leading) {
             if sidebarVisible { resizeHandle.padding(.leading, sidebarWidth - 4) }
@@ -88,7 +161,6 @@ struct MainWindow: View {
                     .ignoresSafeArea(edges: .top)
             }
         }
-        .background(WindowChrome(metrics: $titleBar))
         .onAppear {
             // Demo screenshots: start with the sidebar shown or hidden.
             if let shown = ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO_SIDEBAR"] { sidebarVisible = shown != "0" }
@@ -106,7 +178,7 @@ struct MainWindow: View {
                     .onChanged { value in
                         let start = dragStart ?? sidebarWidth
                         dragStart = start
-                        storedWidth = Double(min(max(start + value.translation.width, minSidebarWidth), Self.maxSidebarWidth))
+                        storedWidth = Double(min(max(start + value.translation.width, minSidebarWidth), sidebarLimit))
                     }
                     .onEnded { _ in dragStart = nil }
             )
@@ -275,10 +347,12 @@ private struct SidebarToggle: View {
     @Binding var visible: Bool
     @State private var hovering = false
 
+    private func toggle() {
+        withAnimation(.smooth(duration: 0.28)) { visible.toggle() }
+    }
+
     var body: some View {
-        Button {
-            withAnimation(.smooth(duration: 0.28)) { visible.toggle() }
-        } label: {
+        Button(action: toggle) {
             Image(systemName: "sidebar.left")
                 .font(.system(size: 14))
                 .foregroundStyle(hovering ? Theme.foreground : Theme.mutedForeground)
@@ -289,6 +363,14 @@ private struct SidebarToggle: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .keyboardShortcut("s", modifiers: [.control, .command])
+        // A button takes one shortcut, so ⌘B gets its own invisible one.
+        .background {
+            Button(action: toggle) { EmptyView() }
+                .keyboardShortcut("b", modifiers: .command)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        }
         .help(visible ? "Nascondi barra laterale" : "Mostra barra laterale")
         .accessibilityLabel(visible ? Text("Nascondi barra laterale") : Text("Mostra barra laterale"))
     }
@@ -309,7 +391,7 @@ struct Sidebar: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Funzioni")
                     .font(.groupLabel)
-                    .foregroundStyle(Theme.faint)
+                    .foregroundStyle(Theme.mutedForeground)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                 ForEach(Page.features) { NavRow(page: $0, selection: $selection) }
@@ -332,7 +414,7 @@ private struct SidebarBadge: View {
     var body: some View {
         Text(text)
             .font(.system(size: 9.5, weight: .semibold))
-            .foregroundStyle(Theme.faint)
+            .foregroundStyle(Theme.mutedForeground)
             .padding(.horizontal, 5)
             .frame(height: 15)
             .background(Theme.rowSelected, in: Capsule())
@@ -440,6 +522,7 @@ private struct PageContent: View {
         case .clipboard: ClipboardPage()
         case .buds: BudsPage()
         case .calls: CallsPage()
+        case .find: FindPage()
         case .about: AboutPage()
         }
     }

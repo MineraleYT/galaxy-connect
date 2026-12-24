@@ -58,14 +58,13 @@ final class CaptureConverter {
 /// - Microphone permission is requested only by `requestMicrophone()`, which the call controller
 ///   calls when a call starts, never at launch.
 /// - Capture converts the tapped PCM in memory; playback is an AVAudioSourceNode that only copies
-///   from a preallocated ring, so the audio thread never allocates.
-/// - Route and configuration changes restart the tap.
+///   from a preallocated ring with a try-lock, so the audio thread never allocates or waits.
+/// - Route and configuration changes rebuild the engine.
 final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
     let capture = PCMRing(capacity: 8_000)   // 0.5 s
     let playback = PCMRing(capacity: 8_000)
     private var engine = AVAudioEngine()
     private var source: AVAudioSourceNode?
-    private var converter = CaptureConverter()
     private var observer: NSObjectProtocol?
     private var running = false
     /// Whether echo cancellation is active for the current call.
@@ -87,7 +86,7 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
 
     var diagnostics: String {
         counterLock.lock(); defer { counterLock.unlock() }
-        return "audio[vp=\(voiceProcessing) in=\(inputDescription) tapCalls=\(tapCalls) out16k=\(framesOut) convErr=\(convertErrors) capOverflow=\(capture.overflowed)]"
+        return "audio[vp=\(voiceProcessing) in=\(inputDescription) tapCalls=\(tapCalls) out16k=\(framesOut) convErr=\(convertErrors) capOverflow=\(capture.overflowed) playBusy=\(playback.contended)]"
     }
 
     func start() throws {
@@ -95,17 +94,29 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             throw GalaxyError.rejected(String(localized: "Galaxy Connect non ha il permesso di usare il microfono."))
         }
-        // Voice processing gives echo cancellation, but its I/O unit fails to initialize (-10875) on
-        // some device combinations, such as a separate Bluetooth output. Then the call continues on
-        // a fresh engine without it.
+        try startFreshEngine()
+        running = true
+    }
+
+    /// Builds the graph on the current, unused engine. Voice processing gives echo cancellation, but
+    /// its I/O unit fails to initialize (-10875) on some device combinations, such as a separate
+    /// Bluetooth output. Then the audio continues on another fresh engine without it.
+    private func startFreshEngine() throws {
         do {
             try startEngine(voiceProcessing: true)
         } catch {
+            Log.calls.info("Call audio continues without voice processing: \(LoggableError.describe(error), privacy: .public)")
             teardown()
             engine = AVAudioEngine()
             try startEngine(voiceProcessing: false)
         }
-        running = true
+        observeConfigurationChanges()
+    }
+
+    /// The notification is tied to one engine instance, so this runs again whenever the engine is
+    /// replaced.
+    private func observeConfigurationChanges() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             self?.routeChanged()
         }
@@ -120,7 +131,9 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
             let buffers = UnsafeMutableAudioBufferListPointer(list)
             guard let out = buffers.first?.mData?.assumingMemoryBound(to: Float.self) else { return noErr }
             let count = min(Int(frames), 8_192)
-            let got = ring.read(into: UnsafeMutableBufferPointer(start: scratch, count: count))
+            // Never wait on the render thread: a busy ring (media queue writing, stop, diagnostics) plays
+            // silence for this buffer, and the samples stay for the next one.
+            let got = ring.tryRead(into: UnsafeMutableBufferPointer(start: scratch, count: count)) ?? 0
             for i in 0..<got { out[i] = Float(scratch[i]) / 32_768 }
             for i in got..<Int(frames) { out[i] = 0 }
             return noErr
@@ -154,12 +167,13 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
         inputDescription = "\(Int(format.sampleRate))Hz/\(format.channelCount)ch"
         counterLock.unlock()
         guard format.sampleRate > 0, format.channelCount > 0 else { return }
-        converter = CaptureConverter()
-        let ring = capture
+        // Each tap owns its converter: the tap block runs on the audio thread, so it must not read
+        // state that the main thread replaces on a route change.
+        let converter = CaptureConverter(), ring = capture
         input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self] buffer, _ in
             guard let self, buffer.frameLength > 0 else { return }
             self.counterLock.lock(); self.tapCalls += 1; self.counterLock.unlock()
-            guard let out = try? self.converter.convert(buffer) else {
+            guard let out = try? converter.convert(buffer) else {
                 self.counterLock.lock(); self.convertErrors += 1; self.counterLock.unlock()
                 return
             }
@@ -170,12 +184,26 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
         }
     }
 
+    /// A device change rebuilds the engine rather than restarting it. The old engine keeps stale
+    /// formats: a tap reinstalled at the previous device's rate (16 kHz from a Bluetooth headset)
+    /// gets no buffers from the new 48 kHz microphone. The fresh engine runs without voice
+    /// processing for the rest of the call: the new device combination may reject it (-10875), and
+    /// when it accepts it, enabling it reconfigures the device and posts another configuration
+    /// change, so the engine would be rebuilt in a loop.
     private func routeChanged() {
         guard running else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        installTap()
-        engine.prepare()
-        if !engine.isRunning { try? engine.start() }
+        teardown()
+        engine = AVAudioEngine()
+        observeConfigurationChanges()
+        do {
+            try startEngine(voiceProcessing: false)
+            // Nothing played during the rebuild while the call went on: without this, what piled up
+            // would keep the other person that much behind until the end of the call.
+            playback.clear()
+            Log.calls.info("Call audio rebuilt without voice processing after a route change")
+        } catch {
+            Log.calls.error("Call audio restart after a route change failed, the call has no audio: \(LoggableError.describe(error), privacy: .public)")
+        }
     }
 
     private func teardown() {
@@ -183,7 +211,6 @@ final class CallAudioEngine: CallAudioIO, @unchecked Sendable {
         engine.stop()
         if let source { engine.detach(source) }
         source = nil
-        converter = CaptureConverter()
     }
 
     func stop() {

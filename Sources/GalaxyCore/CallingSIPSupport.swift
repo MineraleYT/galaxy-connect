@@ -62,7 +62,8 @@ extension SIPMessage {
         let tail = header.split(separator: ">", maxSplits: 1, omittingEmptySubsequences: false).last.map(String.init) ?? header
         for part in tail.split(separator: ";").dropFirst(tail.hasPrefix(";") ? 0 : 1) {
             let pair = part.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            if pair[0].lowercased() == name.lowercased() {
+            guard let key = pair.first else { continue } // a bare "=" splits into nothing
+            if key.lowercased() == name.lowercased() {
                 return pair.count == 2 ? pair[1].trimmingCharacters(in: CharacterSet(charactersIn: "\"")) : ""
             }
         }
@@ -129,6 +130,13 @@ public protocol SIPTransport: AnyObject, Sendable {
     /// Next complete message. Throws when the connection closes.
     func receive() async throws -> SIPMessage
     func close()
+    /// RFC 5626 pongs (bare CRLFs between messages) received so far on this connection. Safe to read from
+    /// any thread. A transport that cannot see them keeps the default 0, which turns the pong check off.
+    var pongsReceived: Int { get }
+}
+
+extension SIPTransport {
+    public var pongsReceived: Int { 0 }
 }
 
 /// Opens a transport to `host:port`. System certificate validation only, no insecure fallback.

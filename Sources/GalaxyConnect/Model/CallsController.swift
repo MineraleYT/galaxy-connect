@@ -1,5 +1,6 @@
 import AppKit
 import CoreWLAN
+import Network
 import GalaxyCore
 
 /// Calls on this Mac. Nothing happens without an explicit click: calls are turned on from the Calls page,
@@ -33,6 +34,8 @@ final class CallsController {
     private(set) var activity = ""
     /// Since when calls ring here (registered with Samsung), while on.
     private(set) var readySince: Date?
+    /// The connection to the calls server dropped while on and this Mac is registering again by itself.
+    private(set) var reconnecting = false
 
     /// A call that rang on this Mac, for the list on the Calls page.
     struct RecentCall: Identifiable {
@@ -50,47 +53,105 @@ final class CallsController {
     /// memory only: names and numbers are never written to disk.
     private(set) var recentCalls: [RecentCall] = []
 
-    /// Called when a call starts ringing, so the window can come forward.
-    @ObservationIgnored var onRing: (() -> Void)?
+    /// How a call ringing here is announced (Calls page).
+    enum Alert: String, CaseIterable, Identifiable {
+        /// The app's own banner, drawn like a macOS notification, with Accept and Decline always on show.
+        case popup
+        /// A macOS notification; macOS keeps Accept and Decline under Options.
+        case notification
+        /// Neither: the window comes forward instead.
+        case window
+
+        var id: Self { self }
+
+        static var saved: Alert {
+            UserDefaults.standard.string(forKey: Prefs.callAlert).flatMap(Alert.init(rawValue:)) ?? .popup
+        }
+    }
+
+    /// Brings the main window forward on the Calls page: when a call rings with no other alert,
+    /// or from the alert (answered, or clicked to see the call).
+    @ObservationIgnored var onShowCall: (() -> Void)?
 
     @ObservationIgnored private let account: SamsungAccount
     @ObservationIgnored private let journal: FileCallingJournal
     @ObservationIgnored private var task: Task<Void, Never>?
+    /// Cleanup of a leftover enrollment, started when the Calls page opens.
+    @ObservationIgnored private var recovery: Task<Void, Never>?
     @ObservationIgnored private var connectionLost = false
+    /// Ends the wait of `waitForLostConnection`.
+    @ObservationIgnored private var lossSignal: AsyncStream<Void>.Continuation?
+    @ObservationIgnored private weak var transport: SIPTLSTransport?
+    /// How long a connection may take to recover once the Mac has a network again.
+    private static let networkGrace: Duration = .seconds(3)
     @ObservationIgnored private let mediaQueue = DispatchQueue(label: "calls.media", qos: .userInteractive)
     @ObservationIgnored private var socket: UDPSocket?
     @ObservationIgnored private var media: CallMediaControl?
     @ObservationIgnored private var ringer: Timer?
+    @ObservationIgnored private let popup = IncomingCallPanel()
+    /// The call whose notification is on screen, to take it away once it stops ringing.
+    @ObservationIgnored private var notifiedCallID: String?
 
     init(account: SamsungAccount) {
         self.account = account
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         journal = FileCallingJournal(url: support.appendingPathComponent("Galaxy Connect/cmc-pending-cleanup.json"))
+        Notifier.onCallAction = { [weak self] id, action in
+            guard let self else { return }
+            let ringing = self.call.map { $0.callID == id && $0.isRinging } ?? false
+            switch action {
+            case .accept where ringing:
+                self.onShowCall?()
+                self.answer()
+            case .decline where ringing:
+                self.decline()
+            case .open, .accept:
+                self.onShowCall?()
+            case .decline:
+                break
+            }
+        }
     }
 
     var isRunning: Bool { phase == .running }
 
     /// Removes an enrollment left by a run that was interrupted. Does nothing without a journal entry.
+    /// Runs in the background without touching `phase`: calls are off, and the switch must show that.
     func recoverLeftover() {
-        guard !isRunning, (try? journal.load()) != nil else { return }
-        task = Task {
-            phase = .running
-            lines = [String(localized: "Rimuovo una registrazione rimasta da un'esecuzione precedente…")]
+        guard !isDemo, !isRunning, recovery == nil, (try? journal.load()) != nil else { return }
+        recovery = Task {
+            defer { recovery = nil }
+            note(String(localized: "Rimuovo una registrazione rimasta da un'esecuzione precedente…"))
             do {
                 try await account.recoverCallingLease(journal: journal)
-                lines.append(String(localized: "Registrazione rimossa."))
-                phase = .idle
+                note(String(localized: "Registrazione rimossa."))
             } catch {
-                Log.calls.error("Leftover cleanup failed: \(String(describing: error), privacy: .public)")
-                phase = .failed(String(describing: error))
+                Log.calls.error("Leftover cleanup failed: \(LoggableError.describe(error), privacy: .public)")
+                // Turned on meanwhile: that run removes the leftover itself and reports its own outcome.
+                if !isRunning { phase = .failed(String(describing: error)) }
             }
         }
     }
 
     /// Turns calls off, or stops a running check. Hangs up and cleans up.
-    func cancel() { task?.cancel() }
+    func cancel() {
+        guard !isDemo else {
+            isOn = false
+            readySince = nil
+            return
+        }
+        task?.cancel()
+    }
 
-    func turnOn() { start() }
+    func turnOn() {
+        guard !isDemo else {
+            isOn = true
+            readySince = .now
+            return
+        }
+        if Alert.saved == .notification { Notifier.requestPermission() }
+        start()
+    }
 
     // MARK: Call controls
 
@@ -113,7 +174,7 @@ final class CallsController {
                 _ = try call.accept(localIP: ip, port: Int(socket.port)) // media starts from onMedia(.start)
             } catch {
                 callError = String(describing: error)
-                Log.calls.error("Answer failed: \(String(describing: error), privacy: .public)")
+                Log.calls.error("Answer failed: \(LoggableError.describe(error), privacy: .public)")
                 endMedia()
             }
         }
@@ -139,10 +200,14 @@ final class CallsController {
         lineCalls = []
         activity = ""
         readySince = nil
+        reconnecting = false
         callError = nil
+        let pendingRecovery = recovery
         task = Task {
             var context: CallingAccountContext?
             var failure: Error?
+            // Let a leftover cleanup finish first, so it cannot remove the enrollment made below.
+            await pendingRecovery?.value
             do {
                 let ctx = try await account.acquireCallingLease(journal: journal) { [weak self] text in
                     Task { @MainActor in self?.note(text) }
@@ -157,11 +222,12 @@ final class CallsController {
             await Task { @MainActor in await self.cleanUp(context) }.value
             isOn = false
             readySince = nil
+            reconnecting = false
             lineCalls = []
             setCall(nil)
             endMedia()
             if let failure, !(failure is CancellationError) {
-                Log.calls.error("Registration failed: \(String(describing: failure), privacy: .public)")
+                Log.calls.error("Registration failed: \(LoggableError.describe(failure), privacy: .public)")
                 phase = .failed(String(describing: failure))
             } else {
                 phase = .succeeded
@@ -171,13 +237,18 @@ final class CallsController {
 
     private func register(_ context: CallingAccountContext) async throws {
         let account = self.account
-        let registrar = SIPRegistrar(context: context, wlanNodeID: Self.wifiNodeID(), connector: { try await SIPTLSTransport.connect($0) },
+        let registrar = SIPRegistrar(context: context, wlanNodeID: Self.wifiNodeID(), connector: { [weak self] server in
+                                         let transport = try await SIPTLSTransport.connect(server)
+                                         await self?.opened(transport)
+                                         return transport
+                                     },
                                      contextProvider: { try await account.callingContext() })
         registrar.onClosed = { [weak self] error in
             Task { @MainActor in
                 self?.connectionLost = true
+                self?.lossSignal?.finish()
                 self?.note(String(localized: "Connessione al server chiamate persa."))
-                Log.calls.error("Registration connection lost: \(String(describing: error), privacy: .public)")
+                Log.calls.error("Registration connection lost: \(LoggableError.describe(error), privacy: .public)")
             }
         }
         registrar.ringsIncoming = true
@@ -186,13 +257,27 @@ final class CallsController {
             if self.lineCalls != registrar.lineCalls { self.lineCalls = registrar.lineCalls }
             self.activity = Self.describe(registrar)
         }
-        registrar.onIncomingCall = { [weak self] call in self?.incoming(call) }
+        registrar.onIncomingCall = { [weak self, weak registrar] call in self?.incoming(call, next: { registrar?.nextRingingCall }) }
+        let pacer = ReconnectPacer()
+        let network = watchNetwork(pacer)
+        defer { network.cancel() }
         do {
             try await registrar.connectAndRegister { [weak self] text in self?.note(text) }
             note(String(localized: "Registrazione SIP riuscita (scadenza \(registrar.expires) s, GRUU: \(registrar.publicGruu != nil ? "sì" : "no"))."))
             note(String(localized: "Pronto: le chiamate in arrivo squillano anche su questo Mac."))
             readySince = .now
-            while !Task.isCancelled, !connectionLost { try? await Task.sleep(nanoseconds: 300_000_000) }
+            // Calls stay on until turned off: a lost connection (sleep, a new network, a failed refresh or
+            // keepalive) is followed by a new registration, retried with a growing pause until it works.
+            while !Task.isCancelled {
+                await waitForLostConnection()
+                guard !Task.isCancelled else { break }
+                pacer.connectionLost(after: readySince.map { Date.now.timeIntervalSince($0) } ?? 0)
+                readySince = nil
+                lineCalls = []
+                reconnecting = true
+                try await reconnect(registrar, pacer: pacer)
+                reconnecting = false
+            }
             report(registrar)
             await Task { @MainActor in
                 let code = await registrar.stop()
@@ -206,9 +291,72 @@ final class CallsController {
         registrar.onIncomingCall = nil
     }
 
+    /// Returns once the connection is lost, or the task is cancelled. Calls can stay on for days: this
+    /// sleeps until then instead of looking several times a second.
+    private func waitForLostConnection() async {
+        guard !connectionLost else { return }
+        let (loss, signal) = AsyncStream<Void>.makeStream()
+        lossSignal = signal
+        for await _ in loss {}
+    }
+
+    private func opened(_ transport: SIPTLSTransport) { self.transport = transport }
+
+    /// Reports to `pacer` each time the Mac gets a network, or moves to another one.
+    private func watchNetwork(_ pacer: ReconnectPacer) -> NWPathMonitor {
+        let monitor = NWPathMonitor()
+        var last: String??
+        monitor.pathUpdateHandler = { [weak self] path in
+            let network = path.status == .satisfied ? "\(path.availableInterfaces.map(\.name)) \(path.gateways)" : nil
+            MainActor.assumeIsolated {
+                defer { last = .some(network) }
+                // The first report is the network calls were turned on with.
+                guard let last, network != nil, network != last else { return }
+                Log.calls.info("Network available or changed")
+                pacer.networkReturned()
+                self?.dropStaleConnection()
+            }
+        }
+        monitor.start(queue: .main)
+        return monitor
+    }
+
+    /// A connection left on the network the Mac moved from is given up soon. Not during a call, which ends
+    /// with the connection and may still recover if that network comes back.
+    private func dropStaleConnection() {
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.networkGrace)
+            guard let self, self.call == nil else { return }
+            self.transport?.closeIfUnviable()
+        }
+    }
+
+    /// Registers again after a lost connection, waiting longer after each failed attempt until the network
+    /// comes back. Returns once registered or when calls are turned off. A token the server still refuses
+    /// after a refresh ends calls with that error: retrying it would never work.
+    private func reconnect(_ registrar: SIPRegistrar, pacer: ReconnectPacer) async throws {
+        while !Task.isCancelled {
+            await pacer.wait { note(String(localized: "Nuovo tentativo di connessione tra \(Int($0)) s…")) }
+            guard !Task.isCancelled else { return }
+            connectionLost = false
+            do {
+                try await registrar.reconnect { [weak self] text in self?.note(text) }
+                note(String(localized: "Di nuovo connesso: le chiamate in arrivo squillano anche su questo Mac."))
+                readySince = .now
+                return
+            } catch SIPRegistrar.RegistrarError.tokenRejected {
+                throw SIPRegistrar.RegistrarError.tokenRejected
+            } catch {
+                Log.calls.error("Reconnect failed: \(LoggableError.describe(error), privacy: .public)")
+                note(String(localized: "Connessione non riuscita: \(String(describing: error))"))
+            }
+        }
+    }
+
     // MARK: Incoming calls
 
-    private func incoming(_ changed: IncomingCall) {
+    /// `next` gives the call still ringing here that should take the place of the one on screen once it is over.
+    private func incoming(_ changed: IncomingCall, next: () -> IncomingCall?) {
         if changed.onMedia == nil {
             changed.onMedia = { [weak self] event in self?.mediaEvent(event) }
         }
@@ -220,16 +368,25 @@ final class CallsController {
                     remember(changed)
                 }
                 setCall(nil)
+                // Another call that started ringing meanwhile is still ringing: it is shown and rings now,
+                // or it could not be answered and would give up unseen.
+                if let waiting = next() { show(waiting) }
             }
             return
         }
-        if call == nil || call === changed {
-            let isNew = call == nil
+        if call == nil {
+            show(changed)
+        } else if call === changed {
             setCall(changed)
-            if isNew, changed.isRinging {
-                note(String(localized: "Chiamata in arrivo."))
-                onRing?()
-            }
+        }
+    }
+
+    /// Makes `call` the one on screen and, while it rings, announces it.
+    private func show(_ call: IncomingCall) {
+        setCall(call)
+        if call.isRinging {
+            note(String(localized: "Chiamata in arrivo."))
+            alert(for: call)
         }
     }
 
@@ -255,32 +412,100 @@ final class CallsController {
 
     func removeRecentCall(_ call: RecentCall) { recentCalls.removeAll { $0.id == call.id } }
 
+    /// Demo mode: the switch only pretends. Turning calls on, off or cleaning up never reaches
+    /// Samsung, so it can't remove this Mac from the real line or add it.
+    @ObservationIgnored private var isDemo = false
+
     /// Example state for screenshots only (GALAXY_CONNECT_DEMO=1); nothing is registered.
     func loadDemo() {
+        isDemo = true
         isOn = true
         readySince = .now.addingTimeInterval(-2 * 3600)
         recentCalls = [
-            RecentCall(caller: "Mamma (+39 333 111 2222)", number: "+39 333 111 2222", endedAt: .now.addingTimeInterval(-25 * 60), duration: 192),
-            RecentCall(caller: "+39 333 000 0000", number: "+39 333 000 0000", endedAt: .now.addingTimeInterval(-3 * 3600), duration: nil),
+            // Made-up caller and fictional 555 numbers, neutral in every language.
+            RecentCall(caller: "Alex Morgan (+1 202 555 0143)", number: "+1 202 555 0143", endedAt: .now.addingTimeInterval(-25 * 60), duration: 192),
+            RecentCall(caller: "+1 202 555 0178", number: "+1 202 555 0178", endedAt: .now.addingTimeInterval(-3 * 3600), duration: nil),
         ]
     }
 
     private func setCall(_ value: IncomingCall?) {
         call = value
         callRevision &+= 1
-        if value?.isRinging == true { startRinging() } else { stopRinging() }
+        if value?.isRinging == true {
+            startRinging()
+        } else {
+            stopRinging()
+            popup.dismiss()
+            if let id = notifiedCallID {
+                Notifier.removeIncomingCall(id: id)
+                notifiedCallID = nil
+            }
+        }
     }
+
+    /// Announces a call that started ringing here, as chosen on the Calls page. The notification
+    /// or pop-up goes away by itself once the call stops ringing here (`setCall`).
+    private func alert(for call: IncomingCall) {
+        switch Alert.saved {
+        case .window:
+            onShowCall?()
+        case .popup:
+            showPopup(for: call)
+        case .notification:
+            Task {
+                let allowed = await Notifier.canAlert()
+                guard self.call === call, call.isRinging else { return }
+                guard allowed else {
+                    // Notifications are off for the app in System Settings: a call must not go unseen.
+                    showPopup(for: call)
+                    return
+                }
+                notifiedCallID = call.callID
+                Notifier.postIncomingCall(id: call.callID, name: call.caller.name, number: call.caller.number)
+            }
+        }
+    }
+
+    /// The card with the caller and Accept / Decline.
+    private func showPopup(for call: IncomingCall) {
+        popup.show(.init(name: call.caller.name, number: call.caller.number),
+                   accept: { [weak self] in
+                       // The window shows the call's controls (mute, hang up) and any answer error.
+                       self?.onShowCall?()
+                       self?.answer()
+                   },
+                   decline: { [weak self] in self?.decline() },
+                   open: { [weak self] in self?.onShowCall?() })
+    }
+
+    #if DEBUG
+    /// Shows the pop-up with an example caller, without a call (debug hook `callPopup`).
+    /// Its buttons only close it.
+    func previewPopup(name: String, number: String) {
+        popup.show(.init(name: name, number: number),
+                   accept: { [weak self] in self?.popup.dismiss() },
+                   decline: { [weak self] in self?.popup.dismiss() },
+                   open: { [weak self] in self?.popup.dismiss() })
+    }
+    #endif
 
     private func mediaEvent(_ event: IncomingCall.MediaEvent) {
         switch event {
         case .start(let plan):
             startMedia(plan)
         case .replace(let plan):
-            media?.stop(closeSocket: false)
-            media = nil
-            startMedia(plan)
-        case .sending(let value):
-            media?.setSendEnabled(value)
+            guard let media else { startMedia(plan); return }
+            // Never a new session here: it would restart the inbound SRTP context at rollover counter 0.
+            do {
+                try media.update(plan) // the direction is part of the plan
+                Log.calls.info("Call audio updated (mode \(plan.encoderMode, privacy: .public), \(plan.suite, privacy: .public))")
+            } catch {
+                callError = String(localized: "L'audio della chiamata non è partito: \(String(describing: error))")
+                Log.calls.error("Call audio update failed: \(LoggableError.describe(error), privacy: .public)")
+                call?.hangUp()
+            }
+        case .direction(let direction):
+            media?.setDirection(direction)
             callRevision &+= 1
         case .stop:
             endMedia()
@@ -293,12 +518,12 @@ final class CallsController {
             let session = try CallMedia.session(plan: plan, socket: socket, audio: CallAudioEngine(), queue: mediaQueue)
             session.setMuted(muted)
             try session.start()
-            session.setSendEnabled(plan.sendsAudio)
+            session.setSendEnabled(true) // answered: the plan's direction decides what flows, and re-INVITEs change it
             media = session
             Log.calls.info("Call audio started (mode \(plan.encoderMode, privacy: .public), \(plan.suite, privacy: .public))")
         } catch {
             callError = String(localized: "L'audio della chiamata non è partito: \(String(describing: error))")
-            Log.calls.error("Call audio failed: \(String(describing: error), privacy: .public)")
+            Log.calls.error("Call audio failed: \(LoggableError.describe(error), privacy: .public)")
             call?.hangUp()
         }
     }
@@ -360,12 +585,14 @@ final class CallsController {
             note(String(localized: "Fatto: nessun dispositivo è stato lasciato sul tuo account."))
         } catch {
             note(String(localized: "Non sono riuscito a confermare la rimozione. Il Mac ritenterà alla prossima apertura."))
-            Log.calls.error("Lease release failed: \(String(describing: error), privacy: .public)")
+            Log.calls.error("Lease release failed: \(LoggableError.describe(error), privacy: .public)")
         }
     }
 
     private func note(_ text: String) {
         lines.append(text)
+        // Calls can stay on for days, and offline every reconnect attempt adds a few lines.
+        if lines.count > 200 { lines.removeFirst(lines.count - 200) }
         Log.calls.info("\(text, privacy: .public)")
     }
 

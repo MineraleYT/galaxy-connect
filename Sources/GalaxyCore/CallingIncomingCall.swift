@@ -85,10 +85,12 @@ public struct CallerID: Equatable, Sendable {
     public enum MediaEvent: Equatable, Sendable {
         /// Start audio with this plan on the socket whose port was put in the answer.
         case start(CallMediaPlan)
-        /// The network renegotiated the media (UPDATE). Restart audio with the new plan, same socket.
+        /// The network renegotiated the media (UPDATE). Apply the new plan to the running audio, same socket:
+        /// the SRTP context must survive unless the keys changed (`CallMediaSession.update`).
         case replace(CallMediaPlan)
-        /// Hold or resume: whether this Mac may send audio.
-        case sending(Bool)
+        /// Hold or resume (re-INVITE): our side's new direction (`sendrecv`, `sendonly`, `recvonly` or `inactive`).
+        /// Both sending and receiving follow it, whatever the direction was when the call was answered.
+        case direction(String)
         case stop
     }
 
@@ -125,6 +127,10 @@ public struct CallerID: Equatable, Sendable {
     private var ringTimer: Task<Void, Never>?
     private var ackTimer: Task<Void, Never>?
     private var byeTimer: Task<Void, Never>?
+    /// Hung up here before the ACK of our 200 arrived: the BYE waits for that ACK, or for the ACK timeout
+    /// (RFC 3261 15), and the 200 keeps being retransmitted meanwhile.
+    private var byeAwaitsAck = false
+    private var mediaStopped = false
 
     init(invite: SIPMessage, dispatcher: SIPDispatcher, contact: String, viaHost: String, now: Date = Date()) {
         self.invite = invite
@@ -183,6 +189,7 @@ public struct CallerID: Equatable, Sendable {
             self.localIP = localIP
             localPort = port
             plan = result.plan
+            onHold = !result.plan.sendsAudio // offered sendonly or inactive: answered on hold until a re-INVITE resumes
             respond(200, "OK", body: result.sdp)
             state = .connecting
             onMedia?(.start(result.plan))
@@ -194,7 +201,7 @@ public struct CallerID: Equatable, Sendable {
                     try? await Task.sleep(nanoseconds: interval)
                     if Task.isCancelled { return }
                     waited += interval
-                    guard let self, self.state == .connecting else { return }
+                    guard let self, self.state == .connecting || self.byeAwaitsAck else { return }
                     if let final = self.lastFinal { self.dispatcher?.send(final) }
                     interval = min(interval * 2, 4_000_000_000)
                 }
@@ -220,15 +227,24 @@ public struct CallerID: Equatable, Sendable {
         switch state {
         case .ringing:
             decline()
-        case .connecting, .active:
-            sendInDialog("BYE")
+        case .connecting:
+            // The callee must not send a BYE before the ACK of its 2xx (RFC 3261 15): it goes out on the ACK.
+            byeAwaitsAck = true
             state = .ending
-            byeTimer = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 8_000_000_000)
-                if !Task.isCancelled { self?.finish(.localHangup) }
-            }
+            stopMedia() // the person hung up: no microphone while the ACK is awaited, possibly for 32 s
+        case .active:
+            sendBye()
         case .ending, .ended:
             break
+        }
+    }
+
+    private func sendBye() {
+        sendInDialog("BYE")
+        state = .ending
+        byeTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            if !Task.isCancelled { self?.finish(.localHangup) }
         }
     }
 
@@ -246,7 +262,14 @@ public struct CallerID: Equatable, Sendable {
         }
     }
 
+    /// No ACK within 64*T1: the BYE may go out now (RFC 3261 15), and the call ends here.
     private func ackTimedOut() {
+        if byeAwaitsAck {
+            byeAwaitsAck = false
+            sendInDialog("BYE")
+            finish(.localHangup)
+            return
+        }
         guard state == .connecting else { return }
         sendInDialog("BYE")
         finish(.failed("La rete non ha confermato la risposta."))
@@ -282,10 +305,20 @@ public struct CallerID: Equatable, Sendable {
                 ackTimer?.cancel()
                 connectedAt = Date()
                 state = .active
+            } else if byeAwaitsAck {
+                byeAwaitsAck = false
+                ackTimer?.cancel()
+                sendBye()
             }
         case "CANCEL":
             guard state == .ringing else {
-                reply(request, 481, "Call/Transaction Does Not Exist")
+                // A CANCEL that crossed our final response matches an INVITE transaction that is already
+                // answered: 200 and no effect (RFC 3261 9.2). One for another transaction does not exist.
+                if request.branch == invite.branch {
+                    reply(request, 200, "OK")
+                } else {
+                    reply(request, 481, "Call/Transaction Does Not Exist")
+                }
                 return
             }
             reply(request, 200, "OK")
@@ -320,13 +353,14 @@ public struct CallerID: Equatable, Sendable {
             let answer = try SDP.reinviteAnswer(offer: offer, plan: plan, localIP: localIP, port: localPort,
                                                 version: sdpVersion, id: sdpSessionID)
             reply(request, 200, "OK", extra: [("Contact", "<\(contact)>"), ("Content-Type", "application/sdp")], body: answer.sdp)
-            let sending = answer.direction == "sendrecv" || answer.direction == "sendonly"
-            let held = !sending
+            // The plan keeps the negotiated direction, so a later UPDATE compares against the current one.
+            self.plan?.direction = answer.direction
+            let held = !(self.plan?.sendsAudio ?? false)
             if held != onHold {
                 onHold = held
                 onChange?(self)
             }
-            onMedia?(.sending(sending))
+            onMedia?(.direction(answer.direction))
         } catch {
             reply(request, 488, "Not Acceptable Here")
         }
@@ -349,6 +383,7 @@ public struct CallerID: Equatable, Sendable {
             reply(request, 200, "OK", extra: [("Contact", "<\(contact)>"), ("Content-Type", "application/sdp")], body: answer.sdp)
             if answer.plan != plan {
                 self.plan = answer.plan
+                guard !mediaStopped else { return } // hung up, BYE awaiting the ACK: no audio to change
                 onMedia?(.replace(answer.plan))
             }
         } catch {
@@ -393,9 +428,15 @@ public struct CallerID: Equatable, Sendable {
         ringTimer?.cancel()
         ackTimer?.cancel()
         byeTimer?.cancel()
-        let hadMedia = plan != nil
         state = .ended(reason)
         dispatcher?.unregister(dialog: self)
-        if hadMedia { onMedia?(.stop) }
+        stopMedia()
+    }
+
+    /// Reports `.stop` once, and only for a call whose audio was started.
+    private func stopMedia() {
+        guard plan != nil, !mediaStopped else { return }
+        mediaStopped = true
+        onMedia?(.stop)
     }
 }

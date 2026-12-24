@@ -130,9 +130,12 @@ public enum RemoteMedia {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let ext = fileExtension(of: data) ?? (original as NSString).pathExtension.lowercased()
+        // The device chooses `original`: never let it pick a type that runs when opened.
+        let announced = (original as NSString).pathExtension.lowercased()
+        let ext = fileExtension(of: data) ?? (["jpg", "png", "heic", "pdf", "txt"].contains(announced) ? announced : "")
         let base = "\(kind == .photo ? "Foto" : "Scansione") \(formatter.string(from: date))"
-        return ext.isEmpty ? base : "\(base).\(ext)"
+        // Without an extension the dots of the time would pass for one.
+        return ext.isEmpty ? base.replacingOccurrences(of: ".", with: "-") : "\(base).\(ext)"
     }
 
     static func command(_ id: UInt64, _ kind: Command.Kind, _ object: [String: Int]) -> Command {
@@ -178,10 +181,11 @@ public struct RemoteMediaDownload: Sendable {
         }
     }
 
-    /// The last path component, without anything that could leave the folder.
-    static func safeName(_ raw: String) -> String {
+    /// The last path component, without anything that could leave the folder or hide the file;
+    /// `fallback` when nothing usable is left.
+    static func safeName(_ raw: String, fallback: String = "foto.jpg") -> String {
         let last = raw.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
         let cleaned = last.filter { !$0.isNewline && $0 != ":" }.trimmingCharacters(in: .whitespaces)
-        return cleaned.isEmpty || cleaned.hasPrefix(".") ? "foto.jpg" : String(cleaned.prefix(128))
+        return cleaned.isEmpty || cleaned.hasPrefix(".") ? fallback : String(cleaned.prefix(128))
     }
 }

@@ -134,6 +134,13 @@ enum IPv4 {
         return value
     }
 
+    /// Whether `text` is an address a device on the local network can have:
+    /// private (RFC 1918) or shared (100.64/10) ranges only.
+    static func isLocalNetwork(_ text: String) -> Bool {
+        guard let value = parse(text) else { return false }
+        return value >> 24 == 10 || value >> 20 == 0xAC1 || value >> 16 == 0xC0A8 || value >> 22 == 0x191
+    }
+
     static func format(_ value: UInt32) -> String {
         [24, 16, 8, 0].map { String((value >> UInt32($0)) & 0xFF) }.joined(separator: ".")
     }
@@ -190,7 +197,7 @@ public struct ImageDownload: Sendable {
                 buffer = Data()
                 readingList = false
                 expected = entry.size
-                name = String(entry.relativePath.split(separator: "/").last ?? "image")
+                name = RemoteMediaDownload.safeName(entry.relativePath, fallback: "image")
                 return [.send(Command(id: ClipboardData.Op.fileRequest, kind: .request, payload: Data(entry.uri.utf8)))]
 
             case (ClipboardData.Op.fileRequest, Command.Kind.response.rawValue):

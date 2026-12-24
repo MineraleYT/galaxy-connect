@@ -7,12 +7,21 @@ import Crypto
 import _CryptoExtras
 @testable import GalaxyCore
 
+/// A Keychain that is locked: every read fails.
+struct UnreadableStore: CredentialStore {
+    func load() throws -> SamsungCredentials? { throw GalaxyError.rejected("Portachiavi bloccato") }
+    func save(_ credentials: SamsungCredentials) throws {}
+    func delete() throws {}
+}
+
 final class MemoryStore: CredentialStore, @unchecked Sendable {
     private let lock = NSLock()
     private var value: SamsungCredentials?
     func load() throws -> SamsungCredentials? { lock.withLock { value } }
     func save(_ credentials: SamsungCredentials) throws { lock.withLock { value = credentials } }
     func delete() throws { lock.withLock { value = nil } }
+    /// Set by a test: the ID kept from before signing out.
+    var lastDeviceID: String?
 }
 
 /// Scripted Samsung servers.
@@ -20,7 +29,11 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
     let lock = NSLock()
     let rsa = try! _RSA.Encryption.PrivateKey(keySize: .bits2048)
     var log: [String] = []
+    /// Runs before each request is answered, e.g. to sign out while a refresh waits for the network.
+    var beforeResponse: ((String) -> Void)?
     var hasCertificate = false
+    /// The Mac was removed from the account's devices: its cloud token fails until it registers again.
+    var cloudRevoked = false
     var macName = "Mac"
     let mac: BluetoothAddress
     let phone: BluetoothAddress
@@ -32,6 +45,7 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
         let url = request.url!
         let route = (request.httpMethod ?? "GET") + " " + url.host! + url.path
         lock.withLock { log.append(route) }
+        beforeResponse?(route)
         let (status, object): (Int, Any) = try respond(route, request)
         let data = try JSONSerialization.data(withJSONObject: object)
         return (data, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
@@ -53,8 +67,10 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
             return (200, ["access_token": "ACCESS", "refresh_token": "REFRESH", "expires_in": 3600])
         case "POST play.samsungcloud.com/identity/v2/user/register":
             #expect(request.value(forHTTPHeaderField: "x-sc-access-token") == "ACCESS")
+            cloudRevoked = false
             return (200, ["dvcId": "reg-42", "tokens": [["type": "user", "accessToken": "CLOUD", "expiresIn": 3600]]])
         case "GET play.samsungcloud.com/certificate/v2/certificates":
+            if cloudRevoked { return (401, ["rcode": 40100002]) }
             if !hasCertificate { return (404, ["rcode": 40002001]) }
             return (200, bundle())
         case "POST play.samsungcloud.com/certificate/v2/certificates":
@@ -88,6 +104,14 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
     /// Plays Samsung's login page: reads `state` from the encrypted envelope
     /// and returns the encrypted callback.
     func browser(_ url: URL) throws -> URL {
+        let (redirect, items) = try callback(for: url)
+        var callback = URLComponents(string: redirect)!
+        callback.queryItems = items
+        return callback.url!
+    }
+
+    /// The redirect URI and the encrypted fields of a successful login.
+    func callback(for url: URL) throws -> (redirect: String, items: [URLQueryItem]) {
         let svcParam = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "svcParam" }!.value!
         let envelope = try JSONSerialization.jsonObject(with: Data(base64Encoded: svcParam)!) as! [String: String]
         let aesKeyB64 = try rsa.decrypt(Data(base64Encoded: envelope["svcEncKY"]!)!, padding: ._WEAK_AND_INSECURE_PKCS_V1_5)
@@ -98,14 +122,12 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
         #expect(payload["clientId"] == "yfrtglt53o")
         let state = payload["state"]!
         let responseKey = "RESPONSEKEY12345"
-        var callback = URLComponents(string: payload["redirect_uri"]!)!
-        callback.queryItems = [
+        return (payload["redirect_uri"]!, [
             URLQueryItem(name: "state", value: try SignInCrypto.encryptCallback(responseKey, key: state)),
             URLQueryItem(name: "auth_server_url", value: try SignInCrypto.encryptCallback("eu-auth2.samsungosp.com", key: responseKey)),
             URLQueryItem(name: "code", value: try SignInCrypto.encryptCallback("AUTHCODE", key: responseKey)),
             URLQueryItem(name: "retValue", value: try SignInCrypto.encryptCallback("me@example.com", key: responseKey)),
-        ]
-        return callback.url!
+        ])
     }
 }
 
@@ -129,12 +151,34 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
         #expect(saved.loginID == "me@example.com")
         #expect(saved.registrationID == "reg-42")
         #expect(saved.bluetoothAddress == mac.description)
-        #expect(await account.signedInLogin() == "me@example.com")
+        #expect(try await account.signedInLogin() == "me@example.com")
 
         // Refresh uses stored tokens and the existing certificate: no login, no new CSR.
         fake.lock.withLock { fake.log.removeAll() }
         _ = try await account.refresh(bluetoothAddress: mac)
         #expect(fake.lock.withLock { fake.log } == ["GET play.samsungcloud.com/certificate/v2/certificates"])
+    }
+
+    @Test func signingInAfterSigningOutKeepsTheDeviceID() async throws {
+        let fake = FakeSamsung(mac: mac, phone: phone)
+        let store = MemoryStore()
+        store.lastDeviceID = "kept-1"
+        let account = SamsungAccount(http: fake, store: store, region: "IT")
+        _ = try await account.signIn(bluetoothAddress: mac, browser: { try fake.browser($0) })
+        #expect(try store.load()?.deviceID == "kept-1")
+    }
+
+    @Test func revokedCloudTokenRegistersAgainOnce() async throws {
+        let fake = FakeSamsung(mac: mac, phone: phone)
+        let store = MemoryStore()
+        let account = SamsungAccount(http: fake, store: store, region: "IT")
+        _ = try await account.signIn(bluetoothAddress: mac, browser: { try fake.browser($0) })
+        let before = try store.load()?.deviceID
+        fake.lock.withLock { fake.cloudRevoked = true; fake.log = [] }
+        let profile = try await account.refresh(bluetoothAddress: mac)
+        #expect(profile.peers.map(\.address) == [phone])
+        #expect(fake.lock.withLock { fake.log }.filter { $0.hasSuffix("/user/register") }.count == 1)
+        #expect(try store.load()?.deviceID == before)
     }
 
     @Test func signInRenamesAnAlreadyEnrolledMac() async throws {
@@ -150,6 +194,69 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
         fake.lock.withLock { fake.log.removeAll() }
         _ = try await account.refresh(bluetoothAddress: mac)
         #expect(!fake.lock.withLock { fake.log }.contains("POST play.samsungcloud.com/certificate/v2/certificates"))
+    }
+
+    /// A refresh still waiting for Samsung when the user signs out must not save its tokens and
+    /// bring the account back; nor overwrite the credentials of a sign-in made meanwhile.
+    @Test(arguments: [false, true])
+    func staleRefreshDoesNotSaveOverANewSession(signsInAgain: Bool) async throws {
+        let fake = FakeSamsung(mac: mac, phone: phone)
+        let store = MemoryStore()
+        let account = SamsungAccount(http: fake, store: store, region: "IT")
+        _ = try await account.signIn(bluetoothAddress: mac, browser: { try fake.browser($0) })
+        var expired = try #require(try store.load())
+        expired.accessExpires = .distantPast
+        try store.save(expired)
+
+        var newer = expired
+        newer.masterToken = "MASTER-2"
+        newer.accessToken = "ACCESS-2"
+        fake.beforeResponse = { route in
+            guard route.hasSuffix("/auth/oauth2/token") else { return }
+            if signsInAgain { try? store.save(newer) } else { try? store.delete() }
+        }
+        await #expect(throws: GalaxyError.self) { try await account.refresh(bluetoothAddress: mac) }
+        #expect(try store.load() == (signsInAgain ? newer : nil))
+    }
+
+    /// A store that can't be read (a locked Keychain, a cancelled password prompt) is not the
+    /// same as no saved account: the app must not show the user as signed out.
+    @Test func unreadableStoreIsNotSignedOut() async throws {
+        let account = SamsungAccount(http: FakeSamsung(mac: mac, phone: phone), store: UnreadableStore(), region: "IT")
+        await #expect(throws: GalaxyError.self) { try await account.signedInLogin() }
+
+        let empty = SamsungAccount(http: FakeSamsung(mac: mac, phone: phone), store: MemoryStore(), region: "IT")
+        #expect(try await empty.signedInLogin() == nil)
+    }
+
+    /// An OAuth error redirect carries escapes in its fragment: signing in
+    /// must fail with an ordinary error, not crash while reading it.
+    @Test(arguments: [
+        "error=invalid_request&error_description=Invalid%20request",
+        "error=x&error_description=100%25%20sicuro&next=%23top",
+    ])
+    func escapedErrorFragmentFailsSignIn(fragment: String) async throws {
+        let fake = FakeSamsung(mac: mac, phone: phone)
+        let account = SamsungAccount(http: fake, store: MemoryStore(), region: "IT")
+        let callback = try #require(URL(string: SamsungAccount.redirect.absoluteString + "#" + fragment))
+        await #expect(throws: GalaxyError.self) {
+            _ = try await account.signIn(bluetoothAddress: mac, browser: { _ in callback })
+        }
+    }
+
+    /// The fields may come back in the fragment, percent-encoded.
+    @Test func signInReadsEncodedFieldsFromTheFragment() async throws {
+        let fake = FakeSamsung(mac: mac, phone: phone)
+        let store = MemoryStore()
+        let account = SamsungAccount(http: fake, store: store, region: "IT")
+        _ = try await account.signIn(bluetoothAddress: mac, browser: { url in
+            let (redirect, items) = try fake.callback(for: url)
+            let escaped = items.map { item in
+                item.name + "=" + item.value!.utf8.map { String(format: "%%%02X", $0) }.joined()
+            }
+            return try #require(URL(string: redirect + "#" + (escaped + ["note=ciao%20mondo%2C%20100%25"]).joined(separator: "&")))
+        })
+        #expect(try store.load()?.loginID == "me@example.com")
     }
 
     @Test func rejectsUntrustedAccountServer() {

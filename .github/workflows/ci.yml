@@ -1,9 +1,12 @@
 name: CI
 
+# Changes that touch only documentation (README, docs/, notes) skip the build and tests.
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   workflow_dispatch:
 
 permissions:
@@ -15,24 +18,28 @@ jobs:
     runs-on: ubuntu-24.04
     container: swift:6.2-noble
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: swift test
 
   app-macos:
     name: App build (macOS)
     runs-on: xcode-27
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Swift version
         id: swift
         run: |
           swift --version
           echo "hash=$(swift --version 2>&1 | shasum -a 256 | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
-      # SwiftPM's build folder from the newest push to main: the dependencies (swift-crypto and its
+      # SwiftPM's build folder from the newest push to main or dev: the dependencies (swift-crypto and its
       # BoringSSL above all) do not compile again, only what changed. The key carries the compiler
       # and Package.resolved, so a new Xcode or a dependency update starts from scratch. Only pushes
-      # to main save it (last step), so there is one build folder, and pull requests read it too.
+      # to main and dev save it (last step); pull requests read the one of the branch they target.
       # The call audio libraries have their own cache below.
       - name: Restore the SwiftPM build folder
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -63,14 +70,14 @@ jobs:
         run: python3 -I scripts/update-strings.py --check
       - name: Zip app
         run: cd dist && ditto -c -k --keepParent "Galaxy Connect.app" GalaxyConnect.zip
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: GalaxyConnect-${{ github.sha }}
           path: dist/GalaxyConnect.zip
           retention-days: 14
 
       - name: Save the SwiftPM build folder
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

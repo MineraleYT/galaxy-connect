@@ -184,30 +184,10 @@ public enum CameraShare {
 
 /// The few RTSP requests the phone's server ("MCF RTSP SERVER") understands.
 /// It looks the stream up by our IP, so the URL carries no path.
-public struct RTSPRequest: Equatable, Sendable {
-    public var method: String
-    public var url: String
-    public var cseq: Int
-    public var headers: [(String, String)]
-
-    public init(method: String, url: String, cseq: Int, headers: [(String, String)] = []) {
-        self.method = method
-        self.url = url
-        self.cseq = cseq
-        self.headers = headers
+public extension RTSPMessage {
+    static func request(_ method: String, _ url: String, cseq: Int, headers: [(String, String)] = []) -> RTSPMessage {
+        RTSPMessage(startLine: "\(method) \(url) RTSP/1.0", headers: [("CSeq", "\(cseq)"), ("User-Agent", "GalaxyConnect")] + headers)
     }
-
-    public static func == (a: RTSPRequest, b: RTSPRequest) -> Bool {
-        a.method == b.method && a.url == b.url && a.cseq == b.cseq && a.headers.map { "\($0.0):\($0.1)" } == b.headers.map { "\($0.0):\($0.1)" }
-    }
-
-    public var encoded: Data {
-        var text = "\(method) \(url) RTSP/1.0\r\nCSeq: \(cseq)\r\nUser-Agent: GalaxyConnect\r\n"
-        for (name, value) in headers { text += "\(name): \(value)\r\n" }
-        return Data((text + "\r\n").utf8)
-    }
-
-    public static func base(host: String, port: UInt16) -> String { "rtsp://\(host):\(port)/" }
 }
 
 public struct RTSPResponse: Equatable, Sendable {
@@ -317,9 +297,16 @@ public struct H264Depacketizer: Sendable {
         }
     }
 
+    /// Most bytes one access unit may hold, open fragment included: far above
+    /// any real frame, low enough that a stream without end bits or markers can't exhaust memory.
+    public let maxUnitBytes: Int
+    /// Most NAL units one access unit may hold. Phones send a handful of slices per frame.
+    public let maxNALUnits: Int
+
     public private(set) var sps: Data?
     public private(set) var pps: Data?
     private var nalUnits: [Data] = []
+    private var nalBytes = 0
     private var fragment: Data?
     private var timestamp: UInt32?
     private var lastSequence: UInt16?
@@ -328,7 +315,13 @@ public struct H264Depacketizer: Sendable {
     /// Why the last incomplete unit was dropped (diagnostics).
     public private(set) var lastDamage: String?
 
-    public init() {}
+    public init(maxUnitBytes: Int = 8 << 20, maxNALUnits: Int = 1024) {
+        self.maxUnitBytes = maxUnitBytes
+        self.maxNALUnits = maxNALUnits
+    }
+
+    /// Bytes held for the unit being rebuilt.
+    public var pendingBytes: Int { nalBytes + (fragment?.count ?? 0) }
 
     private mutating func damage(_ reason: String) {
         damaged = true
@@ -418,6 +411,11 @@ public struct H264Depacketizer: Sendable {
         case 28:  // FU-A
             guard b.count > 2 else { return }
             let start = b[1] & 0x80 != 0, end = b[1] & 0x40 != 0
+            // A sender that never sets the end bit (or the marker) must not grow the unit forever.
+            // The start replaces any open fragment; a continuation extends it.
+            if start || fragment != nil, (start ? nalBytes + b.count - 1 : pendingBytes + b.count - 2) > maxUnitBytes {
+                return discardOversize()
+            }
             if start {
                 fragment = Data([header & 0xE0 | b[1] & 0x1F]) + Data(b[2...])
             } else if fragment != nil {
@@ -427,8 +425,8 @@ public struct H264Depacketizer: Sendable {
                 return
             }
             if end, let nal = fragment {
-                add(nal)
                 fragment = nil
+                add(nal)
             }
         default:
             break
@@ -438,7 +436,19 @@ public struct H264Depacketizer: Sendable {
     private mutating func add(_ nal: Data) {
         guard let type = nal.first.map({ $0 & 0x1F }) else { return }
         if type == 7 { sps = nal } else if type == 8 { pps = nal }
+        guard nalUnits.count < maxNALUnits, pendingBytes + nal.count <= maxUnitBytes else { return discardOversize() }
         nalUnits.append(nal)
+        nalBytes += nal.count
+    }
+
+    /// Drops the unit being rebuilt: it can't be decoded whole anyway. What
+    /// follows is marked as coming after a loss, so the decoder waits for a keyframe.
+    private mutating func discardOversize() {
+        damage("unit over \(maxUnitBytes) bytes or \(maxNALUnits) NAL units")
+        nalUnits = []
+        nalBytes = 0
+        fragment = nil
+        lossBefore = true
     }
 
     /// Emits the pending unit. Parameter sets alone (sent just before an IDR,
@@ -448,6 +458,7 @@ public struct H264Depacketizer: Sendable {
         if fragment != nil { lastDamage = "FU-A without end at unit end" }
         let unit = AccessUnit(timestamp: timestamp ?? 0, nalUnits: nalUnits, complete: !damaged && fragment == nil, afterLoss: lossBefore)
         nalUnits = []
+        nalBytes = 0
         fragment = nil
         damaged = false
         lossBefore = false
@@ -532,6 +543,7 @@ public struct RTPReorderBuffer: Sendable {
     public let maxDelay: TimeInterval
     public let maxHeld: Int
     private var next: UInt16?
+    private var ssrc: UInt32?
     private var held: [UInt16: (packet: RTPPacket, arrival: TimeInterval)] = [:]
     /// Packets that arrived out of order and were put back in place.
     public private(set) var reordered = 0
@@ -546,22 +558,25 @@ public struct RTPReorderBuffer: Sendable {
     public var heldCount: Int { held.count }
 
     public mutating func push(_ packet: RTPPacket, now: TimeInterval) -> [RTPPacket] {
+        let newSource = ssrc != packet.ssrc
+        ssrc = packet.ssrc
         guard let expected = next else {
             next = packet.sequence &+ 1
             return [packet]
         }
         let distance = Int16(bitPattern: packet.sequence &- expected)
         var out: [RTPPacket] = []
-        if distance < 0 {
-            if packet.sequence != expected &- 1 { tooLate += 1 }
-            return []
-        } else if distance > 3000 {
-            // The stream jumped (sender restart): start over from here.
+        if newSource || distance > 3000 || distance < -3000 {
+            // The stream jumped either way or changed source (sender restart,
+            // new random sequence): start over from here.
             out = held.values.sorted { Int16(bitPattern: $0.packet.sequence &- expected) < Int16(bitPattern: $1.packet.sequence &- expected) }.map(\.packet)
             held = [:]
             out.append(packet)
             next = packet.sequence &+ 1
             return out
+        } else if distance < 0 {
+            if packet.sequence != expected &- 1 { tooLate += 1 }
+            return []
         } else if distance == 0 {
             if !held.isEmpty { reordered += 1 }
             out.append(packet)

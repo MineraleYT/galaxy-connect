@@ -10,8 +10,9 @@ import os
 /// The releases come from the GitHub API (UpdateFeed). A release build (Info.plist
 /// GalaxyConnectInstallsUpdates, set by .github/workflows/release.yml) in a folder the user can
 /// write to installs an update when asked: it downloads the release's GalaxyConnect.dmg, checks
-/// its size and SHA-256 against what GitHub reports, opens it, checks the app's identifier and
-/// signature, and copies it next to itself as ".Galaxy Connect.app.new". When Galaxy Connect quits
+/// its size and SHA-256 against what GitHub reports and its Ed25519 signature (UpdateSignature)
+/// against the key built into the app, opens it, checks the app's identifier and code signature,
+/// and copies it next to itself as ".Galaxy Connect.app.new". When Galaxy Connect quits
 /// a small script waits for it to end, puts the new bundle in place and, after "Riavvia", opens it.
 /// Anything else (a build from source) only says that an update exists, with a link to it.
 @MainActor @Observable
@@ -37,7 +38,7 @@ final class Updater {
 
     /// The full version ("0.2.0-beta"): GalaxyConnectVersion, else CFBundleShortVersionString.
     let currentVersionString = Updater.installedVersionString
-    private static let installedVersionString: String = {
+    static let installedVersionString: String = {
         let info = Bundle.main.infoDictionary ?? [:]
         return (info["GalaxyConnectVersion"] as? String) ?? (info["CFBundleShortVersionString"] as? String) ?? "0.0.0"
     }()
@@ -127,6 +128,8 @@ final class Updater {
         }
         let previous = status
         if !quietly { status = .checking }
+        // An automatic check may still be running: only the newest check reports.
+        checkTask?.cancel()
         checkTask = Task {
             do {
                 var request = URLRequest(url: UpdateFeed.releasesAPI, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
@@ -139,6 +142,8 @@ final class Updater {
                                       ? String(localized: "GitHub ha limitato le richieste: riprova tra un po'.")
                                       : String(localized: "GitHub ha risposto con l'errore \(code)."))
                 }
+                // Cancelled by a newer check or by install(): the status is no longer ours.
+                guard !Task.isCancelled else { return }
                 let offer = try UpdateFeed.newest(in: data, newerThan: currentVersion, betas: receiveBetas)
                 lastCheck = Date()
                 if let offer {
@@ -150,6 +155,7 @@ final class Updater {
                     status = .upToDate
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 let message = (error as? UpdateError)?.message ?? error.localizedDescription
                 Self.log.error("Update check failed: \(message, privacy: .public)")
                 // An automatic check that fails keeps what was shown before.
@@ -175,6 +181,10 @@ final class Updater {
 
     func install() {
         guard case .available(let offer) = status, let download = offer.download, canInstall else { return }
+        // An automatic check that finished now would put the status back to .available while
+        // this downloads, and a second click would start another install over the same bundle.
+        checkTask?.cancel()
+        checkTask = nil
         status = .downloading(offer, progress: 0)
         installTask = Task {
             let work = FileManager.default.temporaryDirectory.appendingPathComponent("galaxy-update-\(UUID().uuidString)")
@@ -228,7 +238,27 @@ final class Updater {
         guard size == download.size, try Self.sha256(of: file) == download.sha256 else {
             throw UpdateError(String(localized: "L'aggiornamento scaricato è danneggiato e non è stato installato."))
         }
+        try await verifySignature(of: download, version: offer.version)
         return file
+    }
+
+    /// The image's hash (checked above against the file) must carry the release key's signature
+    /// for this version: GitHub's checksum alone comes from the same place as the file.
+    private func verifySignature(of download: UpdateOffer.Download, version: AppVersion) async throws {
+        var request = URLRequest(url: download.signature, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue("GalaxyConnect/\(currentVersionString)", forHTTPHeaderField: "User-Agent")
+        let signature: Data
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            signature = data
+        } catch {
+            throw UpdateError(String(localized: "Impossibile scaricare la firma dell'aggiornamento: \(error.localizedDescription)"))
+        }
+        guard UpdateSignature.isValid(signature, version: version.description, sha256: download.sha256) else {
+            Self.log.error("Update \(version.description, privacy: .public): signature does not match the release key")
+            throw UpdateError(String(localized: "L'aggiornamento non è firmato da Galaxy Connect e non è stato installato."))
+        }
     }
 
     private nonisolated static func sha256(of file: URL) throws -> String {
@@ -304,12 +334,16 @@ final class Updater {
 
     /// Called when the app quits: with an update ready, a script waits for this process to end,
     /// puts the new bundle in place (the old one comes back if that fails) and, after
-    /// restart(), opens it. First the Keychain items go to a file the new version stores again as
-    /// its own (KeychainHandoff), so macOS does not ask for the password after the update; if the
-    /// new bundle does not get in place, this build takes them back at its next start.
+    /// restart(), opens it.
+    ///
+    /// Only after restart() do the Keychain items first go to a file the new version stores again
+    /// as its own (KeychainHandoff), so macOS does not ask for the password after the update; if
+    /// the new bundle does not get in place, this build takes them back at its next start. The file
+    /// holds the account's tokens unencrypted, so it must not wait on disk for days: after a plain
+    /// quit the items stay in the Keychain, and macOS asks for the password once at the next start.
     func finishOnQuit() {
         guard case .ready = status, FileManager.default.fileExists(atPath: newBundleURL.path) else { return }
-        KeychainHandoffSupport.handOver()
+        if restartAfterQuit { KeychainHandoffSupport.handOver() }
         let script = """
         pid="$1"; app="$2"; new="$3"; relaunch="$4"
         while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
@@ -335,17 +369,25 @@ final class Updater {
     // MARK: Helpers
 
     private nonisolated static func run(_ tool: String, _ arguments: [String], timeout: TimeInterval) async -> (ok: Bool, output: String) {
-        await withCheckedContinuation { continuation in
+        // The output goes to a file, not a pipe: a pipe read only after the tool ends would fill up
+        // (64 KB) and block the tool until the timeout killed it.
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("galaxy-update-\(UUID().uuidString).log")
+        guard FileManager.default.createFile(atPath: log.path, contents: nil),
+              let output = try? FileHandle(forWritingTo: log) else {
+            return (false, String(localized: "Impossibile creare un file temporaneo."))
+        }
+        return await withCheckedContinuation { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: tool)
             process.arguments = arguments
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = pipe
+            process.standardOutput = output
+            process.standardError = output
             let finished = OSAllocatedUnfairLock(initialState: false)
             process.terminationHandler = { process in
                 guard finished.withLock({ let was = $0; $0 = true; return !was }) else { return }
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                try? output.close()
+                let data = (try? Data(contentsOf: log)) ?? Data()
+                try? FileManager.default.removeItem(at: log)
                 let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                 // hdiutil warns that its commands are deprecated: not the reason anything failed.
                 let firstLine = text.split(separator: "\n").first { !$0.contains("WARNING:") }.map(String.init) ?? ""
@@ -355,6 +397,8 @@ final class Updater {
                 try process.run()
             } catch {
                 finished.withLock { $0 = true }
+                try? output.close()
+                try? FileManager.default.removeItem(at: log)
                 return continuation.resume(returning: (false, error.localizedDescription))
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {

@@ -64,7 +64,8 @@ public struct RTSPMessage: Equatable, Sendable {
         var out: [String: String] = [:]
         for line in body.components(separatedBy: "\r\n") where !line.isEmpty {
             let parts = line.split(separator: ":", maxSplits: 1)
-            out[String(parts[0]).trimmingCharacters(in: .whitespaces)] =
+            guard let key = parts.first else { continue } // a bare ":" splits into nothing
+            out[String(key).trimmingCharacters(in: .whitespaces)] =
                 parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : ""
         }
         return out
@@ -173,8 +174,8 @@ public struct WFDSource: Sendable {
         case "M3":
             sinkParameters = message.parameters
             if let ports = sinkParameters["wfd_client_rtp_ports"],
-               let port = ports.split(separator: " ").dropFirst().first.flatMap({ Int($0) }), port > 0 {
-                rtpPort = port
+               let port = ports.split(separator: " ").dropFirst().first.flatMap({ UInt16($0) }), port > 0 {
+                rtpPort = Int(port)
             }
             let body = "wfd_video_formats: \(videoFormat)\r\n"
                 + "wfd_audio_codecs: \(audioCodecs)\r\n"
@@ -202,8 +203,8 @@ public struct WFDSource: Sendable {
         case "SETUP":
             let transport = message.header("Transport") ?? "RTP/AVP/UDP;unicast;client_port=\(rtpPort)"
             if let range = transport.range(of: "client_port="),
-               let port = Int(transport[range.upperBound...].prefix { $0.isNumber }), port > 0 {
-                rtpPort = port
+               let port = UInt16(transport[range.upperBound...].prefix { $0.isNumber }), port > 0 {
+                rtpPort = Int(port)
             }
             return [reply(cseq, [("Session", "\(session);timeout=30"), ("Transport", "\(transport);server_port=\(rtpPort)-\(rtpPort + 1)")])]
         case "PLAY":
@@ -331,7 +332,8 @@ public struct MPEGTSPacketizer: Sendable {
                                  UInt8((p >> 7) & 0xFF), UInt8(((p << 1) & 0xFE) | 1)]
         // Access unit delimiter first, as broadcast and WFD streams do.
         let header: [UInt8] = [0, 0, 1, 0xE0, 0, 0, 0x80, 0x80, 5] + ptsBytes
-        var data = [UInt8](header) + [0, 0, 0, 1, 0x09, 0xF0] + [UInt8](payload)
+        // A slice, so taking a packet off the front does not move the rest of the frame each time.
+        var data = (header + [0, 0, 0, 1, 0x09, 0xF0] + [UInt8](payload))[...]
 
         var packets: [Data] = []
         var first = true
@@ -368,7 +370,7 @@ public struct MPEGTSPacketizer: Sendable {
                 packet += adaptation
             }
             packet += data.prefix(room)
-            data.removeFirst(min(room, data.count))
+            data = data.dropFirst(room)
             packets.append(Data(packet))
             first = false
         }

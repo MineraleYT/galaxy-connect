@@ -166,6 +166,84 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         await registrar.stop()
     }
 
+    @Test func failedAttemptOnAnOpenConnectionDoesNotReportAClosedRegistration() async throws {
+        let refusing = Self.friendlyServer(registerStatus: 503)
+        let good = Self.friendlyServer()
+        let registrar = SIPRegistrar(context: Self.context(servers: ["a.example.invalid:1", "b.example.invalid:2"]),
+                                     wlanNodeID: "", connector: { server in server.hasPrefix("a.") ? refusing : good },
+                                     timing: Self.fast, contextProvider: { Self.context() })
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        try await registrar.connectAndRegister()
+        #expect(refusing.closed)
+        await waitFor({ !closed.events.isEmpty }, seconds: 0.5)
+        #expect(closed.events.isEmpty)
+        #expect(registrar.registered && !good.closed)
+        await registrar.stop()
+    }
+
+    @Test func serverClosingDuringAnAttemptDoesNotReportAClosedRegistration() async throws {
+        let closing = Self.friendlyServer()
+        let answer = closing.reply
+        closing.reply = { [weak closing] message in
+            // Hangs up while the real REGISTER is in flight; the unregister before it is answered.
+            guard message.method == "REGISTER", message.header("expires") != "0" else { return answer(message) }
+            guard let closing else { return [] }
+            DispatchQueue.global().async { closing.close() }
+            return []
+        }
+        let good = Self.friendlyServer()
+        // A long REGISTER timeout keeps "at once" and "at the timeout" seconds apart even on a slow, busy runner.
+        var timing = Self.fast
+        timing.requestTimeout = 20
+        let registrar = SIPRegistrar(context: Self.context(servers: ["a.example.invalid:1", "b.example.invalid:2"]),
+                                     wlanNodeID: "", connector: { server in server.hasPrefix("a.") ? closing : good },
+                                     timing: timing, contextProvider: { Self.context() })
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        let started = Date()
+        try await registrar.connectAndRegister()
+        // The hang-up must end the attempt at once, not the REGISTER timeout.
+        #expect(Date().timeIntervalSince(started) < timing.requestTimeout / 2)
+        await waitFor({ !closed.events.isEmpty || good.closed }, seconds: 0.5)
+        #expect(closing.closed)
+        #expect(closed.events.isEmpty)
+        #expect(registrar.registered && !good.closed)
+        await registrar.stop()
+    }
+
+    @Test func serverClosingRightAfterAcceptingIsNeverASilentRegistration() async throws {
+        let closing = Self.friendlyServer()
+        let answer = closing.reply
+        closing.reply = { [weak closing] message in
+            // Accepts the real REGISTER, then hangs up straight away.
+            guard message.method == "REGISTER", message.header("expires") != "0" else { return answer(message) }
+            guard let closing else { return [] }
+            let accepted = answer(message)
+            DispatchQueue.global().async {
+                for raw in accepted { closing.inject(raw) }
+                closing.close()
+            }
+            return []
+        }
+        let good = Self.friendlyServer()
+        let attempts = Attempts()
+        let registrar = SIPRegistrar(context: Self.context(servers: ["a.example.invalid:1", "b.example.invalid:2"]),
+                                     wlanNodeID: "", connector: { server in
+            attempts.record(server)
+            return server.hasPrefix("a.") ? closing : good
+        }, timing: Self.fast, contextProvider: { Self.context() })
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        try await registrar.connectAndRegister()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(closing.closed)
+        // Either the attempt failed over to a live server, or the loss was reported: never "registered" on a dead one.
+        let failedOver = registrar.registered && attempts.servers.last == "b.example.invalid:2" && !good.closed
+        #expect(failedOver || (!closed.events.isEmpty && !registrar.registered))
+        await registrar.stop()
+    }
+
     @Test func acknowledgesNotifyAndExposesDialogStates() async throws {
         let server = Self.friendlyServer()
         let registrar = registrar(server)
@@ -183,6 +261,122 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         #expect(notified.events == ["dialog"])
         await waitFor { server.sent.contains { $0.status == 200 && $0.cseq?.method == "NOTIFY" } }
         #expect(server.sent.contains { $0.status == 200 && $0.cseq?.method == "NOTIFY" })
+        await registrar.stop()
+    }
+
+    /// A NOTIFY on the server side of our `dialog` subscription: same Call-ID, To-tag = our From-tag.
+    func subscriptionNotify(_ server: ScriptedSIP, state: String, id: String = "n") throws -> Data {
+        let subscribe = try #require(server.sent.last { $0.method == "SUBSCRIBE" && $0.header("event") == "dialog" })
+        return try SIPMessage.encode("NOTIFY sip:gruu@samsungims.com SIP/2.0", headers: [
+            ("Via", "SIP/2.0/TLS pcscf.example.invalid;branch=z9hG4bK\(id)"), ("From", "<sip:LINE1@samsungims.com>;tag=srv"),
+            ("To", "<sip:LINE1@samsungims.com>;tag=\(subscribe.tag(of: "from") ?? "")"), ("Call-ID", subscribe.callID ?? ""),
+            ("CSeq", "1 NOTIFY"), ("Event", "dialog"), ("Subscription-State", state),
+        ])
+    }
+
+    func dialogSubscribes(_ server: ScriptedSIP) -> [SIPMessage] {
+        server.sent.filter { $0.method == "SUBSCRIBE" && $0.header("event") == "dialog" }
+    }
+
+    /// RFC 6665 §4.1.3: after `deactivated` the subscription is re-created at once, not at the next refresh
+    /// (3.6 s with these timings, up to ~14 h in production).
+    @Test func deactivatedSubscriptionIsRenewedAtOnce() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        await waitFor { registrar.subscribeStatus["dialog"] == 200 }
+        let first = try #require(dialogSubscribes(server).first)
+        server.inject(try subscriptionNotify(server, state: "terminated;reason=deactivated"))
+        await waitFor({ self.dialogSubscribes(server).count >= 2 }, seconds: 1)
+        let again = try #require(dialogSubscribes(server).dropFirst().first)
+        #expect(again.callID != first.callID) // a new initial SUBSCRIBE, outside the old dialog
+        #expect(again.tag(of: "to") == nil)
+        await waitFor { registrar.subscribeStatus["dialog"] == 200 && registrar.notifyCounts["dialog"] == 1 }
+        #expect(registrar.subscribeStatus["dialog"] == 200)
+        await registrar.stop()
+    }
+
+    /// `rejected` means "do not try again": neither at once nor at the next refresh.
+    @Test func rejectedSubscriptionIsNotRetried() async throws {
+        let server = Self.friendlyServer()
+        var timing = Self.fast
+        timing.refreshFraction = 0.3 / 3600 // refresh every 0.3 s
+        let registrar = SIPRegistrar(context: Self.context(), wlanNodeID: "", connector: { _ in server },
+                                     timing: timing, contextProvider: { Self.context() })
+        try await registrar.connectAndRegister()
+        await waitFor { registrar.subscribeStatus["dialog"] == 200 }
+        server.inject(try subscriptionNotify(server, state: "terminated;reason=rejected"))
+        await waitFor { registrar.notifyCounts["dialog"] == 1 }
+        let count = dialogSubscribes(server).count
+        try await Task.sleep(nanoseconds: 800_000_000)
+        #expect(dialogSubscribes(server).count == count)
+        #expect(registrar.registered)
+        await registrar.stop()
+    }
+
+    /// `probation` with `retry-after` waits that long, then subscribes again (well before the 3.6 s refresh).
+    @Test func probationWaitsForRetryAfter() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        await waitFor { registrar.subscribeStatus["dialog"] == 200 }
+        let count = dialogSubscribes(server).count
+        server.inject(try subscriptionNotify(server, state: "terminated;reason=probation;retry-after=1"))
+        await waitFor { registrar.notifyCounts["dialog"] == 1 }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        #expect(dialogSubscribes(server).count == count)
+        await waitFor({ self.dialogSubscribes(server).count > count }, seconds: 1.5)
+        #expect(dialogSubscribes(server).count > count)
+        await registrar.stop()
+    }
+
+    /// A request inside a dialog (To-tag set) for a call that no longer exists on this Mac.
+    func staleInDialog(_ method: String, id: String) throws -> Data {
+        try SIPMessage.encode("\(method) sip:gruu@samsungims.com SIP/2.0", headers: [
+            ("Via", "SIP/2.0/TLS pcscf.example.invalid;branch=z9hG4bK\(id)"), ("From", "<sip:caller@samsungims.com>;tag=c"),
+            ("To", "<sip:LINE1@samsungims.com>;tag=ended"), ("Call-ID", "gone-\(id)"), ("CSeq", "11 \(method)"),
+            ("Contact", "<sip:peer@sbc.example.invalid;transport=tls>"),
+        ])
+    }
+
+    /// A re-INVITE for a call already over must not ring as a new call: 481, no IncomingCall.
+    @Test func reinviteOfAnEndedCallGets481AndDoesNotRing() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        registrar.ringsIncoming = true
+        let rang = Notified()
+        registrar.onIncomingCall = { rang.record($0.callID) }
+        try await registrar.connectAndRegister()
+        server.inject(try staleInDialog("INVITE", id: "ri"))
+        await waitFor { server.sent.contains { $0.status != nil && $0.cseq?.method == "INVITE" && $0.status != 100 } }
+        let answers = server.sent.filter { $0.status != nil && $0.cseq?.method == "INVITE" }
+        #expect(answers.map(\.status) == [481])
+        #expect(registrar.incomingCalls.isEmpty && rang.events.isEmpty)
+        await registrar.stop()
+    }
+
+    @Test func updateOutsideAnyDialogGets481() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        for method in ["UPDATE", "INFO", "PRACK"] { server.inject(try staleInDialog(method, id: method.lowercased())) }
+        await waitFor { ["UPDATE", "INFO", "PRACK"].allSatisfy { m in server.sent.contains { $0.status != nil && $0.cseq?.method == m } } }
+        for method in ["UPDATE", "INFO", "PRACK"] {
+            #expect(server.sent.first { $0.status != nil && $0.cseq?.method == method }?.status == 481)
+        }
+        await registrar.stop()
+    }
+
+    /// The NOTIFYs of our own subscriptions carry a To-tag too: they are still acknowledged with 200.
+    @Test func subscriptionNotifyWithToTagIsStillAccepted() async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        await waitFor { registrar.subscribeStatus["dialog"] == 200 }
+        server.inject(try subscriptionNotify(server, state: "active;expires=3600"))
+        await waitFor { server.sent.contains { $0.status != nil && $0.cseq?.method == "NOTIFY" } }
+        #expect(server.sent.first { $0.status != nil && $0.cseq?.method == "NOTIFY" }?.status == 200)
+        #expect(registrar.notifyCounts["dialog"] == 1)
         await registrar.stop()
     }
 
@@ -333,6 +527,19 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         #expect(SIPBuild.newBranch().hasPrefix("z9hG4bK"))
     }
 
+    /// A bare "=" parameter (empty name and value) is skipped instead of crashing.
+    @Test func emptyParameterIsIgnored() {
+        #expect(SIPMessage.parameter("branch", in: "SIP/2.0/WS host;=") == nil)
+        #expect(SIPMessage.parameter("branch", in: "SIP/2.0/WS host;=;branch=z9hG4bK2") == "z9hG4bK2")
+        #expect(SIPMessage.parameter("tag", in: "<sip:x@y>;=") == nil)
+        let response = SIPMessage(startLine: "SIP/2.0 200 OK", headers: [
+            .init(name: "via", value: "SIP/2.0/WS host;="),
+            .init(name: "from", value: "<sip:x@y>;="),
+        ], body: Data())
+        #expect(response.branch == nil)
+        #expect(response.tag(of: "from") == nil)
+    }
+
     @Test @MainActor func dialogStatesParseWithAndWithoutAttributes() {
         #expect(SIPRegistrar.dialogStates(in: "<d><state>early</state></d>") == ["early"])
         #expect(SIPRegistrar.dialogStates(in: "<d><state reason=\"x\">confirmed</state><state>terminated</state></d>") == ["confirmed", "terminated"])
@@ -354,4 +561,122 @@ final class Notified: @unchecked Sendable {
     private var list: [String] = []
     func record(_ value: String) { lock.withLock { list.append(value) } }
     var events: [String] { lock.withLock { list } }
+}
+
+// MARK: - Dead connection detection (RFC 5626 keepalive pongs)
+
+@Suite struct SIPKeepalivePongTests {
+    @Test func pongsAreCountedAndDoNotBreakTheNextMessage() throws {
+        let invite = try SIPMessage.encode("INVITE sip:a SIP/2.0", headers: [("Call-ID", "c"), ("CSeq", "1 INVITE")])
+        var stream = SIPStream()
+        try stream.append(Data("\r\n".utf8))
+        #expect(try stream.next() == nil)
+        #expect(stream.keepalives == 1)
+        try stream.append(Data("\r".utf8)) // a pong split across reads
+        #expect(try stream.next() == nil)
+        #expect(stream.keepalives == 1)
+        try stream.append(Data("\n".utf8) + invite.prefix(10))
+        #expect(try stream.next() == nil)
+        #expect(stream.keepalives == 2)
+        try stream.append(invite.dropFirst(10) + Data("\r\n".utf8) + invite)
+        #expect(try stream.next()?.startLine == "INVITE sip:a SIP/2.0")
+        #expect(try stream.next()?.callID == "c")
+        #expect(stream.keepalives == 3)
+        #expect(try stream.next() == nil)
+    }
+}
+
+/// A scripted P-CSCF that answers each CRLFCRLF keepalive with a pong while `answersKeepalives` is set,
+/// and swallows everything once `silent` is set, like a connection that died without a FIN.
+final class PongingSIP: SIPTransport, @unchecked Sendable {
+    let inner: ScriptedSIP
+    private let lock = NSLock()
+    private var pongs = 0
+    private var answering: Bool
+    private var deaf = false
+
+    init(_ inner: ScriptedSIP, answersKeepalives: Bool = true) {
+        self.inner = inner
+        answering = answersKeepalives
+    }
+
+    var pongsReceived: Int { lock.withLock { pongs } }
+    var silent: Bool {
+        get { lock.withLock { deaf } }
+        set { lock.withLock { deaf = newValue } }
+    }
+
+    func send(_ data: Data) async throws {
+        let forward = lock.withLock { () -> Bool in
+            if deaf { return false }
+            if answering, data == Data("\r\n\r\n".utf8) { pongs += 1 }
+            return true
+        }
+        if forward { try await inner.send(data) }
+    }
+
+    func receive() async throws -> SIPMessage { try await inner.receive() }
+    func close() { inner.close() }
+}
+
+@MainActor @Suite struct CallingDeadConnectionTests {
+    /// Keepalive and pong timeout shrunk; refreshes and subscription renewals pushed out of the way, so
+    /// keepalives are the only traffic.
+    nonisolated static var timing: RegistrarTiming {
+        var timing = CallingRegistrarTests.fast
+        timing.keepAlive = 0.1
+        timing.pongTimeout = 0.1
+        timing.minimumRefresh = 60
+        return timing
+    }
+
+    func registrar(_ server: PongingSIP) -> SIPRegistrar {
+        SIPRegistrar(context: CallingRegistrarTests.context(), wlanNodeID: "", connector: { _ in server },
+                     timing: Self.timing, contextProvider: { CallingRegistrarTests.context() })
+    }
+
+    func waitFor(_ condition: @MainActor () -> Bool, seconds: Double) async {
+        let end = Date().addingTimeInterval(seconds)
+        while !condition(), Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    @Test func answeredKeepalivesKeepTheRegistration() async throws {
+        let server = PongingSIP(CallingRegistrarTests.friendlyServer())
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        await waitFor({ server.inner.keepaliveCount >= 5 || !closed.events.isEmpty }, seconds: 3)
+        #expect(server.inner.keepaliveCount >= 5)
+        #expect(closed.events.isEmpty && registrar.registered && !server.inner.closed)
+        await registrar.stop()
+    }
+
+    @Test func missingPongClosesTheRegistration() async throws {
+        let server = PongingSIP(CallingRegistrarTests.friendlyServer())
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        await waitFor({ server.pongsReceived >= 1 }, seconds: 2)
+        #expect(server.pongsReceived >= 1)
+        server.silent = true
+        // One keepalive interval plus one pong timeout, with margin; well under the request timeout.
+        await waitFor({ !closed.events.isEmpty }, seconds: 1)
+        #expect(closed.events == ["closed"])
+        #expect(!registrar.registered && server.inner.closed)
+    }
+
+    /// Some P-CSCFs never answer keepalives: without a first pong the check stays off.
+    @Test func serverThatNeverPongsIsNotDeclaredDead() async throws {
+        let server = PongingSIP(CallingRegistrarTests.friendlyServer(), answersKeepalives: false)
+        let registrar = registrar(server)
+        try await registrar.connectAndRegister()
+        let closed = Notified()
+        registrar.onClosed = { _ in closed.record("closed") }
+        await waitFor({ server.inner.keepaliveCount >= 5 || !closed.events.isEmpty }, seconds: 3)
+        #expect(server.inner.keepaliveCount >= 5)
+        #expect(closed.events.isEmpty && registrar.registered)
+        await registrar.stop()
+    }
 }

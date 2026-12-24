@@ -118,16 +118,31 @@ public enum ProtoWire {
 
 /// Splits a byte stream into varint-length-prefixed frames.
 public struct FrameReader: Sendable {
+    /// The largest frame a peer may send before it has authenticated. Handshake messages are a few
+    /// hundred bytes, so anything bigger comes from something that is not a Galaxy device: refused
+    /// before it is buffered and decoded.
+    public static let handshakeLimit = 16 * 1024
+
     private var buffer: [UInt8] = []
-    public let maximumFrame: Int
+    /// Bytes of `buffer` already returned as frames. Dropped at the next append, once for all of
+    /// them: doing it frame by frame made a burst of tiny frames block the main thread.
+    private var consumed = 0
+    /// Raised (to `ProtoWire.maximumMessage`) once the peer has authenticated.
+    public var maximumFrame: Int
 
     public init(maximumFrame: Int = ProtoWire.maximumMessage) { self.maximumFrame = maximumFrame }
 
-    public mutating func append(_ data: Data) { buffer.append(contentsOf: data) }
+    public mutating func append(_ data: Data) {
+        if consumed > 0 {
+            buffer.removeFirst(consumed)
+            consumed = 0
+        }
+        buffer.append(contentsOf: data)
+    }
 
     /// Returns the next complete frame, or nil when more bytes are needed.
     public mutating func next() throws -> Data? {
-        var offset = 0
+        var offset = consumed
         let length: UInt64
         do {
             length = try ProtoWire.readVarint(buffer, at: &offset)
@@ -137,9 +152,8 @@ public struct FrameReader: Sendable {
         guard length <= UInt64(maximumFrame) else { throw GalaxyError.malformed("Frame larger than allowed.") }
         let end = offset + Int(length)
         guard end <= buffer.count else { return nil }
-        let frame = Data(buffer[offset..<end])
-        buffer.removeFirst(end)
-        return frame
+        consumed = end
+        return Data(buffer[offset..<end])
     }
 
     public static func frame(_ message: Data) -> Data { ProtoWire.varint(UInt64(message.count)) + message }

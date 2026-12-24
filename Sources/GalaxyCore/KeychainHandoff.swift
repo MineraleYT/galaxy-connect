@@ -16,13 +16,14 @@ public protocol HandoffStore {
 /// A Keychain item trusts the code hash of the build that wrote it: an update (another hash) can
 /// list it but not read it without macOS asking for the login password, after every update. Only a
 /// paid Developer ID (a Team ID) would let the builds share their items. So the build that installed
-/// an update, when it quits, reads its own items (it may, without asking), writes them to a file
+/// an update, when it quits to restart into it, reads its own items (it may, without asking), writes them to a file
 /// only the user can read and deletes them; the next build to start stores them again as its own
 /// and removes the file. Until then the file is the only copy: it is never dropped for its age,
 /// only once its items are back in the Keychain.
 ///
-/// Only updates Galaxy Connect installs itself carry the items over: after a manual install macOS
-/// asks as before. Neither function ever makes macOS ask.
+/// Only updates Galaxy Connect installs itself, and only when the user restarts into them, carry the
+/// items over: after a plain quit or a manual install macOS asks as before. The file is kept out of
+/// backups. Neither function ever makes macOS ask.
 public enum KeychainHandoff {
     private static let format = 1
 
@@ -110,12 +111,25 @@ public enum KeychainHandoff {
             defer { try? handle.close() }
             try handle.write(contentsOf: data)
             try handle.synchronize()
+            excludeFromBackup(temporary)
             guard rename(temporary.path, file.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
             return true
         } catch {
             try? manager.removeItem(at: temporary)
             return false
         }
+    }
+
+    /// Keeps the file out of Time Machine and other backups: it holds the account's tokens, and a
+    /// backup would keep them long after the file is gone. The flag is an extended attribute, so it
+    /// survives the rename into place.
+    static func excludeFromBackup(_ file: URL) {
+        #if canImport(Darwin)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var url = file
+        try? url.setResourceValues(values)
+        #endif
     }
 
     /// Overwrites the file with zeros before removing it, so the data does not stay in freed blocks

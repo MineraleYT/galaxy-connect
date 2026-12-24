@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Setting up a feature
+    url: https://github.com/MineraleYT/galaxy-connect#setting-up-some-features
+    about: Phone battery, files in Finder, media control, second screen and camera share each need something turned on first.
+  - name: macOS won't open the app after installing
+    url: https://github.com/MineraleYT/galaxy-connect#install
+    about: The app isn't notarized; the README shows the one Terminal command that lets it open.

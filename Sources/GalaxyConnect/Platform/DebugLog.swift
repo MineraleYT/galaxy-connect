@@ -85,7 +85,7 @@ final class DebugLog {
     func start() {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         let os = ProcessInfo.processInfo.operatingSystemVersionString
-        Log.app.notice("Galaxy Connect \(version, privacy: .public) avviato su macOS \(os, privacy: .public)")
+        Log.app.notice("Galaxy Connect \(version, privacy: .public) (\(AppArchitecture.current.logName, privacy: .public)) avviato su macOS \(os, privacy: .public)")
         if fromEnvironment {
             Log.app.notice("Modalità debug attivata da \(DebugLog.environmentKey, privacy: .public)=\(DebugLog.verboseByEnvironment ? "2 (log dettagliato)" : "1", privacy: .public)")
             FileHandle.standardError.write(Data("Galaxy Connect: modalità debug, i log seguono qui sotto.\n".utf8))

@@ -38,13 +38,13 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS richiede la posizione per cercare la rete Wi‑Fi dell'hotspot del telefono."
+            "value" : "macOS richiede la posizione per cercare la rete Wi‑Fi dell'hotspot del telefono e, se attivi Samsung Find, per mostrare dove si trova il Mac sui tuoi Galaxy."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS requires Location to look for your phone's hotspot Wi‑Fi network."
+            "value" : "macOS requires Location to look for your phone's hotspot Wi‑Fi network and, if you turn on Samsung Find, to show where this Mac is on your Galaxy devices."
           }
         }
       }
@@ -54,13 +54,13 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS richiede la posizione per cercare la rete Wi‑Fi dell'hotspot del telefono."
+            "value" : "macOS richiede la posizione per cercare la rete Wi‑Fi dell'hotspot del telefono e, se attivi Samsung Find, per mostrare dove si trova il Mac sui tuoi Galaxy."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS requires Location to look for your phone's hotspot Wi‑Fi network."
+            "value" : "macOS requires Location to look for your phone's hotspot Wi‑Fi network and, if you turn on Samsung Find, to show where this Mac is on your Galaxy devices."
           }
         }
       }

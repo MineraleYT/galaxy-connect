@@ -41,22 +41,52 @@ DistributedNotificationCenter.default().postNotificationName(
 | `dumpResources` | – | Saves every device's resource tree now |
 | `storage`, `storageStop` | `phone`, `tablet` or none | Phone files in Finder |
 | `multiControl`, `multiControlStop` | `phone`, `tablet` or none | Multi Control |
-| `hotspot` | – | Auto Hotspot: ask the phone and join it |
+| `hotspot`, `hotspotStop` | – | Auto Hotspot: ask the first connected phone and join it; leave it |
+| `callPopup`, `callNotification` | `<name>\|<number>` or none | Shows the incoming call pop-up or notification with an example caller |
+| `phoneMedia` | `<kind>:on` or `<kind>:off` | The device panel's Media control switch |
+| `showDevice` | `phone`, `tablet` | Opens that device's panel in the main window |
+| `nowPlaying` | – | Prints what the phone media switch shows (track, status, position, errors) to stdout |
+| `mediaKey` | `<kind>:<key>`, key `playPause`, `next`, `previous`, `volumeUp`, `volumeDown` | Phone media control: the key as the Now playing buttons send it |
 | `continueApp` | `phone`, `tablet` or none | Continue apps: opens the first suggestion, like a click in the menu |
 | `remoteMedia` | `phone:1` photo, `phone:4` scan, `phone:0` cancel | Take photo / scan document |
 | `rawCommand` | `<kind>:<handler>:<command>:<1 req, 2 resp, 3 event>:<hex>` | Sends any command |
 
 Read the app's own logs with `/usr/bin/log` (in zsh, plain `log` is a shell builtin):
 `/usr/bin/log stream --info --predicate 'subsystem == "io.github.mineraleyt.galaxyconnect"'`.
+How long each reconnection took, and what was heard meanwhile, stays in the system log of every build:
+`/usr/bin/log show --last 1d --predicate 'subsystem == "io.github.mineraleyt.galaxyconnect" AND category == "link"'`
+prints `Bluetooth link ready: scan …, connect …, channel …, handshake …, down for …` and `Scan …` lines. In these,
+`our device: adverts=0` means the phone was silent or out of range; adverts without `account`, `noHint` or `noPSM`
+mean we heard it but could not use what it sent.
 Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 
 ## Findings (One UI 8, MCFDs on Galaxy S26 Ultra and Tab S9)
+
+### Bluetooth channel (PSM) and reconnecting
+
+- The phone moves to a new L2CAP PSM when its Bluetooth is turned off and on (0xa0, 0xa3, 0xa6, 0xa8 in a row).
+  Its old advertisement can still be heard for a while; opening the old PSM fails with `CBErrorDomain` 0.
+- After a loss of signal the PSM stays the same. In four tests the first advertisement was heard 6 to 22 s after
+  the loss, and the link was ready 0.7 to 1.9 s after that.
+- Bluetooth turned on (Tab S9, One UI 9): MCFDs starts advertising, then 5 s later stops and starts it again, each
+  time with a new random address. A Mac that began connecting to the first address gets no answer, and did
+  not hear the second one until it gave up (then after 0.4 s).
+
+### Copy event in the context
+
+- The phone puts its latest copy (sequence and kind) in the context of its commands
+  and advertisements for about 3 minutes, then leaves it out (measured once: gone
+  after 182 to 191 s, still there after 172 s).
+- It survives Bluetooth being turned off and on. A copy made while Bluetooth is off is in the
+  first command context after linking, 0.1 s later.
+- The first command after linking can have no context at all.
+- So after a longer absence the phone does not say whether it copied something.
 
 ### Handlers the device registers
 
 | # | Name | Status |
 |---|---|---|
-| 1 | AutoSwitch | Buds switching between devices: `BUDS_SWITCH` request/response, auto resume, device state, calls (`CmcConnect`). Not implemented (the app switches Buds over RFCOMM itself) |
+| 1 | AutoSwitch | Buds switching between devices: `BUDS_SWITCH` request/response, auto resume, device state, calls (`CmcConnect`). Not implemented (the app switches Buds over RFCOMM itself). Media state is only "playing or not" (see Phone media control) |
 | 2 | CopyPaste | clipboard, implemented |
 | 3 | Handoff | "continue apps": see below. Implemented for Samsung Internet (`GalaxyCore/Handoff.swift`) |
 | 4 | KeyboardShare | tablet cover keyboard shared with the phone over Bluetooth HID. Not applicable |
@@ -83,7 +113,10 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
 - `0306` Camera share entry: present on tablets too, but tablets are guests only
   (`CSServiceGuest`): they refuse app 6 with code 4, no host listener.
 - No battery attribute: the battery comes only from the Auto Hotspot status
-  reply, which Wi-Fi-only tablets never send.
+  reply, which Wi-Fi-only tablets never send. Phones send it only while
+  "Auto Hotspot" is on (`settings get secure wifi_ap_smart_tethering_settings`
+  is 1); they ignore the request otherwise, without an error. One UI turns the
+  setting off when airplane mode goes on and does not turn it back on after.
 
 ### Handoff (handler 3)
 
@@ -114,6 +147,87 @@ Android side: enable wireless debugging, then `adb logcat | grep MCFDs`.
   with `NSWorkspace`, then sends `DATA_RECEIVED`. Windows sends `GET_DATA` only on
   the click.
 
+### Phone media control
+
+What plays on the phone and its controls. Implemented in `GalaxyCore/PhoneMedia.swift`
+(`PhoneMediaSession`, `MultiControlWire.MediaKey`) and `Platform/PhoneMediaController.swift`.
+
+**Dead ends (One UI 8, MCFDs 4.6.12.16, Bluetooth `CP2A.260605.016`).**
+- *MCFDs* (decompiled) reads media sessions only for Buds switching
+  (`MediaStateObserver`: a state, 1 idle or 3 playing). Its only media actions are
+  play (auto resume after a switch), pause and mute/unmute of the music stream,
+  all inside the Buds flow. No titles, no next/previous. `mdx.kit`, `mcfserver`
+  and `bluetoothagent` touch no media session either.
+- *LE Audio media control* (GATT Generic Media Control Service `0x1849`): the phone
+  hosts it and CoreBluetooth reads it, but AOSP's `McpService` authorizes only LE
+  Audio devices; everyone else reads placeholders (empty title, state inactive) and
+  control point writes wait for an authorization that never comes. The
+  "MCS access not permitted" lines in logcat come from other devices (a watch).
+- *Phone Link* needs Microsoft's app on the phone; Samsung's PC software has no player.
+
+**AVRCP (works).** The Mac opens AVCTP (L2CAP PSM `0x17`, `IOBluetoothDevice.openL2CAPChannelAsync`)
+to the phone, which is paired with the Mac once it connected over Bluetooth (dual-mode
+bond: the phone lists the Mac with `AudioSource Avrcp Handsfree_AG`). The phone accepts
+the channel without A2DP (`AcceptorControlCb` checks nothing else) and answers as AVRCP
+1.6 target: `GetElementAttributes` (title, artist, album, duration), `GetPlayStatus`,
+`RegisterNotification` (playback status, track changed; one-shot, register again).
+Events supported: 1, 2, 5, 8, 9, 0x0A, 0x0B.
+- Right after connecting the phone registers for `VOLUME_CHANGED` on the Mac (macOS's
+  own SDP record says AVRCP 1.5 with category 2); without an answer it logs
+  `VolumeEventTimeout` and `DisableAVC`. The Mac answers every command NOT IMPLEMENTED.
+- **Byte stream, not packets.** macOS 27 hands an app's L2CAP channel to bluetoothd
+  as a stream (`packetBased:0` in its log): frames written back to back reach the phone
+  merged into one L2CAP packet (it rejects the first, "Request packet is not valid", and
+  never sees the rest), and two frames from the phone may arrive in one read (on a player
+  switch: playback status and track changed together). The app writes one frame every
+  50 ms and splits what it reads by the AV/C lengths (vendor: parameter length,
+  passthrough: operand length).
+- **Volume keys count twice.** One UI adjusts the volume on the press and again on the
+  release (`sendMediaKeyEvent` checks the key before the key state), so the app sends
+  only the press: one step per click. Volume keys do not wake the phone's screen.
+- **Stale channel.** If the app's Bluetooth session ends while a channel is opening
+  (seen with a command line test tool), bluetoothd keeps the L2CAP channel with no owner
+  ("Could not find a session, endpoint or pipe for cid"): the phone keeps one AVRCP
+  device, refuses new channels, and even the continuity BLE link fails ("No such L2CAP
+  connection"). `IOBluetoothDevice.closeConnection()` does not clear it; turning the
+  phone's Bluetooth off and on does. A normal quit closes the channel cleanly.
+- **Classic link blocks the continuity link.** While a Bluetooth classic link (ACL) to
+  the phone is up, even without channels, CoreBluetooth cannot open the continuity BLE
+  L2CAP channel to the same phone ("No such L2CAP connection"); opened in the other
+  order (BLE first) both live together. So the AVRCP channel opens only while the
+  continuity link is up, and when that link drops (or the switch goes off) the app
+  closes the channel and the classic link (`IOBluetoothDevice.closeConnection()`).
+- **Coming back.** Phone's Bluetooth off and on: the channel closes at once, the
+  continuity link returns ~10 s after Bluetooth is back and AVRCP ~2 s later.
+- **Passthrough keys.** Samsung's `AvrcpTargetService.sendMediaKeyEvent` forwards
+  VOLUME_UP/DOWN as `adjustSuggestedStreamVolume` on the music stream (works), but
+  drops every other key unless the sender is a connected A2DP sink
+  ("sendMediaKeyEvent : not connected", "ignore passthrough key to disconnected
+  device"; PLAY/PAUSE/STOP only set a pending play key). So play, pause, next and
+  previous cannot go over AVRCP from a Mac.
+- **Cover art.** The cover art OBEX server (L2CAP PSM in `dumpsys bluetooth_manager`,
+  4103 here, basic mode) accepts CONNECT with the BIP cover art target
+  `7163DD54-4A7E-11E2-B47C-0050C2490048`, but attribute 8 (image handle) never comes
+  in `GetElementAttributes`: the phone sends it only to controllers whose SDP record
+  declares cover art (AVRCP 1.6), and the Mac's record belongs to macOS. Handles are
+  random 7-digit numbers (e.g. `9610190`). Not implemented.
+- Two channels opened back to back (or within a second of the previous close) may
+  close at once; one long-lived channel is fine.
+
+**Multi Control keys (works).** The phone's Multi Control service
+(`com.samsung.android.inputshare` 2.8) writes the 16-bit code of a `K` packet
+unchanged to a uinput keyboard (`libKeyboardLib.so`, `sendNativeKey`), so codes are
+Linux input codes: `KEY_PLAYPAUSE` 164, `KEY_NEXTSONG` 163, `KEY_PREVIOUSSONG` 165,
+`KEY_VOLUMEUP` 115, `KEY_VOLUMEDOWN` 114. Keys are dropped ("[handleKeyData] is
+pause") unless the phone has the focus: the Mac sends FOCUS_DEVICE_CHANGED to the
+phone, waits ~0.4 s (the injector resumes ~0.1 s after the message), sends the key and
+gives the focus back. That turns the phone's screen on (also from the lock screen).
+While a Multi Control session is open the phone shows a "Connesso al PC" notification:
+the app opens one only for keys and closes it after 20 s without keys. Opening takes
+~0.35 s. Keys pressed while it opens are queued and all delivered; with Multi Control
+already on, the keys use that session. Basic Windows Set 1 scan codes equal Linux codes; extended ones (`E0xx`, as
+`ScanCodes` sends arrows, Home/End, Cmd) are outside Linux's range (untested).
+
 ### Remote media data channel
 
 Same data channel as clipboard images (handler 100 command 2, Mac listens) with
@@ -137,6 +251,33 @@ Feature 9 is always declared (Second screen runs over Samsung's USB channel,
 adb only as a fallback) and starts Second screen like the
 Mac's own switch. Features 7/8 are not declared: the switch changes the device's
 activation on Samsung's server, and this Mac enrolls only while calls are on.
+
+### Samsung TVs
+
+**Multi Control (untested).** According to Samsung's support pages, Multi Control
+works on 2024 TVs (DU7000 and up), on 2025 TVs (U8000F and up) and on Smart
+Monitors. It is turned on on the TV in Settings > All Settings > Connection >
+Multi Control. Every device needs the same Samsung account, the same Wi-Fi
+network and Bluetooth on. The TV is only ever the device being controlled: a
+Galaxy Book or a Smart Monitor drives it, a phone or a tablet never does. The
+Mac signs in as a PC (`deviceType` `pc`), the same role as a Galaxy Book, so
+it should be able to drive one. These TVs should then show in Devices, but
+nobody has tried one with this app yet. Open questions:
+- Is the TV in the certificate's device list (`CertificateBundle.devices`)?
+  If it is, it shows in Devices, because `DeviceInfo(peer:)` maps any unknown
+  `deviceType` to `.other`. The `Profile:` log line prints every peer's type.
+- How does the link to it work? Samsung requires the same Wi-Fi network for
+  TVs; phones and tablets need only Bluetooth.
+
+**Older TVs.** A 2020 Q80T (Tizen) has no Multi Control and is not in the
+account's device list: Devices shows only the phone and the tablet.
+
+**Smart View works only near the TV.** The phone offers Smart View (screen
+mirroring) to the 2020 TV only when it is close to it: the TV shows up in
+the pop-up for nearby devices and in the Smart View list. From another floor
+it disappears from both, even though the TV is still reachable on the
+network (the Mac finds it over AirPlay). This matches mirroring over Wi-Fi
+Direct, which no network setting extends.
 
 
 ### USB channel without adb (`conn_gadget`, Samsung "CSSVC")
@@ -260,3 +401,226 @@ UDP 19000/19001 (RTP/RTCP), 50001/50002 (hardware cursor).
   (16.5 ms without), whatever the content; speed-over-quality changed nothing.
 - `experimental.secondScreen.stats` logs per-stage timings every 2 s
   (capture, encode, USB send, frame sizes, frame interval).
+
+### Security limits of Samsung's protocol
+
+The phone and tablet require these choices, so Galaxy Connect reproduces them;
+nothing on the Mac's side alone can change them. What the encryption does
+**not** protect against, for someone who can watch or tamper with the Wi-Fi
+(or Bluetooth) traffic between the Mac and the devices:
+
+- **Handshake** (`GalaxyCore/Handshake.swift`). Every handshake message, from
+  every device, is sealed with AES-256-GCM under the long-lived account key
+  and a fixed all-zero nonce. Reusing a nonce gives away the XOR of the
+  plaintexts and the GHASH key, so an observer of two handshakes can forge
+  GCM tags under that key. No practical man-in-the-middle was found: each
+  side proves the other's ephemeral public key with 6 bytes of its SHA-256,
+  which the attacker cannot produce without the keystream at that position.
+- **Session key.** The raw P-256 ECDH secret is the AES key, with no key
+  derivation step.
+- **Command channel** (`GalaxyCore/SessionCrypto.swift`, `Session.swift`).
+  AES-256-CBC with a random IV and **no MAC**. Commands can be altered
+  predictably (bit flips in a block garble the one before) and replayed
+  within a session. Incoming sequence numbers are not checked; whether the
+  phones would accept a check (in order, no repeats) is still to be tried.
+- **Feature channels** (`GalaxyCore/FeatureProtocol.swift`: Multi Control,
+  Storage Share, Camera Share). CBC with one fixed IV per channel and no MAC,
+  so the encryption is deterministic: the same message always gives the same
+  ciphertext. Multi Control key events are 4 bytes, one block each, so
+  someone watching the network sees which key events repeat and could
+  recover typed text by frequency analysis.
+
+In practice: on a network you don't trust (public Wi-Fi), Multi Control
+typing and commands sent over Wi-Fi are not confidential or tamper-proof in
+the way TLS would be.
+
+### Samsung Find on PC (Windows app `9MWD59CZJ1RN`, 1.80.13.0)
+
+Not implemented. Studied from the Store package (`SAMSUNGELECTRONICSCO.LTD.SamsungFind_3c1yjt4zspk6g`),
+by strings only: the client is UWP .NET Native (`SamsungFindClient.dll`, ~86 MB of
+native code, no IL), so request bodies are not readable yet.
+
+- **Separate service.** The Mac's Continuity certificate (`play.samsungcloud.com`)
+  does not make it appear in Samsung Find. Find has its own backend, the "FMM"
+  servers on `samsungdive.com` (`.cn` in China), each with `us.`, `eu-` and
+  `stg-` variants:
+  - `up` (registration): `/v1/sup/fmx/device`, `/v1/sup/fmx/device/model/support`,
+    `/v1/sup/fmx/device/nickname`. Device type `NOTE_PC`.
+  - `mg` (push): `/v2/smg/device/push/register`, `/v2/smg/device/push/deliveryreport`.
+    Device type `notepc`.
+  - `dm` (remote operations: ring, lock, location): `/v2/sdm/device/operation`,
+    `/v2/sdm/device/result/{operation}`.
+  - `kms` (offline finding and E2EE keys): `/v1/kms/device/find/on|off|config`,
+    `/v1/kms/device/e2ee/{OnOff}`, `/v1/kms/device/e2ee/key`.
+  - `api.samsungfind.com` (AWS API Gateway; the app's device list, location
+    reports, lost mode): `/devices`, `/devices/{id}/location-report`,
+    `/devices/{id}/operation/{type}`. Headers `x-sec-sa-authtoken`,
+    `x-sec-sa-userid`, `x-sec-sa-countrycode`, `x-sec-sa-authserverurl`,
+    `x-sec-find-client-type`.
+  - Samsung account client id `2a6tmruo33` (staging `938bo0lzaq`), not our
+    `boz0m1awhe`.
+- **Model gate.** The client has `IsOfflineFindingSupportedModel`,
+  `IsFindingEnabledInBios`, `SupportedModelListData` (from `model/support`) and
+  reads SMBIOS (`smbios` capability, `SystemProductName`). Without credentials,
+  `up.samsungdive.com/v1/sup/fmx/device/model/support` answers 400 "Essential
+  parameter is missing" whatever query is given, so the required parameter is
+  probably a header.
+- **Offline finding needs PC firmware.** Advertising while the PC sleeps or is
+  off goes through the Bluetooth firmware: custom capabilities
+  `Intel.iBTAdvertiser` and Qualcomm `BleAddOn`, with `ModeS0ix`/`ModeS4`/`ModeS5`
+  parameters, plus a Windows service that keeps Bluetooth powered through ACPI
+  (`BtPowerControl.cpp`). macOS can only advertise while the Mac is awake, so at
+  most online finding (location, ring, lock while the app runs) could be done.
+- **Android app (`com.samsung.android.fmm` 7.3.22.30, decompiled with jadx).**
+  Same servers (`up`, `dm`, `mg` on `samsungdive.com`, built in `k8/e`). Every
+  request to them (`o8/m`) carries headers `x-osp-usrId`, `x-osp-appId: dlw5n54c92`
+  and `fmm-token: SAK`, and a body `{"data": <json>, "signature": ..., "certs": ...}`:
+  the JSON signed SHA256withRSA by an attested key (`common/security/a`). The key is
+  either **SAK** (Samsung Attestation Key, made in the phone's hardware keystore
+  and certified by Samsung's root) or **Maze**: a BKS keystore whose bytes and
+  password come obfuscated from the native `libfmm_ct.so` (`maze/FmmFontJNI`),
+  the same for every install. Answers are checked against the bundled
+  `res/raw/dmservercert`. A Mac has no SAK; using the Maze key would mean
+  extracting a secret Samsung hides in its app, so this path stops here.
+- **Windows client authentication (from its metadata).** No attestation: the
+  `FmmHeaderKey` constants are `Authorization` (`Bearer <Samsung account access
+  token>`), `appId`, `userId`, `serverUrl` and `modelId`. The API interfaces are
+  Refit (`IFmmUpApis`, `IFmmDmApis`, `IFmmKmsApis`, `IFmmMgApis`). Request bodies
+  include `AddDeviceBodyParam` and `UpdateDeviceNameBodyParam` (fields
+  `ModelNumber`, `OperationList`, `NickName`, `SwVersion`), `RegisterDeviceBodyParam`
+  (push, answered with `DmUrl`, `DsUrl`, `OspUrl`, `MgdrUrl`) and
+  `GetSupportFeatureResponse` (`FmmSupport`, `OfflineFinding`). The app also has a
+  hidden test page with `FmmAddDevice_Click`, `FmmRegisterDevice_Click` and
+  similar buttons. Tested without an account: `GET up.samsungdive.com/v1/sup/fmx/device/model/support`
+  needs `Authorization`, `appId` and `userId` (without any of them: 400 "Essential
+  parameter is missing"); with a fake token it gets to validation and fails with 500.
+- **Tested with a real account.** The server takes only tokens issued to the Find
+  client: our Continuity token (`boz0m1awhe`) gets 401 "Invalid user ". The same
+  `/auth/oauth2/v2/authorize` flow we use for Continuity (master token, PKCE,
+  `offline.access`) with `client_id=2a6tmruo33` issues one without any prompt.
+  With it, `GET /v1/sup/fmx/device/model/support` with headers `Authorization`,
+  `appId: 2a6tmruo33`, `userId`, `serverUrl` (the full auth server URL) and
+  `modelId` answers `{"fmmSupport":"Y","offlineFind":"Y"}` for `NP960XJG`
+  (Galaxy Book6 Pro) and `{"fmmSupport":"N","offlineFind":"N"}` for `Mac`. The
+  server gates on the model: a Mac would have to register under a Galaxy Book
+  model code.
+- **Registration test.** `POST mg.samsungdive.com/v2/smg/device/push/register`
+  names each missing field. It accepts `{"registrationId", "deviceId"` (the Samsung
+  account physical address the token was issued for), `"pushType": "WNS"`,
+  `"clientType": "DMW"`} (Android uses `DMD` for FCM and `DMA` for SPP; others are
+  "invalid"; 1 character or 6 is "length not suitable"). Optional fields, from
+  the Android `PushRegisterVO`: `modelName`, `dvcNickName` (Base64), `dvcBrandName`,
+  `clientVersion`, `deviceType`, `isUpdate`, … It answers `BIZ-0010` "device info
+  is added" (then `BIZ-0011` "updated") with the per-region URLs (`dmUrl`, `mgUrl`,
+  `upUrl`, `kmsUrl`, `locUrl`, …). `POST up.samsungdive.com/v1/sup/fmx/device`
+  with `modelNumber`, `nickName` (Base64), `operationList`, `swVersion` still
+  answers 400 "Essential parameter is missing" without naming it. On Android the
+  same `up` endpoint registers wearables under a phone (`parentDevice`,
+  `physicalAddress`, `uid`, …), so for a PC it may not be the main registration.
+  `POST dm.samsungdive.com/v2/sdm/device/operation` with an empty body says
+  `[no userId]`, so the PC probably polls it for pending operations.
+- **Device add, from the disassembly** (`scripts`: xrefs to frozen UTF-16 string
+  objects in `.data`, function bounds from `.pdata`, capstone). `FmmDeviceRepository.AddDevice`
+  passes the settings `DEVICE_ID` and `MODEL_NAME`, the host name, the package
+  version (`{0}.{1}.{2}.{3}`) and the Bluetooth address to `FmmDataSource.AddDevice`,
+  which fills a 7-field body: a constant `"PC"`, device id, model, `["LOCATION"]`
+  (set by its constructor), Base64 host name, version, Bluetooth address. Headers
+  (`FmmDataSource` 0x4d2cfb0): only `Authorization`, `appId: 2a6tmruo33`, `userId`,
+  `serverUrl`. The JSON names are not in the binary as such; a body with every
+  candidate name (`clientType`/`deviceType`/`type`/`dvcType` = `PC`,
+  `deviceId`/`dvcId`/`physicalAddress`/`dvcePhslAddr` = the account device id,
+  `modelNumber`/`modelName` = `NP960XJG`, `operationList`, `nickName`, `swVersion`,
+  `btAddress`/`bluetoothAddress`) answers `{"message":"OK","activeMode":0,"regionCode":0,"result":false}`,
+  and **the Mac then appears in Samsung Find** on the phone and tablet, as a
+  laptop with its name and "can't get location". Which names the server really
+  reads is still to narrow down.
+- **Answering commands (works).** Same headers on `dm.samsungdive.com`:
+  - `POST /v2/sdm/device/operation` `{"userId", "deviceId", "deviceType": "notepc"}`
+    (`FmmDataSource.GetOperations`) lists the pending ones, e.g.
+    `{"sessionId":"30B1","requestId":"…","operation":"GetMyLocation","oprnStatusCode":"4000","data":{"requesterId":…,"region":"EU"}}`
+    and `OnlineBeaconing` (`data` a JSON string with `advtInterval`, `interval`,
+    `findingId`: the BLE beacon behind "Search nearby"). Every refresh in the app
+    queues a new `GetMyLocation`. Without a push channel the Mac has to poll.
+  - `POST /v2/sdm/device/result/GetMyLocation` `{"userId", "deviceId", "operations":
+    [{"sessionId", "requestId", "operation", "oprnStatusCode": "2800", "oprnResultCode": "1200",
+    "data": {"latitude", "longitude", "horizontalUncertainty", "verticalUncertainty",
+    "gpsUtcDt": "yyyyMMddHHmmss" UTC, "locationType": "basic"}}]}` answers `{}` and
+    the Mac's position and "now" show in Samsung Find right after. Failure codes
+    (`ReportOperationResult`): `2900`/`1505`. The location format is Android's
+    (`w5/b.P`).
+  - The device page offers only "Navigate", "Search nearby" and a battery row
+    (no data). Registering with `operationList: ["LOCATION","RING"]` adds no Ring
+    button: Samsung Find shows no ring for PCs.
+- **Push channel (needed).** The app at first skipped `push/register`, since it
+  polls. On 22 December 2026 Samsung Find accepted requests for the Mac
+  (`api.samsungfind.com/find/devices/<id>/operation?type=PC` answered 200) but
+  every poll returned `{"operations":[]}`. After `push/register` with a made-up
+  `registrationId`, `GetMyLocation` and `ConnectionCheck` arrived at the next
+  poll, also after a restart. The account was signed in again in the same test,
+  so that is not fully ruled out as the cause.
+- **One entry per device ID.** Samsung Find lists the Mac once per Samsung device
+  ID. A new ID at each sign-in left the old entry behind when it could not be
+  removed (expired access), so the ID is kept after signing out.
+- **Battery (works).** The battery row is not filled from `GetMyLocation`: a
+  `battery` field there is ignored. Opening the device page queues a
+  `ConnectionCheck` (no `data`) next to the `GetMyLocation`. It expires within
+  seconds, so the Mac must poll fast while someone looks at the page. Answering
+  `POST /v2/sdm/device/result/ConnectionCheck` with the same envelope and
+  `"data": {"status": 0, "isConnected": true, "type": "mobile", "battery": "90",
+  "remoteControl": "N"}` (Android `h9/b.i`; battery as a percent string) shows
+  "Battery 90% · now" on the tablet. The Windows client never sends the battery:
+  it reads `Windows.Devices.Power.Battery` only for its own UI.
+- **Search nearby (not possible with CoreBluetooth).** "Search nearby" in the
+  app (`FinderActivity`) calls `api.samsungfind.com /devices/<id>/operation/BEACON`,
+  which queues `OnlineBeaconing` for the device with `data` as a JSON string
+  `{"advtInterval":"200","interval":"1800000","findingId":<base64, 12 bytes>}`.
+  The tablet's FMM then scans for the `findingId` for 5 minutes. The device
+  answers like Android `h9/j` + `FmeSupportFindingService.f`: a connectable BLE
+  advertisement with service UUID `0xFD69` and 14 bytes of service data
+  `[0x01 (version 0, advtType 1 = online), findingId (12), flags]`. The flags
+  byte is `region << 4` (KMS region: 5 EU, 4 US) `| e2e << 3 | uwb << 2 | mcf << 1`.
+  The seeker parser (`fmm.common.util.i.N`) also knows advtType 4/5/6
+  ("Window"), which adds the PC's Bluetooth address at bytes 14-19; the
+  Windows client sends these through the Intel/Qualcomm vendor drivers
+  (`BluetoothCustomAdvertiserIntel/Qualcomm`), not through the WinRT publisher.
+  On the Mac, `CBPeripheralManager.startAdvertising` accepts
+  `CBAdvertisementDataServiceDataKey` (with string keys; `CBUUID` keys crash)
+  and reports success, but `bluetoothd` debug logs show
+  `Advertising Data:''(0)--><private>(4)`: only the 16-bit UUID list goes on
+  air, the service data is dropped. The tablet never matched the beacon. Raw
+  advertising data needs private Apple entitlements, so a Mac cannot answer
+  Search nearby without external BLE hardware.
+  Other Mac routes tried, none of them puts the beacon on air:
+  - The private `IOBluetoothHostController` HCI methods
+    (`BluetoothHCILESetAdvertisingParameters:…`, `BluetoothHCILESetAdvertisingData:advertsingData:`,
+    `BluetoothHCILESetAdvertiseEnable:`) all return 0, but `bluetoothd` logs
+    nothing and the tablet still finds nothing in a real search.
+  - `-[CBPeripheralManager startAdvertisingForUsecase:withOptions:]` goes
+    through `bluetoothd` use cases, which are limited to Apple formats (Find My,
+    Proximity) and an allow-list of hashed Apple bundle ids.
+  - `bluetoothd` has the restricted entitlements `com.apple.bluetooth.internal`
+    and `com.apple.bluetooth.system`, which third-party apps cannot get.
+  The `findingId` stays the same between searches (same value in two searches
+  20 minutes apart). What remains: an external BLE dongle (nRF52840 or ESP32
+  over USB serial) that advertises the beacon, or reacting to `OnlineBeaconing`
+  on the Mac itself (sound plus notification) as a stand-in for Ring.
+  Second round on the Mac (`bluetoothd` debug stream, `log stream --level debug`):
+  - The HCI methods of `IOBluetoothHostController` are stubs. Read-only
+    commands (`BluetoothHCILERand:`, `BluetoothHCILEReadLocalSupportedFeatures:`)
+    also return 0 with all-zero output.
+  - The undocumented key `kCBAdvDataNonAppleMfgData` (an `NSData` that starts
+    with the company id) is honored: `bluetoothd` logs "non-apple manufacturer
+    data [ … ]" and adds a `0xFF` AD element to its non-connectable instance
+    (24 → 44 bytes). The Samsung parser only reads `0x16` service data, so this
+    cannot carry the beacon.
+  - These are dropped without an error: `kCBAdvDataServiceData` as
+    dictionary/`NSData`/array, `kCBAdvDataRawBytesData`,
+    `kCBAdvDataRawBytesDataAdvInd`, `kCBAdvDataManufacturerData`,
+    `kCBAdvDataAppleMfgData`. `kCBAdvDataSolicitedServiceUUIDs` fails with
+    error 3.
+  - The Find app (2.0.01.12) has only two nearby scanners,
+    `NearbyScannerFmeGatt` (FMM monitoring, BLE `0x16`) and
+    `NearbyScannerTagImpl` (SmartTag), so no other channel exists.
+  An external controller remains possible without custom firmware: a generic
+  USB Bluetooth dongle has no macOS driver on Apple silicon, so it can be opened
+  with libusb and driven with raw HCI (as Google Bumble does).

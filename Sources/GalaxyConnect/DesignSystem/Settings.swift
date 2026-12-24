@@ -52,19 +52,35 @@ struct SettingsGroup<Content: View>: View {
     }
 }
 
+/// Title and detail are looked up in the String Catalog and read as Markdown. Text that comes
+/// from outside the app (a caller's name, a device name, an error) or is already translated goes
+/// through the `Text` initializer as `Text(verbatim:)` instead: a name like `[x](https://…)` would
+/// otherwise become a link, and one that matched a key would get "translated".
 struct SettingsRow<Leading: View, Accessory: View>: View {
-    let title: LocalizedStringKey
-    var detail: LocalizedStringKey?
-    @ViewBuilder var leading: Leading
-    @ViewBuilder var accessory: Accessory
+    let title: Text
+    var detail: Text?
+    var leading: Leading
+    var accessory: Accessory
+
+    init(title: Text, detail: Text? = nil, @ViewBuilder leading: () -> Leading, @ViewBuilder accessory: () -> Accessory) {
+        self.title = title
+        self.detail = detail
+        self.leading = leading()
+        self.accessory = accessory()
+    }
+
+    init(title: LocalizedStringKey, detail: LocalizedStringKey? = nil,
+         @ViewBuilder leading: () -> Leading, @ViewBuilder accessory: () -> Accessory) {
+        self.init(title: Text(title), detail: detail.map { Text($0) }, leading: leading, accessory: accessory)
+    }
 
     var body: some View {
         HStack(spacing: 14) {
             leading
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.rowTitle).foregroundStyle(Theme.foreground)
+                title.font(.rowTitle).foregroundStyle(Theme.foreground)
                 if let detail {
-                    Text(detail).font(.rowDetail).foregroundStyle(Theme.mutedForeground)
+                    detail.font(.rowDetail).foregroundStyle(Theme.mutedForeground)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -79,6 +95,10 @@ struct SettingsRow<Leading: View, Accessory: View>: View {
 
 extension SettingsRow where Leading == EmptyView {
     init(_ title: LocalizedStringKey, detail: LocalizedStringKey? = nil, @ViewBuilder accessory: () -> Accessory) {
+        self.init(title: title, detail: detail, leading: { EmptyView() }, accessory: accessory)
+    }
+
+    init(title: Text, detail: Text? = nil, @ViewBuilder accessory: () -> Accessory) {
         self.init(title: title, detail: detail, leading: { EmptyView() }, accessory: accessory)
     }
 }
@@ -140,7 +160,7 @@ struct BatteryLabel: View {
     let percent: Int
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: symbol)
+            Image(systemName: Self.symbol(for: percent))
                 .symbolRenderingMode(.palette)
                 .foregroundStyle(percent <= 20 ? Theme.destructive : Theme.success, Theme.mutedForeground)
             Text("\(percent)%").monospacedDigit()
@@ -151,7 +171,7 @@ struct BatteryLabel: View {
         .accessibilityLabel(Text("Batteria \(percent)%"))
     }
 
-    private var symbol: String {
+    static func symbol(for percent: Int) -> String {
         switch percent {
         case ..<13: return "battery.0percent"
         case ..<38: return "battery.25percent"
@@ -165,12 +185,14 @@ struct BatteryLabel: View {
 /// Bordered button matching T3's default/destructive outline buttons (28 pt tall).
 struct OutlineButtonStyle: ButtonStyle {
     var destructive = false
+    /// A square button for a single icon (its label stays for VoiceOver and the tooltip).
+    var iconOnly = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(destructive ? Theme.destructive : Theme.foreground)
-            .padding(.horizontal, 10)
-            .frame(height: Theme.rowHeight)
+            .padding(.horizontal, iconOnly ? 0 : 10)
+            .frame(width: iconOnly ? Theme.rowHeight : nil, height: Theme.rowHeight)
             .background(configuration.isPressed ? Theme.hover : Theme.card,
                         in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).strokeBorder(Theme.input))
@@ -178,17 +200,29 @@ struct OutlineButtonStyle: ButtonStyle {
     }
 }
 
-/// A square, bordered button for a single icon (its label stays for VoiceOver and the tooltip).
-struct IconButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(Theme.foreground)
-            .frame(width: Theme.rowHeight, height: Theme.rowHeight)
-            .background(configuration.isPressed ? Theme.hover : Theme.card,
-                        in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).strokeBorder(Theme.input))
-            .contentShape(Rectangle())
+/// A copy button: after a click it shows a checkmark ("Copiato") for a moment, then
+/// goes back to "Copia". Another click restarts the wait, so each copy gets its feedback.
+struct CopyButton: View {
+    let help: LocalizedStringKey
+    let copy: () -> Void
+    @State private var copied = false
+    @State private var reset: Task<Void, Never>?
+
+    var body: some View {
+        Button {
+            copy()
+            copied = true
+            reset?.cancel()
+            reset = Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { return }
+                copied = false
+            }
+        } label: {
+            Label(copied ? "Copiato" : "Copia", systemImage: copied ? "checkmark" : "doc.on.doc")
+        }
+        .help(help)
+        .onDisappear { reset?.cancel() }
     }
 }
 
@@ -257,7 +291,7 @@ struct RevealableText: View {
 struct SharePickerButton<Label: View>: View {
     let items: () -> [Any]
     @ViewBuilder let label: Label
-    @State private var anchor = ShareAnchor()
+    @State private var anchor = ViewAnchor()
 
     init(items: @escaping () -> [Any], @ViewBuilder label: () -> Label) {
         self.items = items
@@ -271,17 +305,17 @@ struct SharePickerButton<Label: View>: View {
             guard !shared.isEmpty else { return }
             NSSharingServicePicker(items: shared).show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
         } label: { label }
-        .background(ShareAnchorView(anchor: anchor))
+        .background(ViewAnchorView(anchor: anchor))
     }
 }
 
-/// Holds the AppKit view the share menu points at.
-final class ShareAnchor {
+/// Holds the AppKit view behind a SwiftUI one, so an AppKit menu can be placed next to it.
+final class ViewAnchor {
     weak var view: NSView?
 }
 
-private struct ShareAnchorView: NSViewRepresentable {
-    let anchor: ShareAnchor
+struct ViewAnchorView: NSViewRepresentable {
+    let anchor: ViewAnchor
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         anchor.view = view

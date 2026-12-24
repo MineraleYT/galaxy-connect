@@ -6,6 +6,15 @@ struct MenuBarMenu: View {
     @Environment(AppModel.self) private var model
     @AppStorage(Prefs.clipboardHistory) private var history = 5
 
+    private var noDevice: LocalizedStringKey {
+        switch model.account {
+        case .loading: "Carico l'account…"
+        case .unreadable: "Non riesco a leggere l'account"
+        case .signedOut: "Accedi per collegare il telefono"
+        case .signingIn, .signedIn: "Nessun telefono"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !model.continueSuggestions.isEmpty {
@@ -17,12 +26,22 @@ struct MenuBarMenu: View {
             }
 
             if model.devices.isEmpty {
-                Text(model.account == .loading ? "Carico l'account…" : model.account == .signedOut ? "Accedi per collegare il telefono" : "Nessun telefono")
-                    .menuLabel()
+                Text(noDevice).menuLabel()
             } else {
                 Text("Dispositivi").menuLabel()
                 ForEach(model.devices) { device in
                     DeviceMenuRow(device: device)
+                }
+            }
+
+            let playing = model.devices.filter { $0.connected && $0.kind == .phone && model.phoneMediaOn($0) }
+            if !playing.isEmpty {
+                MenuSeparator()
+                Text("In riproduzione").menuLabel()
+                ForEach(playing) { device in
+                    NowPlayingView(device: device)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 4)
                 }
             }
 
@@ -39,7 +58,7 @@ struct MenuBarMenu: View {
             }
 
             MenuSeparator()
-            OpenMainWindowButton(page: .devices, title: "Impostazioni…")
+            OpenMainWindowButton(page: .general, title: "Impostazioni…")
                 .buttonStyle(MenuRowButtonStyle(symbol: "gearshape", shortcut: "⌘,"))
             MenuRow(title: "Esci da Galaxy Connect", symbol: "power", shortcut: "⌘Q") {
                 NSApp.terminate(nil)
@@ -122,7 +141,7 @@ private struct MenuRowBody<Label: View>: View {
                 .foregroundStyle(Theme.foreground)
             Spacer(minLength: 8)
             if let shortcut {
-                Text(shortcut).font(.system(size: 11)).tracking(0.4).foregroundStyle(Theme.faint)
+                Text(shortcut).font(.system(size: 11)).tracking(0.4).foregroundStyle(Theme.mutedForeground)
             }
         }
         .padding(.horizontal, 8)
@@ -168,7 +187,7 @@ private struct ClipRow: View {
                 preview
                 VStack(alignment: .leading, spacing: 1) {
                     Text(clip.title).lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.foreground)
-                    Text(subtitle).font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.faint).lineLimit(1)
+                    Text(clip.subtitle(at: now)).font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.mutedForeground).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
@@ -197,15 +216,6 @@ private struct ClipRow: View {
                 .foregroundStyle(Theme.mutedForeground)
                 .frame(width: 26, height: 26)
         }
-    }
-
-    private var subtitle: String {
-        let source = clip.source ?? String(localized: "Questo Mac")
-        let elapsed = now.timeIntervalSince(clip.receivedAt)
-        let when = elapsed < 60
-            ? String(localized: "adesso")
-            : clip.receivedAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
-        return "\(source) · \(when)"
     }
 }
 
@@ -272,7 +282,7 @@ private struct DeviceMenuRow: View {
     @Environment(\.openWindow) private var openWindow
     let device: Device
     @State private var hovering = false
-    @State private var anchor = MenuAnchor()
+    @State private var anchor = ViewAnchor()
 
     var body: some View {
         Button { showMenu() } label: {
@@ -294,7 +304,7 @@ private struct DeviceMenuRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(MenuAnchorView(anchor: anchor))
+        .background(ViewAnchorView(anchor: anchor))
         .onHover { hovering = $0 }
     }
 
@@ -335,9 +345,15 @@ private struct DeviceMenuRow: View {
                 } else {
                     menu.add("Condividi fotocamera", symbol: "web.camera") { model.startCameraShare(on: device) }
                 }
-                let joined = model.hotspot.isJoined
-                menu.add(joined ? "Collegato all'hotspot" : "Usa hotspot", symbol: "personalhotspot", enabled: !joined) {
-                    model.connectToHotspot()
+                // While a request or join is under way, picking it again would only restart it.
+                if model.hotspotDeviceID == device.id, model.hotspot.isJoined {
+                    menu.add("Scollega dall'hotspot", symbol: "personalhotspot.slash") { model.disconnectHotspot() }
+                } else if model.hotspotDeviceID == device.id, model.hotspot.isBusy {
+                    menu.add("Collegamento all'hotspot…", symbol: "personalhotspot", enabled: false) {}
+                } else {
+                    menu.add("Usa hotspot", symbol: "personalhotspot", enabled: !model.hotspot.isBusy) {
+                        model.connectToHotspot(on: device)
+                    }
                 }
             }
             if device.kind == .tablet {
@@ -364,22 +380,6 @@ private struct DeviceMenuRow: View {
         let point = NSPoint(x: view.bounds.maxX + 6, y: view.isFlipped ? view.bounds.minY - 4 : view.bounds.maxY + 4)
         menu.popUp(positioning: nil, at: point, in: view)
     }
-}
-
-/// Holds the AppKit view behind a SwiftUI row, so a menu can be placed next to it.
-@MainActor
-private final class MenuAnchor {
-    weak var view: NSView?
-}
-
-private struct MenuAnchorView: NSViewRepresentable {
-    let anchor: MenuAnchor
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        anchor.view = view
-        return view
-    }
-    func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
 }
 
 /// Menu items that run a closure.

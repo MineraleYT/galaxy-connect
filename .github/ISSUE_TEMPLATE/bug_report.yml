@@ -1,0 +1,138 @@
+name: Bug report
+description: Something in Galaxy Connect doesn't work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. The more of this form you fill in, the faster the bug can be found:
+        most of these depend on the Mac, the phone or tablet, and what the log says.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you open it
+      options:
+        - label: I searched the [open and closed issues](https://github.com/MineraleYT/galaxy-connect/issues?q=is%3Aissue) and this isn't already reported.
+          required: true
+        - label: I'm on the latest version (About > Check for Updates), or I say below why I can't update.
+          required: true
+        - label: If the feature needs setting up on the phone, I followed [Setting up some features](https://github.com/MineraleYT/galaxy-connect#setting-up-some-features).
+          required: true
+
+  - type: dropdown
+    id: feature
+    attributes:
+      label: Feature
+      description: Where the problem is.
+      options:
+        - Sign-in / Samsung account
+        - Finding or connecting devices
+        - Multi Control
+        - Shared clipboard
+        - Phone files in Finder
+        - Auto Hotspot
+        - Phone battery
+        - Camera share
+        - Take photo / scan document
+        - Calls
+        - Second screen
+        - Media control
+        - Galaxy Buds
+        - Updates
+        - Interface / settings
+        - Something else
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw. Copy any error message word for word.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: From a known state (app just opened, phone nearby). Say if it happens every time or only sometimes.
+      placeholder: |
+        1. Open Galaxy Connect with the phone nearby
+        2. Turn on ...
+        3. ...
+        Happens: every time / sometimes / once
+    validations:
+      required: true
+
+  - type: input
+    id: app-version
+    attributes:
+      label: Galaxy Connect version
+      description: About > Version, copied as it is (with the build number, or "built from source").
+      placeholder: 0.1.4-beta.21
+    validations:
+      required: true
+
+  - type: dropdown
+    id: architecture
+    attributes:
+      label: Architecture
+      description: About > Architecture.
+      options:
+        - Apple Silicon (arm64)
+        - Intel (x86_64)
+        - Intel (x86_64) with Rosetta
+    validations:
+      required: true
+
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: Apple menu > About This Mac.
+      placeholder: macOS 26.2
+    validations:
+      required: true
+
+  - type: textarea
+    id: devices
+    attributes:
+      label: Phone, tablet or Buds
+      description: |
+        Model and One UI version of every device involved (Settings > About phone > Software information).
+        For Buds, the model and the phone they are paired with.
+      placeholder: |
+        Galaxy S25 Ultra, One UI 8.0
+        Galaxy Tab S10+, One UI 8.0
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        Turn on **General > Debug mode** (and **Verbose log** for connection problems), make the bug happen,
+        then **Export…** the log and drag the file here, or paste the lines around the problem.
+        Tokens, keys and clipboard contents already show as `<private>`; still read it through before posting,
+        and remove anything you don't want public, such as device names.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or anything else
+      description: Screenshots, a screen recording, or what you already tried.
+    validations:
+      required: false

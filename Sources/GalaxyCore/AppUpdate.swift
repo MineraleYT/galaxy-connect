@@ -1,3 +1,4 @@
+import Crypto
 import Foundation
 
 /// A version such as "0.2.0", "v1.0.0-beta" or "1.0.0-rc.2", ordered like semver: a release is
@@ -94,6 +95,37 @@ public struct UpdateOffer: Equatable, Sendable {
         /// Lower-case hex.
         public let sha256: String
         public let size: Int
+        /// The image's Ed25519 signature (`UpdateSignature`).
+        public let signature: URL
+    }
+}
+
+/// Who made an update. Release builds are signed ad hoc, so their code signature says nothing
+/// about who built them, and the SHA-256 GitHub reports comes with the download link: both only
+/// catch a damaged download. So .github/workflows/release.yml signs each disk image with an
+/// Ed25519 key only its publish job has (the repository secret UPDATE_SIGNING_KEY), and the
+/// app installs an image only with a valid signature from the public key below.
+public enum UpdateSignature {
+    /// The release asset next to the disk image: the signature, in base64.
+    public static let assetName = "GalaxyConnect.dmg.sig"
+    /// The raw Ed25519 public key whose private half is UPDATE_SIGNING_KEY.
+    public static let publicKey = Data(base64Encoded: "ZcslJopefju3A79/vcJDqkvOUR6VatM/sNmjjeqxlco=")!
+    /// A signature file is 88 base64 characters; anything much larger is not one.
+    public static let maxFileSize = 1024
+
+    /// What is signed: the image's SHA-256 together with the version it is published as, so the
+    /// signature of an older image cannot vouch for it under a newer version. Must match the
+    /// "Sign the disk image" step of release.yml byte for byte.
+    public static func message(version: String, sha256: String) -> Data {
+        Data("galaxy-connect-update\n\(version)\n\(sha256.lowercased())\n".utf8)
+    }
+
+    /// `file`: the signature asset's contents.
+    public static func isValid(_ file: Data, version: String, sha256: String, publicKey: Data = publicKey) -> Bool {
+        let text = String(decoding: file, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard file.count <= maxFileSize, let signature = Data(base64Encoded: text), signature.count == 64,
+              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: publicKey) else { return false }
+        return key.isValidSignature(signature, for: message(version: version, sha256: sha256))
     }
 }
 
@@ -146,15 +178,19 @@ public enum UpdateFeed {
         try newest(in: data, newerThan: current, betas: current.isPreRelease)
     }
 
+    /// Nil without a disk image with its checksum and its signature: such a release (one published
+    /// before updates were signed, or by something other than release.yml) is only reported.
     private static func download(of release: Release) -> UpdateOffer.Download? {
-        guard let asset = release.assets?.first(where: { $0.name == diskImageName }),
+        guard let signature = release.assets?.first(where: { $0.name == UpdateSignature.assetName })?
+                .browser_download_url.flatMap(URL.init(string:)), isTrustedDownload(signature),
+              let asset = release.assets?.first(where: { $0.name == diskImageName }),
               let size = asset.size, size > 0, size <= maxDownloadSize,
               let digest = asset.digest?.lowercased(), digest.hasPrefix("sha256:"),
               let link = asset.browser_download_url.flatMap(URL.init(string:)), isTrustedDownload(link)
         else { return nil }
         let hash = String(digest.dropFirst("sha256:".count))
         guard hash.count == 64, hash.allSatisfy({ $0.isHexDigit }) else { return nil }
-        return .init(url: link, sha256: hash, size: size)
+        return .init(url: link, sha256: hash, size: size, signature: signature)
     }
 
     /// `url` if it is an https link into this project on github.com.

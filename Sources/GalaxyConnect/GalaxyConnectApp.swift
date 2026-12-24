@@ -10,7 +10,7 @@ struct GalaxyConnectApp: App {
         Window("Galaxy Connect", id: WindowID.main) {
             MainWindow()
                 .environment(model)
-                .frame(minWidth: 720, minHeight: 520)
+                .frame(minWidth: MainWindow.minWindowWidth, minHeight: 520)
                 .onAppear { AppDelegate.windowVisible(true) }
                 .onDisappear { AppDelegate.windowVisible(false) }
         }
@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = AppLanguage.atLaunch
         DebugLog.shared.start()
         Updater.shared.start()
+        Notifier.setUp()
         guard UserDefaults.standard.object(forKey: Prefs.openWindowAtLaunch) as? Bool ?? true else {
             // SwiftUI may still restore the window; close it so only the menu bar item stays.
             DispatchQueue.main.async { NSApp.windows.filter { $0.identifier?.rawValue == WindowID.main }.forEach { $0.close() } }

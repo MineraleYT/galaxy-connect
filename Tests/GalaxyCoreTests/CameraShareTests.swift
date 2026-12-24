@@ -65,8 +65,7 @@ import Testing
 
 @Suite struct RTSPTests {
     @Test func requestWire() {
-        let url = RTSPRequest.base(host: "192.168.1.20", port: 40123)
-        let setup = RTSPRequest(method: "SETUP", url: url + "trackID=1", cseq: 3, headers: [("Transport", "RTP/AVP;unicast;client_port=50000-50001")])
+        let setup = RTSPMessage.request("SETUP", "rtsp://192.168.1.20:40123/trackID=1", cseq: 3, headers: [("Transport", "RTP/AVP;unicast;client_port=50000-50001")])
         #expect(String(decoding: setup.encoded, as: UTF8.self) ==
                 "SETUP rtsp://192.168.1.20:40123/trackID=1 RTSP/1.0\r\nCSeq: 3\r\nUser-Agent: GalaxyConnect\r\nTransport: RTP/AVP;unicast;client_port=50000-50001\r\n\r\n")
     }
@@ -196,6 +195,50 @@ import Testing
         #expect(d.push(rtp(1, 0, marker: false, [0x41, 0x01])).isEmpty)
         #expect(d.push(rtp(2, 3000, marker: false, [0x41, 0x02])).first?.nalUnits == [Data([0x41, 0x01])])
     }
+
+    @Test func endlessFragmentStaysBounded() {
+        var d = H264Depacketizer(maxUnitBytes: 1000)
+        // One FU-A start, then continuations that never end, same timestamp, no marker.
+        #expect(d.push(rtp(1, 0, marker: false, [0x7C, 0x85] + [UInt8](repeating: 0xAA, count: 100))).isEmpty)
+        var dropped = false
+        for seq in UInt16(2)..<5000 {
+            #expect(d.push(rtp(seq, 0, marker: false, [0x7C, 0x05] + [UInt8](repeating: 0xAA, count: 100))).isEmpty)
+            #expect(d.pendingBytes <= 1000)
+            dropped = dropped || d.lastDamage?.hasPrefix("unit over") == true
+        }
+        #expect(dropped)
+        // The next frame comes out whole, flagged so the decoder waits for a keyframe.
+        let next = d.push(rtp(5000, 3000, marker: true, [0x41, 0x81]))
+        #expect(next.count == 1 && next[0].complete && next[0].afterLoss)
+        #expect(d.pendingBytes == 0)
+    }
+
+    @Test func oversizeFragmentIsDropped() {
+        var d = H264Depacketizer(maxUnitBytes: 1000)
+        #expect(d.push(rtp(1, 0, marker: false, [0x7C, 0x85] + [UInt8](repeating: 0xAA, count: 600))).isEmpty)
+        // The end fragment would take the NAL past the cap: nothing is emitted for this frame.
+        #expect(d.push(rtp(2, 0, marker: true, [0x7C, 0x45] + [UInt8](repeating: 0xAA, count: 600))).isEmpty)
+        #expect(d.pendingBytes == 0)
+        let next = d.push(rtp(3, 3000, marker: true, [0x65, 0x88]))
+        #expect(next.count == 1 && next[0].complete && next[0].afterLoss && next[0].isKeyframe)
+    }
+
+    @Test func fragmentAtTheCapIsKept() {
+        var d = H264Depacketizer(maxUnitBytes: 1000)
+        #expect(d.push(rtp(1, 0, marker: false, [0x7C, 0x85] + [UInt8](repeating: 0xAA, count: 500))).isEmpty)
+        let units = d.push(rtp(2, 0, marker: true, [0x7C, 0x45] + [UInt8](repeating: 0xAA, count: 499)))
+        #expect(units.count == 1 && units[0].complete && units[0].nalUnits.first?.count == 1000)
+    }
+
+    @Test func tooManyNALUnitsAreDropped() {
+        var d = H264Depacketizer(maxNALUnits: 8)
+        // Small single-NAL packets that never close the frame.
+        for seq in UInt16(1)...100 {
+            #expect(d.push(rtp(seq, 0, marker: false, [0x41, seq == 1 ? 0x80 : 0x00])).isEmpty)
+        }
+        #expect(d.lastDamage?.hasPrefix("unit over") == true)
+        #expect(d.pendingBytes <= 8 * 2)
+    }
 }
 
 @Suite struct H264DecodeGateTests {
@@ -244,7 +287,7 @@ import Testing
 }
 
 @Suite struct RTPReorderTests {
-    func packet(_ seq: UInt16) -> RTPPacket { RTPPacket(payloadType: 96, sequence: seq, timestamp: 0, ssrc: 1, payload: Data([UInt8(seq & 0xFF)])) }
+    func packet(_ seq: UInt16, ssrc: UInt32 = 1) -> RTPPacket { RTPPacket(payloadType: 96, sequence: seq, timestamp: 0, ssrc: ssrc, payload: Data([UInt8(seq & 0xFF)])) }
     func seqs(_ packets: [RTPPacket]) -> [UInt16] { packets.map(\.sequence) }
 
     @Test func inOrderPassesStraightThrough() {
@@ -289,6 +332,30 @@ import Testing
         // A jump far ahead (sender restarted) is taken at once.
         #expect(seqs(buffer.push(packet(30000), now: 0)) == [30000])
         #expect(seqs(buffer.push(packet(30001), now: 0)) == [30001])
+    }
+
+    @Test func restartWithLowerSequenceIsTakenAtOnce() {
+        var buffer = RTPReorderBuffer()
+        for seq: UInt16 in 40000...40004 { #expect(seqs(buffer.push(packet(seq), now: 0)) == [seq]) }
+        // A packet only a few numbers late is still dropped.
+        #expect(buffer.push(packet(40001), now: 0).isEmpty)
+        #expect(buffer.tooLate == 1)
+        // The sender restarted on the same ports with a lower sequence (less
+        // than half the range behind, so it does not wrap into a jump ahead).
+        #expect(seqs(buffer.push(packet(20000), now: 0)) == [20000])
+        #expect(seqs(buffer.push(packet(20001), now: 0)) == [20001])
+        #expect(seqs(buffer.push(packet(20002), now: 0)) == [20002])
+        #expect(buffer.push(packet(19999), now: 0).isEmpty)
+        #expect(buffer.tooLate == 2)
+    }
+
+    @Test func newSSRCStartsOver() {
+        var buffer = RTPReorderBuffer()
+        for seq: UInt16 in 500...504 { _ = buffer.push(packet(seq), now: 0) }
+        // A new source whose sequence lands just behind the old one.
+        #expect(seqs(buffer.push(packet(490, ssrc: 2), now: 0)) == [490])
+        #expect(seqs(buffer.push(packet(491, ssrc: 2), now: 0)) == [491])
+        #expect(buffer.tooLate == 0)
     }
 }
 

@@ -80,7 +80,7 @@ private struct DeviceHub: View {
                               gathered: bubbleOpen, since: bubbleChange, flare: flare)
 
                 // Opens out of the orb as a device is picked up, like on the phone.
-                Bubble(lit: overBubble)
+                Bubble(size: Self.bubbleSize, lit: overBubble)
                     .frame(width: Self.bubbleSize, height: Self.bubbleSize)
                     .opacity(bubbleOpen ? 1 : 0)
                     .scaleEffect(bubbleOpen ? (overBubble && draggingWaiting ? 1.03 : 1) : Self.orbSize / Self.bubbleSize)
@@ -93,6 +93,8 @@ private struct DeviceHub: View {
                     pickUp(device, at: location)
                 } ended: { device in
                     dockedDropped(device)
+                } release: { device in
+                    releasing = device
                 }
 
                 Text(macName)
@@ -120,6 +122,8 @@ private struct DeviceHub: View {
                 pickUp(device, at: location)
             } dropped: { device in
                 trayDropped(device)
+            } connect: { device in
+                connectFromTray(device)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
@@ -201,6 +205,16 @@ private struct DeviceHub: View {
                 spots[device.id] = dock(freeAngle(near: angle(of: landing), excluding: device.id))
             }
         }
+    }
+
+    /// What dropping a device on the orb does, for VoiceOver's Connetti action: it docks
+    /// down and to the left of the orb (`placeNewcomers`), as a device connected from its panel.
+    private func connectFromTray(_ device: Device) {
+        guard device.connected else {
+            show(String(localized: "\(device.name) non è raggiungibile."), for: 3)
+            return
+        }
+        connect(device)
     }
 
     /// Let go inside the bubble, a docked device moves to that side of the orb;
@@ -351,7 +365,14 @@ struct HubInfoButton: View {
 /// Click to open a device, drag it to move it. One drag gesture does both: a
 /// tap gesture next to a drag on the same view wins the click on macOS and the
 /// drag never starts, so a press that barely moves counts as the click instead.
-private struct DragOrTap: ViewModifier {
+///
+/// Dragging needs a pointer, so the view also works as a button: it takes keyboard
+/// focus (with keyboard navigation on), Space or Return does what a click does, and
+/// VoiceOver sees a button whose action is the click. Whatever the drag does is
+/// offered as named accessibility actions where the view is used.
+struct DragOrTap: ViewModifier {
+    /// The coordinate space `moved` reports locations in.
+    let space: String
     let tap: () -> Void
     let moved: (CGPoint) -> Void
     let ended: () -> Void
@@ -360,7 +381,7 @@ private struct DragOrTap: ViewModifier {
     func body(content: Content) -> some View {
         content
             .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .named(DeviceHub.space))
+                DragGesture(minimumDistance: 0, coordinateSpace: .named(space))
                     .onChanged { value in
                         if !dragging, hypot(value.translation.width, value.translation.height) < 4 { return }
                         dragging = true
@@ -371,30 +392,40 @@ private struct DragOrTap: ViewModifier {
                         dragging = false
                     }
             )
+            .focusable(interactions: .activate)
+            .onKeyPress(keys: [.space, .return]) { _ in
+                tap()
+                return .handled
+            }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { tap() }
     }
 }
 
-private extension View {
-    func dragOrTap(tap: @escaping () -> Void, moved: @escaping (CGPoint) -> Void, ended: @escaping () -> Void) -> some View {
-        modifier(DragOrTap(tap: tap, moved: moved, ended: ended))
+extension View {
+    func dragOrTap(in space: String, tap: @escaping () -> Void, moved: @escaping (CGPoint) -> Void, ended: @escaping () -> Void) -> some View {
+        modifier(DragOrTap(space: space, tap: tap, moved: moved, ended: ended))
     }
 }
 
 // MARK: Orb
 
 /// A dark sphere whose rim is lit blue and violet by a light that slowly circles it.
-private struct Orb: View {
+struct Orb: View {
     let size: CGFloat
     let kind: Device.Kind
     /// 0…1: how strongly it glows (a drag over the hub raises it).
     var glow: Double = 0.55
     var flare: Date = .distantPast
+    @Environment(\.ambientMotion) private var motion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motion.isPaused)) { context in
+            // With Reduce Motion the light stays put and flares are left out.
+            let still = motion == .reduced
+            let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
             let sinceFlare = context.date.timeIntervalSince(flare)
-            let burst = sinceFlare >= 0 && sinceFlare < 1.2 ? 1 - sinceFlare / 1.2 : 0
+            let burst = !still && sinceFlare >= 0 && sinceFlare < 1.2 ? 1 - sinceFlare / 1.2 : 0
             ZStack {
                 // Halo.
                 Circle()
@@ -441,7 +472,8 @@ private struct Orb: View {
 /// The frosted sphere that opens around the orb while a device is dragged: blue
 /// light from the orb in the middle, frosted glass towards the rim. It brightens
 /// while the device is over it.
-private struct Bubble: View {
+struct Bubble: View {
+    let size: CGFloat
     var lit = false
 
     var body: some View {
@@ -451,7 +483,7 @@ private struct Bubble: View {
                     .init(color: Color(red: 0.3, green: 0.45, blue: 1).opacity(lit ? 0.55 : 0.42), location: 0.25),
                     .init(color: Color(red: 0.4, green: 0.45, blue: 0.85).opacity(lit ? 0.22 : 0.15), location: 0.6),
                     .init(color: .white.opacity(lit ? 0.13 : 0.09), location: 1),
-                ], center: .center, startRadius: 0, endRadius: DeviceHub.bubbleSize / 2))
+                ], center: .center, startRadius: 0, endRadius: size / 2))
             Circle().strokeBorder(.white.opacity(lit ? 0.22 : 0.1), lineWidth: 1)
         }
         .allowsHitTesting(false)
@@ -472,6 +504,8 @@ private struct DockedLayer: View {
     let open: (Device) -> Void
     let moved: (Device, CGPoint) -> Void
     let ended: (Device) -> Void
+    /// Asks before disconnecting, as dragging it out of the bubble does.
+    let release: (Device) -> Void
 
     static let size: CGFloat = 50
 
@@ -495,13 +529,14 @@ private struct DockedLayer: View {
                     .allowsHitTesting(false)
                 DockedDevice(device: device, session: session == .none ? .connecting : session)
                     .offset(offset)
-                    .dragOrTap {
+                    .dragOrTap(in: DeviceHub.space) {
                         open(device)
                     } moved: { location in
                         moved(device, location)
                     } ended: {
                         ended(device)
                     }
+                    .accessibilityAction(named: Text("Disconnetti")) { release(device) }
                     .transition(.asymmetric(insertion: device.id == landingID ? .identity : .scale(scale: 0.3).combined(with: .opacity),
                                             removal: .scale(scale: 0.3).combined(with: .opacity)))
             }
@@ -538,12 +573,16 @@ private struct DockedDevice: View {
         .frame(width: Self.size + 10, height: Self.size + 10)
         .contentShape(Circle())
         .help(device.name)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: device.name))
+        .accessibilityValue(session == .active ? Text("Connesso") : Text("Connessione in corso"))
+        .accessibilityHint(Text("Apre il pannello del dispositivo"))
     }
 }
 
 /// A thin line from the orb's rim to a docked device's rim; it follows the
 /// device as it glides into place.
-private struct Tether: Shape {
+struct Tether: Shape {
     var offset: CGSize
     let from: CGFloat
     let to: CGFloat
@@ -564,9 +603,13 @@ private struct Tether: Shape {
     }
 }
 
-private struct ConnectingArc: View {
+/// Turns while a device connects. Being a progress indicator, it keeps turning with
+/// Reduce Motion on, like the system's spinner; it only stops while the window is hidden.
+struct ConnectingArc: View {
+    @Environment(\.ambientMotion) private var motion
+
     var body: some View {
-        TimelineView(.animation) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motion == .paused)) { context in
             let t = context.date.timeIntervalSinceReferenceDate
             Circle()
                 .trim(from: 0, to: 0.32)
@@ -584,13 +627,15 @@ private struct ConnectingArc: View {
 /// the field and fading out as the orb takes them in. A flare briefly speeds
 /// them up and brightens the ones near the rim. While the bubble is open they
 /// gather inside it, as on the phone.
-private struct ParticleField: View {
+struct ParticleField: View {
     let orbRadius: CGFloat
     let gatherRadius: CGFloat
     var gathered = false
     /// When `gathered` last changed: the field eases in or out from then.
     var since: Date = .distantPast
     var flare: Date = .distantPast
+
+    @Environment(\.ambientMotion) private var motion
 
     private struct Particle { var angle, start, period, phase, size, twinkle: Double }
 
@@ -608,13 +653,15 @@ private struct ParticleField: View {
     }()
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: motion.isPaused)) { context in
+            // With Reduce Motion the specks stand still, gather or spread at once, and don't flare.
+            let still = motion == .reduced
+            let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
             let sinceFlare = context.date.timeIntervalSince(flare)
-            let burst = sinceFlare >= 0 && sinceFlare < 1.5 ? 1 - sinceFlare / 1.5 : 0
+            let burst = !still && sinceFlare >= 0 && sinceFlare < 1.5 ? 1 - sinceFlare / 1.5 : 0
             Canvas { canvas, size in
                 let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                let step = min(1, max(0, context.date.timeIntervalSince(since) / 0.5))
+                let step = still ? 1 : min(1, max(0, context.date.timeIntervalSince(since) / 0.5))
                 let eased = step * step * (3 - 2 * step)
                 let gather = gathered ? eased : 1 - eased
                 let open = min(size.width, size.height * 1.6) * 0.5
@@ -650,41 +697,103 @@ private struct ParticleField: View {
 
 /// The Mac's desktop picture, heavily blurred and darkened, like One UI uses the
 /// phone's wallpaper. Falls back to a dark gradient.
-private struct WallpaperBackground: View {
-    @State private var image: NSImage?
+///
+/// Wallpapers go from near black to bright yellow, and white text and the orb have to
+/// read on all of them: the picture keeps only a hint of its colour and is dimmed by as
+/// much as it needs to end up as dark as any other, darker still in the middle where
+/// the orb and the text are.
+struct WallpaperBackground: View {
+    @State private var wallpaper: Wallpaper?
+
+    /// How bright the dimmed wallpaper ends up, whatever it was (0…1, average luminance).
+    private static let targetLuminance = 0.13
 
     var body: some View {
         ZStack {
             LinearGradient(colors: [Color(red: 0.2, green: 0.17, blue: 0.2), Color(red: 0.07, green: 0.08, blue: 0.11)],
                            startPoint: .top, endPoint: .bottom)
-            if let image {
-                Image(nsImage: image)
+            if let wallpaper {
+                Image(nsImage: wallpaper.image)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fill)
                     .blur(radius: 40, opaque: true)
+                    .saturation(0.45)
                     .transition(.opacity)
             }
-            Color.black.opacity(0.38)
+            Color.black.opacity(dim)
+            // A darker middle, so the orb's glow and the text always stand out.
+            RadialGradient(colors: [.black.opacity(0.35), .clear], center: .center, startRadius: 0, endRadius: 520)
         }
         // Filled, the picture is wider than the hub and runs out past its left edge, over
         // the sidebar: the hub's clip hides that part but it still took the clicks there,
         // so most of a sidebar row did nothing while the hub was shown. Only a backdrop.
         .allowsHitTesting(false)
-        .task { image = await Self.loadWallpaper() }
+        .task {
+            let loaded = await Self.loadWallpaper()
+            withAnimation(.easeOut(duration: 0.3)) { wallpaper = loaded }
+        }
+    }
+
+    /// The fallback gradient was drawn for 0.38; a wallpaper gets what takes it to the target.
+    private var dim: Double {
+        guard let wallpaper else { return 0.38 }
+        return min(0.88, max(0.3, 1 - Self.targetLuminance / max(wallpaper.luminance, 0.01)))
+    }
+
+    struct Wallpaper {
+        let image: NSImage
+        /// Average luminance, 0…1.
+        let luminance: Double
     }
 
     /// A small copy of the wallpaper (blurring a tiny image is cheap and looks the same).
-    private static func loadWallpaper() async -> NSImage? {
-        guard let screen = NSScreen.main, let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return nil }
-        return await Task.detached(priority: .utility) { () -> NSImage? in
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+    /// GALAXY_CONNECT_WALLPAPER=<path> uses that picture instead, `none` the fallback gradient (screenshots, UI work).
+    private static func loadWallpaper() async -> Wallpaper? {
+        let override = ProcessInfo.processInfo.environment["GALAXY_CONNECT_WALLPAPER"]
+        if override == "none" { return nil }
+        guard let url = override.map(URL.init(fileURLWithPath:))
+                ?? NSScreen.main.flatMap({ NSWorkspace.shared.desktopImageURL(for: $0) }) else { return nil }
+        return await Task.detached(priority: .utility) { () -> Wallpaper? in
+            guard let source = CGImageSourceCreateWithURL(picture(at: url) as CFURL, nil),
                   let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                       kCGImageSourceCreateThumbnailFromImageAlways: true,
                       kCGImageSourceThumbnailMaxPixelSize: 160,
                   ] as CFDictionary) else { return nil }
-            return NSImage(cgImage: thumbnail, size: NSSize(width: thumbnail.width, height: thumbnail.height))
+            return Wallpaper(image: NSImage(cgImage: thumbnail, size: NSSize(width: thumbnail.width, height: thumbnail.height)),
+                             luminance: averageLuminance(thumbnail))
         }.value
+    }
+
+    /// Every pixel of the (small) thumbnail counts: shrinking it to one pixel lets
+    /// Core Graphics sample just a few, and a dark patch could pass for the whole picture.
+    nonisolated private static func averageLuminance(_ image: CGImage) -> Double {
+        let width = image.width, height = image.height
+        guard width > 0, height > 0 else { return 0.3 }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return 0.3 }
+        var total = 0.0
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            total += 0.2126 * Double(pixels[index]) + 0.7152 * Double(pixels[index + 1]) + 0.0722 * Double(pixels[index + 2])
+        }
+        return total / Double(width * height) / 255
+    }
+
+    /// Most of macOS's own wallpapers (the default ones, the aerials) are `.madesktop`
+    /// files: a small property list, not a picture. It names a still of the wallpaper.
+    nonisolated private static func picture(at url: URL) -> URL {
+        guard url.pathExtension == "madesktop",
+              let data = try? Data(contentsOf: url),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let still = plist["thumbnailPath"] as? String else { return url }
+        return URL(fileURLWithPath: still)
     }
 }
 
@@ -697,12 +806,15 @@ private struct Tray: View {
     let tap: (Device) -> Void
     let moved: (Device, CGPoint) -> Void
     let dropped: (Device) -> Void
+    /// Connects without dragging: what dropping it on the orb does.
+    let connect: (Device) -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 22) {
             ForEach(devices) { device in
                 TrayItem(device: device, lifted: dragging == device.id)
-                    .dragOrTap { tap(device) } moved: { moved(device, $0) } ended: { dropped(device) }
+                    .dragOrTap(in: DeviceHub.space) { tap(device) } moved: { moved(device, $0) } ended: { dropped(device) }
+                    .accessibilityAction(named: Text("Connetti")) { connect(device) }
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
             }
             if devices.isEmpty {
@@ -752,8 +864,13 @@ private struct TrayItem: View {
         }
         .opacity(device.connected ? 1 : 0.45)
         .contentShape(Rectangle())
+        // The keyboard focus ring follows a rounded shape, like the hub's own corners.
+        .contentShape(.focusEffect, RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onHover { hovering = $0 }
         .help(device.connected ? "Trascinalo sul cerchio per collegarlo" : "Non raggiungibile: accendi il Bluetooth sul dispositivo")
+        // One element: the name, then the battery or why it can't be connected.
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(Text("Apre il pannello del dispositivo"))
     }
 
     /// Battery when it is known, or why the device can't be dragged in. Drawn in
@@ -765,7 +882,7 @@ private struct TrayItem: View {
                 .foregroundStyle(.white.opacity(0.75))
         } else if let battery = device.battery {
             HStack(spacing: 3) {
-                Image(systemName: Self.batterySymbol(battery))
+                Image(systemName: BatteryLabel.symbol(for: battery))
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(battery <= 20 ? Color(red: 1, green: 0.42, blue: 0.4) : .white.opacity(0.85), .white.opacity(0.45))
                 Text("\(battery)%").monospacedDigit()
@@ -774,16 +891,12 @@ private struct TrayItem: View {
             .foregroundStyle(.white.opacity(0.65))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text("Batteria \(battery)%"))
-        }
-    }
-
-    private static func batterySymbol(_ percent: Int) -> String {
-        switch percent {
-        case ..<13: "battery.0percent"
-        case ..<38: "battery.25percent"
-        case ..<63: "battery.50percent"
-        case ..<88: "battery.75percent"
-        default: "battery.100percent"
+        } else if device.showsAutoHotspotHint {
+            Image(systemName: "info.circle")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.65))
+                .help(Device.autoHotspotHint)
+                .accessibilityLabel(Text(Device.autoHotspotHint))
         }
     }
 }
@@ -796,6 +909,9 @@ private struct DeviceSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let deviceID: String
+    /// Read when the panel appears and when the app comes back to the front
+    /// (the user may have just installed OBS), not on every redraw.
+    @State private var obsInstalled = false
 
     var body: some View {
         if let device = model.devices.first(where: { $0.id == deviceID }) {
@@ -828,10 +944,23 @@ private struct DeviceSheet: View {
             .padding(24)
             .frame(width: 460)
             .background(Theme.ground)
-            .onAppear { model.refreshWebcam() }
-            // OBS's camera appears after its virtual camera was started once.
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.refreshWebcam() }
+            .onAppear {
+                obsInstalled = VirtualCamera.obsInstalled
+                model.refreshWebcam()
+                retryBattery(device)
+            }
+            // OBS's camera appears after its virtual camera was started once;
+            // the battery once Auto Hotspot is back on.
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                obsInstalled = VirtualCamera.obsInstalled
+                model.refreshWebcam()
+                retryBattery(device)
+            }
         }
+    }
+
+    private func retryBattery(_ device: Device) {
+        if device.batteryNeedsAutoHotspot { model.refreshBattery(device) }
     }
 
     private func header(_ device: Device) -> some View {
@@ -845,7 +974,11 @@ private struct DeviceSheet: View {
             HStack(spacing: 8) {
                 Text([device.model, status(device)].compactMap { $0 }.joined(separator: " · "))
                     .font(.rowDetail).foregroundStyle(Theme.mutedForeground)
-                if let battery = device.battery { BatteryLabel(percent: battery) }
+                if let battery = device.battery {
+                    BatteryLabel(percent: battery)
+                } else if device.showsAutoHotspotHint {
+                    AutoHotspotHintButton()
+                }
             }
         }
     }
@@ -883,10 +1016,25 @@ private struct DeviceSheet: View {
                        isOn: cameraOn, extra: cameraExtra(cameraOn)) { on in
                 on ? model.startCameraShare(on: device) : model.stopCameraShare()
             }
+            // Only the phone the Mac asked: another phone's switch stays off.
+            let hotspotHere = model.hotspotDeviceID == device.id
             FeatureRow(symbol: "personalhotspot", title: "Hotspot", detail: "Usa la connessione di \(device.name), senza password",
-                       busy: model.hotspot == .requesting || { if case .joining = model.hotspot { true } else { false } }(),
-                       isOn: model.hotspot.isJoined) { on in
-                if on { model.connectToHotspot() }
+                       busy: hotspotHere && model.hotspot.isBusy,
+                       isOn: hotspotHere && model.hotspot.isJoined,
+                       enabled: hotspotHere || !model.hotspot.isBusy) { on in
+                on ? model.connectToHotspot(on: device) : model.disconnectHotspot()
+            }
+            let mediaOn = model.phoneMediaOn(device)
+            FeatureRow(symbol: "music.note", title: "Controllo multimediale",
+                       detail: mediaOn ? "Anche nella barra dei menu. Play, pausa e cambio brano usano Multi Control e accendono lo schermo del telefono."
+                                       : "Vedi cosa suona su \(device.name) e controllalo dal Mac",
+                       isOn: mediaOn) { on in
+                model.setPhoneMedia(on, for: device)
+            }
+            if mediaOn {
+                NowPlayingView(device: device)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
             }
         }
         FeatureRow(symbol: "arrow.up.forward.app", title: "Continua app",
@@ -918,7 +1066,7 @@ private struct DeviceSheet: View {
         if VirtualCamera.isBundled {
             return AnyView(Button("Installa webcam") { model.installVirtualCamera() }.buttonStyle(OutlineButtonStyle()))
         }
-        if VirtualCamera.obsInstalled {
+        if obsInstalled {
             return AnyView(Button("Apri OBS") {
                 if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.obsproject.obs-studio") {
                     NSWorkspace.shared.openApplication(at: url, configuration: .init())
@@ -960,7 +1108,7 @@ private struct DeviceSheet: View {
         case .failed(let reason): if device.kind == .phone { return (reason, true) }
         case .unknown:
             if device.kind == .phone, model.webcamAvailable == nil, !VirtualCamera.isBundled, model.cameraShare == .off {
-                return (VirtualCamera.obsInstalled
+                return (obsInstalled
                     ? String(localized: "Per usarla come webcam: in OBS premi una volta \"Avvia fotocamera virtuale\", poi chiudi OBS.")
                     : String(localized: "Per usarla come webcam installa OBS (gratuito) e avvia una volta la sua fotocamera virtuale."), false)
             }
@@ -973,7 +1121,7 @@ private struct DeviceSheet: View {
             default: break
             }
         }
-        if device.kind == .phone {
+        if model.hotspotDeviceID == device.id {
             switch model.hotspot {
             case .joined(let ssid): return (String(localized: "Collegato a \(ssid)."), false)
             case .failed(let reason): return (reason, true)
@@ -988,6 +1136,37 @@ private struct DeviceSheet: View {
             }
         }
         return nil
+    }
+}
+
+/// The ⓘ shown instead of the battery when the phone needs Auto Hotspot: click (or hover) for how.
+private struct AutoHotspotHintButton: View {
+    @State private var shown = false
+
+    var body: some View {
+        Button { shown.toggle() } label: {
+            Image(systemName: "info.circle").font(.system(size: 12))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.mutedForeground)
+        .help(Device.autoHotspotHint)
+        .accessibilityLabel(Text(Device.autoHotspotHint))
+        .popover(isPresented: $shown, arrowEdge: .bottom) {
+            Text(Device.autoHotspotHint)
+                .font(.rowDetail)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 260)
+                .padding(12)
+        }
+    }
+}
+
+extension Device {
+    /// Wi-Fi-only tablets never answer the status request, whatever their settings.
+    var showsAutoHotspotHint: Bool { kind == .phone && connected && battery == nil && batteryNeedsAutoHotspot }
+
+    static var autoHotspotHint: String {
+        String(localized: "Per vedere la batteria attiva \"Hotspot automatico\" sul telefono: Impostazioni > Connessioni > Hotspot mobile e tethering > Hotspot mobile. La modalità aereo lo disattiva.")
     }
 }
 
@@ -1049,23 +1228,6 @@ private struct FeatureRow: View {
 }
 
 // MARK: Shared pieces
-
-struct HotspotButton: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        switch model.hotspot {
-        case .requesting, .joining:
-            ProgressView().controlSize(.small)
-        case .joined:
-            Image(systemName: "checkmark").foregroundStyle(Theme.success)
-                .accessibilityLabel(Text("Collegato"))
-        default:
-            Button("Connetti") { model.connectToHotspot() }
-                .buttonStyle(OutlineButtonStyle())
-        }
-    }
-}
 
 /// Green when connected, amber while looking for the device, grey otherwise.
 struct StatusDot: View {
