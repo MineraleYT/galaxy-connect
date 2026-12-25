@@ -88,7 +88,8 @@ public enum SignInCrypto {
     }
 
     static func hexBytes(_ hex: String) throws -> [UInt8] {
-        guard hex.count % 2 == 0 else { throw GalaxyError.malformed("Invalid hex.") }
+        // Checked here because `UInt8(_:radix:)` also takes a sign: "+f" would be 15.
+        guard hex.count % 2 == 0, hex.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { throw GalaxyError.malformed("Invalid hex.") }
         var out: [UInt8] = []
         out.reserveCapacity(hex.count / 2)
         var i = hex.startIndex
