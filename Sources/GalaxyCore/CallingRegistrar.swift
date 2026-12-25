@@ -255,22 +255,25 @@ public struct ReconnectBackoff: Sendable {
         }
     }
 
+    private var lineURI: String { "sip:" + context.lineID + "@samsungims.com" }
+    /// The account headers of REGISTER and SUBSCRIBE, in the order they are sent.
+    private var accountHeaders: [(String, String)] {
+        [("User-Agent", "browserCall"), ("Auth-Server-Url", "https://" + (context.headers["Auth-Server-Url"] ?? "")),
+         ("Access_Token", context.headers["Access-Token"] ?? "")]
+    }
+
     private func send(expires value: Int, timeout: TimeInterval? = nil) async throws -> SIPMessage {
         guard let dispatcher else { throw GalaxyError.rejected("La connessione alle chiamate non è aperta.") }
         cseq += 1
-        let uri = "sip:" + context.lineID + "@samsungims.com"
-        let token = context.headers["Access-Token"] ?? ""
-        let auth = "https://" + (context.headers["Auth-Server-Url"] ?? "")
         let params = ";reg-id=1;+sip.instance=\"urn:duid:\(context.deviceID)\";pc-client=1;i-wlan-node-id=\(wlanNodeID);cmc-version=2.0"
         let branch = SIPBuild.newBranch()
         return try await dispatcher.request("REGISTER sip:samsungims.com SIP/2.0", headers: [
             ("Via", "SIP/2.0/WS \(viaHost);branch=\(branch)"), ("Max-Forwards", "70"),
-            ("To", "<\(uri)>"), ("From", "<\(uri)>;tag=\(fromTag)"),
+            ("To", "<\(lineURI)>"), ("From", "<\(lineURI)>;tag=\(fromTag)"),
             ("Call-ID", callID), ("CSeq", "\(cseq) REGISTER"), ("Contact", "<\(plainContact)>" + params),
-            ("Expires", String(value)), ("Supported", "path, gruu, outbound"), ("User-Agent", "browserCall"),
-            ("Auth-Server-Url", auth), ("Access_Token", token),
-            ("P-Access-Network-Info", "IEEE-802.11;i-wlan-node-id=" + wlanNodeID),
-        ], branch: branch, method: "REGISTER", timeout: timeout ?? timing.requestTimeout)
+            ("Expires", String(value)), ("Supported", "path, gruu, outbound"),
+        ] + accountHeaders + [("P-Access-Network-Info", "IEEE-802.11;i-wlan-node-id=" + wlanNodeID)],
+        branch: branch, method: "REGISTER", timeout: timeout ?? timing.requestTimeout)
     }
 
     private func register(expires value: Int) async throws {
@@ -351,22 +354,17 @@ public struct ReconnectBackoff: Sendable {
     /// SUBSCRIBE (initial or refresh). Returns the granted expiry; a non-2xx answer throws.
     private func subscribe(event: String, accept: String, expires: Int, initial: Bool) async throws -> Int {
         guard let dispatcher else { throw GalaxyError.rejected("La connessione alle chiamate non è aperta.") }
-        let aor = "sip:" + context.lineID + "@samsungims.com"
-        var sub = initial ? nil : subscriptions[event]
-        if sub == nil { sub = Subscription(callID: UUID().uuidString, tag: SIPBuild.token(8), cseq: 0, remoteTag: nil) }
-        sub!.cseq += 1
+        var sub = (initial ? nil : subscriptions[event]) ?? Subscription(callID: UUID().uuidString, tag: SIPBuild.token(8), cseq: 0)
+        sub.cseq += 1
         let branch = SIPBuild.newBranch()
-        let token = context.headers["Access-Token"] ?? ""
-        let auth = "https://" + (context.headers["Auth-Server-Url"] ?? "")
         var headers: [(String, String)] = [("Via", "SIP/2.0/WS \(viaHost);branch=\(branch)"), ("Max-Forwards", "70")]
-        if sub!.remoteTag == nil { headers += serviceRoute.map { ("Route", $0) } }
+        if sub.remoteTag == nil { headers += serviceRoute.map { ("Route", $0) } }
         headers += [
-            ("To", "<\(aor)>" + (sub!.remoteTag.map { ";tag=" + $0 } ?? "")), ("From", "<\(aor)>;tag=\(sub!.tag)"),
-            ("Call-ID", sub!.callID), ("CSeq", "\(sub!.cseq) SUBSCRIBE"), ("Contact", "<\(dialogContact)>"),
-            ("Event", event), ("Expires", String(expires)), ("Accept", accept), ("User-Agent", "browserCall"),
-            ("Auth-Server-Url", auth), ("Access_Token", token),
-        ]
-        let response = try await dispatcher.request("SUBSCRIBE \(aor) SIP/2.0", headers: headers, branch: branch,
+            ("To", "<\(lineURI)>" + (sub.remoteTag.map { ";tag=" + $0 } ?? "")), ("From", "<\(lineURI)>;tag=\(sub.tag)"),
+            ("Call-ID", sub.callID), ("CSeq", "\(sub.cseq) SUBSCRIBE"), ("Contact", "<\(dialogContact)>"),
+            ("Event", event), ("Expires", String(expires)), ("Accept", accept),
+        ] + accountHeaders
+        let response = try await dispatcher.request("SUBSCRIBE \(lineURI) SIP/2.0", headers: headers, branch: branch,
                                                     method: "SUBSCRIBE", timeout: timing.requestTimeout)
         // A loop replaced while this request was in flight must not overwrite the new loop's subscription.
         try Task.checkCancellation()
@@ -376,7 +374,7 @@ public struct ReconnectBackoff: Sendable {
             subscriptions[event] = nil
             throw GalaxyError.rejected("SUBSCRIBE \(event) ha risposto \(code).")
         }
-        sub!.remoteTag = response.tag(of: "to") ?? sub!.remoteTag
+        sub.remoteTag = response.tag(of: "to") ?? sub.remoteTag
         subscriptions[event] = sub
         return Int(response.header("expires") ?? "") ?? min(expires, 3600)
     }
