@@ -1212,11 +1212,13 @@ final class AppModel {
 
     /// "Condivisione fotocamera" switched on the phone for this Mac.
     private func handleCameraShareRequest(on: Bool, from connection: PhoneConnection) async -> Bool {
+        let id = connections.first { $0.value === connection }?.key
         guard on else {
-            stopCameraShare()
+            // Like Multi Control: another device's panel must not close the session.
+            if cameraShareDeviceID == id { stopCameraShare() }
             return true
         }
-        startCameraShare(using: connection, id: connections.first { $0.value === connection }?.key)
+        startCameraShare(using: connection, id: id)
         for _ in 0..<120 {
             switch cameraShare {
             case .ready, .starting, .streaming: return true
