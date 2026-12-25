@@ -449,7 +449,8 @@ final class MultiControlController {
             let swallow = MainActor.assumeIsolated { controller.handle(type: type, event: event) }
             return swallow ? nil : Unmanaged.passUnretained(event)
         }, userInfo: refcon) else {
-            state = .failed(String(localized: "macOS non ha permesso di catturare mouse e tastiera (Accessibilità)."))
+            // Close the connection too: left open, it would block the next `connect`.
+            fail(String(localized: "macOS non ha permesso di catturare mouse e tastiera (Accessibilità)."))
             return false
         }
         let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
