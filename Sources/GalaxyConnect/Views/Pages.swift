@@ -910,8 +910,7 @@ private struct LineCallBar: View {
     }
 
     private var detail: LocalizedStringKey {
-        if call.reachedThisMac { return "Squilla anche qui: rispondi sul telefono" }
-        return call.isRinging ? "Sta squillando" : "In conversazione"
+        call.isRinging ? "Sta squillando" : "In conversazione"
     }
 
     var body: some View {

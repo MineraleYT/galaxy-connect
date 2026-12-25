@@ -2,6 +2,10 @@ import Foundation
 import Testing
 @testable import GalaxyCore
 
+private extension SIPRegistrar {
+    var ringingCalls: [IncomingCall] { incomingCalls.filter(\.isRinging) }
+}
+
 @MainActor @Suite struct CallingRingingTests {
     func invite(_ id: String, require100rel: Bool = false) throws -> Data {
         var headers: [(String, String)] = [
@@ -54,7 +58,7 @@ import Testing
         #expect(ringing.header("contact") == "<sip:gruu@samsungims.com>")
         #expect(ringing.header("record-route") == "<sip:pcscf.example.invalid;lr>")
         #expect(ringing.body.isEmpty) // no SDP: no audio path is ever opened
-        #expect(registrar.ringingCalls.count == 1 && registrar.ringingCalls[0].reachedThisMac)
+        #expect(registrar.ringingCalls.map(\.callID) == ["call-a"])
         #expect(registrar.requestCounts["INVITE"] == 1)
 
         server.inject(try cancel("a"))
@@ -123,7 +127,7 @@ import Testing
         server.inject(try cancel("a"))
         await waitFor { handovers.count == 1 }
         #expect(handovers == ["call-a → call-b"])
-        #expect(registrar.ringingCalls.map(\.id) == ["invite:call-b", "invite:call-c"])
+        #expect(registrar.ringingCalls.map(\.callID) == ["call-b", "call-c"])
         // B's leg was not answered on the network side: only A got a final response (sent asynchronously).
         await waitFor { self.answers(server, "INVITE").contains { $0.status == 487 } }
         #expect(answers(server, "INVITE").filter { ($0.status ?? 0) >= 200 }.map(\.callID) == ["call-a"])

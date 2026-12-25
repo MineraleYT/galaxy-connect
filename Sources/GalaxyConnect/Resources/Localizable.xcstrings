@@ -5111,16 +5111,6 @@
         }
       }
     },
-    "Squilla anche qui: rispondi sul telefono" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ringing here too: answer on the phone"
-          }
-        }
-      }
-    },
     "Sta squillando" : {
       "localizations" : {
         "en" : {
