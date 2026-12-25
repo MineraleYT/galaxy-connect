@@ -24,7 +24,8 @@ final class ImageChannel {
     var profile: AccountProfile
     private var listener: NWListener?
     private var pending: [String: (purpose: Purpose, expires: Date)] = [:]
-    private var connections: [ObjectIdentifier: ImageConnection] = [:]
+    /// Oldest first.
+    private var connections: [ImageConnection] = []
 
     init(profile: AccountProfile) { self.profile = profile }
 
@@ -44,7 +45,7 @@ final class ImageChannel {
     /// Closes remote media transfers still open (the request was cancelled).
     func stopMedia() {
         pending = pending.filter { if case .remoteMedia = $0.value.purpose { false } else { true } }
-        connections.values.filter(\.isMedia).forEach { $0.cancel() }
+        connections.filter(\.isMedia).forEach { $0.cancel() }
     }
 
     /// The port of the image listener, started on first use. Callers that arrive while it is
@@ -104,25 +105,31 @@ final class ImageChannel {
         startup.reset()
         listener?.cancel()
         listener = nil
-        connections.values.forEach { $0.cancel() }
-        connections = [:]
+        connections.forEach { $0.cancel() }
+        connections = []
         pending = [:]
     }
 
     private func accept(_ connection: NWConnection) {
-        guard connections.count < 2, !pending.isEmpty else { connection.cancel(); return }
+        guard !pending.isEmpty else { connection.cancel(); return }
+        // Only authenticated sockets count toward the limit: idle ones must not keep the phone out.
+        let unauthenticated = connections.filter { !$0.isAuthenticated }
+        switch InboundAdmission.decide(authenticated: connections.count - unauthenticated.count, pending: unauthenticated.count, limit: 2) {
+        case .accept: break
+        case .acceptClosingOldestPending: unauthenticated.first?.failAuthentication()
+        case .refuse: connection.cancel(); return
+        }
         let handler = ImageConnection(connection: connection, profile: profile) { [weak self] name in
             guard let self, let entry = self.pending.removeValue(forKey: name), entry.expires > .now else { return nil }
             return entry.purpose
         }
-        let id = ObjectIdentifier(handler)
         handler.onMedia = { [weak self] data, name in
             Log.clipboard.info("Received remote media, \(data.count, privacy: .public) bytes")
             self?.onMedia?(data, name)
         }
         handler.onFinish = { [weak self, weak handler] result in
             guard let self else { return }
-            self.connections[id] = nil
+            self.connections.removeAll { $0 === handler }
             let media = handler?.isMedia ?? false
             switch result {
             case .success(let (data, name)):
@@ -137,7 +144,7 @@ final class ImageChannel {
                 if media { self.onMediaEnd?(String(describing: error)) }
             }
         }
-        connections[id] = handler
+        connections.append(handler)
         handler.start()
     }
 }
@@ -150,6 +157,7 @@ private final class ImageConnection {
     var onFinish: ((Result<(Data, String), Error>) -> Void)?
     var onMedia: ((Data, String) -> Void)?
     var isMedia: Bool { media != nil }
+    var isAuthenticated: Bool { stage == 2 }
 
     private let connection: NWConnection
     private let responder: Handshake.Responder?
@@ -172,9 +180,14 @@ private final class ImageConnection {
     func start() {
         connection.start(queue: .main)
         // Anyone on the LAN can connect: a socket that doesn't authenticate soon gives its place back.
-        setDeadline(.seconds(InboundAdmission.handshakeTimeout), String(localized: "Il dispositivo non si è autenticato in tempo."))
+        setDeadline(.seconds(InboundAdmission.handshakeTimeout), Self.notAuthenticated)
         receive()
     }
+
+    private static var notAuthenticated: String { String(localized: "Il dispositivo non si è autenticato in tempo.") }
+
+    /// Gives this socket's place to a newer one.
+    func failAuthentication() { fail(GalaxyError.rejected(Self.notAuthenticated)) }
 
     private func setDeadline(_ duration: Duration, _ reason: String) {
         deadline?.cancel()
