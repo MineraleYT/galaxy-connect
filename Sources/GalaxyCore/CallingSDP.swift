@@ -215,8 +215,9 @@ public enum SDP {
 
     /// Our answer for `plan`. `modes` is the `mode-set` to write, nil to leave it out.
     private static func answerBody(_ plan: CallMediaPlan, modes: [Int]?, ip: String, port: Int, id: String, version: Int) -> String {
-        let fmtp = (modes.map { "mode-set=" + $0.map(String.init).joined(separator: ",") + "; " } ?? "")
-            + (plan.octetAligned ? "octet-align=1; " : "") + "mode-change-capability=2; max-red=0"
+        var fmtp = "mode-change-capability=2; max-red=0"
+        if plan.octetAligned { fmtp = "octet-align=1; " + fmtp }
+        if let modes { fmtp = "mode-set=\(modes.map(\.description).joined(separator: ",")); " + fmtp }
         return body(ip: ip, port: port, id: id, version: version, codecPT: plan.payloadType, dtmfPT: plan.dtmfPayloadType, fmtp: fmtp,
                     cryptos: [SDPCrypto(tag: plan.cryptoTag, suite: plan.suite, key: plan.outboundKey)], direction: plan.direction)
     }
