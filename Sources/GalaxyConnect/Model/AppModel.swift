@@ -1108,14 +1108,8 @@ final class AppModel {
         let connection = PhoneConnection(profile: profile, target: try? BluetoothAddress(id))
         connection.hostsPresence = hostsPresence
         connection.logTag = device.kind.rawValue
-        connection.onState = { [weak self] state in
+        connection.onState = { [weak self] link in
             guard let self else { return }
-            let link: Link = switch state {
-            case .searching(let text): .searching(text)
-            case .authenticating: .searching(String(localized: "Verifico l'account…"))
-            case .connected: .connected
-            case .waiting(let reason): .waiting(reason)
-            }
             let wasConnected = self.links[id] == .connected
             self.links[id] = link
             self.markConnected(id, link == .connected)

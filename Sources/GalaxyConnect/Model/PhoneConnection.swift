@@ -7,20 +7,13 @@ import GalaxyCore
 /// phone offers it, commands also flow over an authenticated Wi-Fi link.
 @MainActor
 final class PhoneConnection {
-    enum State: Equatable {
-        case searching(String)
-        case authenticating
-        case connected(peer: String)
-        case waiting(String)
-    }
-
     /// Where a command arrived, so its answer goes back the same way.
     private enum Route {
         case bluetooth
         case wifi(CommandLink)
     }
 
-    var onState: ((State) -> Void)?
+    var onState: ((AppModel.Link) -> Void)?
     var onClip: ((ClipText) -> Void)?
     var onImage: ((Data, String) -> Void)?
     var onHotspot: ((AutoHotspot.Credentials) -> Void)?
@@ -275,7 +268,7 @@ final class PhoneConnection {
             do {
                 let initiator = try Handshake.Initiator(profile: profile, expectedPeer: target)
                 self.initiator = initiator
-                onState?(.authenticating)
+                onState?(.searching(String(localized: "Verifico l'account…")))
                 transport?.send(try initiator.hello().framed)
             } catch {
                 transport?.close(String(describing: error))
@@ -331,7 +324,7 @@ final class PhoneConnection {
             linkWatchdog?.cancel()
             linkWatchdog = nil
             self.session = CommandSession(result: result, revision: profile.revision)
-            onState?(.connected(peer: result.peer.name))
+            onState?(.connected)
             didConnect()
             return
         }
