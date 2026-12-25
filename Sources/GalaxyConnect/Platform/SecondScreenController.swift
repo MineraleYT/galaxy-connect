@@ -250,10 +250,9 @@ final class SecondScreenController {
 
     private static func waitUntilReady(_ link: USBTunnelLink) async -> TunnelStart {
         await withCheckedContinuation { continuation in
-            var done = false
+            let finished = OneShot()
             let finish: (TunnelStart) -> Void = { result in
-                guard !done else { return }
-                done = true
+                guard finished.set() else { return }
                 link.onReady = nil
                 continuation.resume(returning: result)
             }
@@ -310,13 +309,9 @@ final class SecondScreenController {
         let message = MICE.sourceReady(name: name, rtspPort: Self.rtspPort, sourceID: sourceID)
         var closedByPeer = false
         let ok: Bool = await withCheckedContinuation { continuation in
-            var resumed = false
+            let finished = OneShot()
             let finish: @Sendable (Bool) -> Void = { value in
-                DispatchQueue.main.async {
-                    guard !resumed else { return }
-                    resumed = true
-                    continuation.resume(returning: value)
-                }
+                if finished.set() { continuation.resume(returning: value) }
             }
             connection.stateUpdateHandler = { state in
                 switch state {
@@ -1111,11 +1106,14 @@ enum ADBBridge {
             process.arguments = arguments
             process.standardOutput = pipe
             process.standardError = FileHandle.nullDevice
-            let result = RunResult(continuation)
+            let finished = OneShot()
+            let finish: @Sendable (Int32, Data) -> Void = { status, data in
+                if finished.set() { continuation.resume(returning: (status, String(decoding: data, as: UTF8.self))) }
+            }
             let exited = DispatchSemaphore(value: 0)
             process.terminationHandler = { _ in exited.signal() }
             do { try process.run() } catch {
-                result.finish(-1, Data())
+                finish(-1, Data())
                 return
             }
             // Drain stdout while the process runs: reading only after it exits
@@ -1123,32 +1121,16 @@ enum ADBBridge {
             DispatchQueue.global(qos: .userInitiated).async {
                 let data = pipe.fileHandleForReading.readDataToEndOfFile()
                 exited.wait()
-                result.finish(process.terminationStatus, data)
+                finish(process.terminationStatus, data)
             }
             let seconds = Double(timeout.components.seconds)
             DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
                 guard process.isRunning else { return }
                 Log.link.error("Second screen: adb \(arguments.first ?? "", privacy: .public) timed out")
                 process.terminate()
-                result.finish(-1, Data())
+                finish(-1, Data())
             }
         }
-    }
-}
-
-/// Resumes a `run` continuation exactly once.
-private final class RunResult: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<(Int32, String), Never>?
-
-    init(_ continuation: CheckedContinuation<(Int32, String), Never>) { self.continuation = continuation }
-
-    func finish(_ status: Int32, _ data: Data) {
-        lock.lock()
-        let pending = continuation
-        continuation = nil
-        lock.unlock()
-        pending?.resume(returning: (status, String(decoding: data, as: UTF8.self)))
     }
 }
 
