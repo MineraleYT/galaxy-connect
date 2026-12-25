@@ -481,6 +481,17 @@ adb only as a fallback) and starts Second screen like the
 Mac's own switch. Features 7/8 are not declared: the switch changes the device's
 activation on Samsung's server, and this Mac enrolls only while calls are on.
 
+### Camera share and Buds fields the app does not read
+
+- Camera share, streaming commands (type 10): TYPE 1 also names the video in
+  `CONFIGURE_OPTION`, `VC` codec (`H264`) and `VR` resolution (`Q1920p`). The app
+  takes both from the stream's SDP and SPS. TYPE 5 answers a server info request
+  (which the app never sends) with the RTSP `PORT`.
+- Camera share, SDP: the video track is `a=control:trackID=1`, which SETUP hardcodes.
+- Buds: `0x43` with payload `04 03 04 00 00 0C <1 playing, 2 not>` tells them the
+  Mac's playback state. TLV tag `0x0117` in their `0x44`/`0x45` packets: first byte
+  not 0 when they support multipoint.
+
 ### Samsung TVs
 
 **Multi Control (untested).** According to Samsung's support pages, Multi Control

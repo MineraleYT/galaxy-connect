@@ -45,9 +45,6 @@ public struct BudsPacket: Equatable, Sendable {
     public static func autoSwitchVersion(_ version: UInt8) -> BudsPacket {
         BudsPacket(id: 0x43, payload: Data([4, 3, 7, 0, 0, 0x0B, version, 0, 0, 0]))
     }
-    public static func playback(playing: Bool) -> BudsPacket {
-        BudsPacket(id: 0x43, payload: Data([4, 3, 4, 0, 0, 0x0C, playing ? 1 : 2]))
-    }
     public static func output(selected: Bool) -> BudsPacket {
         BudsPacket(id: 0x43, payload: Data([4, 3, 4, 0, 0, 0x0E, selected ? 1 : 0]))
     }
@@ -81,11 +78,6 @@ public struct BudsPacket: Equatable, Sendable {
         guard let raw = tlvs?.first(where: { $0.tag == 0x0502 })?.value.map({ $0 }),
               raw.count >= 18, raw[0] == 0x0B, raw[1] <= 1 else { return nil }
         return (raw[1] == 1, raw[7], raw[2])
-    }
-
-    public var supportsMultipoint: Bool? {
-        guard let first = tlvs?.first(where: { $0.tag == 0x0117 })?.value.first else { return nil }
-        return first != 0
     }
 }
 

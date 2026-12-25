@@ -161,11 +161,6 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
         guard result == kIOReturnSuccess else { throw GalaxyError.rejected(String(localized: "Invio alle Buds non riuscito.")) }
     }
 
-    func disconnect() {
-        setAutoSwitch(nil)
-        fail(GalaxyError.rejected("Disconnesso."))
-    }
-
     private func fail(_ error: Error) {
         let q = querying; querying = nil; q?.resume(throwing: error)
         let o = opening; opening = nil; o?.resume(throwing: error)
