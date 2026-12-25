@@ -298,6 +298,45 @@ import Testing
         #expect(call.state == .ended(.localHangup) && recorder.media.last == .stop)
     }
 
+    /// Hung up here, the BYE still waiting for the ACK, then calls are turned off: the BYE goes out before the
+    /// unregister, and an ACK that arrives during the unregister doesn't send another one.
+    @Test(arguments: [false, true]) func stoppingSendsTheByeThatWaitsForTheAck(ackDuringUnregister: Bool) async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        _ = try call.accept(localIP: "192.0.2.10", port: 50000)
+        call.hangUp()
+        #expect(call.state == .ending)
+        if ackDuringUnregister {
+            let ack = try request("ACK", cseq: 10, toTag: tag, branch: "ack")
+            let answer = server.reply
+            server.reply = { message in
+                (message.method == "REGISTER" && message.header("expires") == "0" ? [ack] : []) + answer(message)
+            }
+        }
+        await registrar.stop()
+        let byes = server.sent.indices.filter { server.sent[$0].method == "BYE" }
+        let unregister = try #require(server.sent.lastIndex { $0.method == "REGISTER" && $0.header("expires") == "0" })
+        #expect(byes.count == 1)
+        #expect(byes.allSatisfy { $0 < unregister })
+        #expect(call.state == .ended(.localHangup))
+        #expect(recorder.media.filter { $0 == .stop }.count == 1)
+    }
+
+    @Test func stoppingDoesNotRepeatAByeAlreadySent() async throws {
+        let (server, registrar, _) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        _ = try call.accept(localIP: "192.0.2.10", port: 50000)
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { call.state == .active }
+        let answer = server.reply
+        server.reply = { $0.method == "BYE" ? [] : answer($0) } // no answer: the call is still ending at the stop
+        call.hangUp()
+        await waitFor { server.sent.contains { $0.method == "BYE" } }
+        #expect(call.state == .ending)
+        await registrar.stop()
+        #expect(server.sent.filter { $0.method == "BYE" }.count == 1)
+    }
+
     @Test func staleCSeqIsRejected() async throws {
         let (server, registrar, _) = try await setUp()
         let (call, tag) = try await ringing(server, registrar)
