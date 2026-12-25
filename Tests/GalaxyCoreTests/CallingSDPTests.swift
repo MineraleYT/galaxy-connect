@@ -128,6 +128,71 @@ import Testing
         }
     }
 
+    // The exact bytes we send: key 0, 1, 2... is `keyA`, whose base64 is spelled out here.
+    static let keyALine = "inline:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwd"
+
+    @Test func offerBytes() {
+        let cryptos = offered + [SDPCrypto(tag: 2, suite: "AES_CM_128_HMAC_SHA1_32", key: keyA)]
+        #expect(SDP.makeOffer(localIP: "192.0.2.10", port: 50000, cryptos: cryptos, id: "42")
+            == "v=0\r\no=- 42 2 IN IP4 192.0.2.10\r\ns=SS VOIP\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\n"
+            + "m=audio 50000 RTP/SAVP 116 120\r\na=rtpmap:116 AMR-WB/16000/1\r\n"
+            + "a=rtpmap:120 telephone-event/16000\r\na=fmtp:120 0-15\r\n"
+            + "a=crypto:1 AES_CM_128_HMAC_SHA1_80 \(Self.keyALine)\r\na=crypto:2 AES_CM_128_HMAC_SHA1_32 \(Self.keyALine)\r\n"
+            + "a=sendrecv\r\na=ptime:20\r\na=maxptime:240\r\n")
+    }
+
+    @Test func answerBytes() throws {
+        let offer = answerSDP(tag: 3, suite: "AES_CM_128_HMAC_SHA1_32", direction: "sendonly")
+        let result = try SDP.answer(offer: offer, localIP: "192.0.2.10", port: 51000, id: "7")
+        let start = "v=0\r\no=- 7 1 IN IP4 192.0.2.10\r\ns=SS VOIP\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\n"
+        let ending = "a=ptime:20\r\na=maxptime:240\r\n"
+        #expect(result.sdp == start + "m=audio 51000 RTP/SAVP 116 120\r\na=rtpmap:116 AMR-WB/16000/1\r\n"
+            + "a=fmtp:116 mode-set=0,1,2; mode-change-capability=2; max-red=0\r\n"
+            + "a=rtpmap:120 telephone-event/16000\r\na=fmtp:120 0-15\r\n"
+            + "a=crypto:3 AES_CM_128_HMAC_SHA1_32 inline:\(result.plan.outboundKey.base64EncodedString())\r\n"
+            + "a=recvonly\r\n" + ending)
+        #expect(result.plan == CallMediaPlan(
+            remoteIP: "198.51.100.7", remotePort: 40000, payloadType: 116, dtmfPayloadType: 120, modeSet: [0, 1, 2],
+            encoderMode: 2, octetAligned: false, suite: "AES_CM_128_HMAC_SHA1_32", tagBytes: 4,
+            outboundKey: result.plan.outboundKey, inboundKey: keyB, direction: "recvonly", cryptoTag: 3))
+
+        // An offer without `mode-set` (nor DTMF) gets an answer without it, though the plan allows every mode.
+        let open = try SDP.answer(offer: offer.replacingOccurrences(of: "mode-set=0,1,2", with: "octet-align=1")
+            .replacingOccurrences(of: "telephone-event/16000", with: "telephone-event/8000"), localIP: "192.0.2.10", port: 51000, id: "7")
+        #expect(open.sdp == start + "m=audio 51000 RTP/SAVP 116\r\na=rtpmap:116 AMR-WB/16000/1\r\n"
+            + "a=fmtp:116 octet-align=1; mode-change-capability=2; max-red=0\r\n"
+            + "a=crypto:3 AES_CM_128_HMAC_SHA1_32 inline:\(open.plan.outboundKey.base64EncodedString())\r\n"
+            + "a=recvonly\r\n" + ending)
+        #expect(open.plan.modeSet == Array(0...8) && open.plan.dtmfPayloadType == nil)
+    }
+
+    /// Unlike the first answer, the answer to an UPDATE spells out the modes even when the offer had no `mode-set`.
+    @Test func updateAnswerBytes() throws {
+        let initial = try SDP.plan(offered: offered, answer: answerSDP())
+        let offer = answerSDP(tag: 5, port: 41000, direction: "recvonly").replacingOccurrences(of: "mode-set=0,1,2; ", with: "")
+        let reply = try SDP.updateAnswer(offer: offer, plan: initial, localIP: "192.0.2.10", port: 51000, version: 3, id: "42")
+        #expect(reply.sdp == "v=0\r\no=- 42 3 IN IP4 192.0.2.10\r\ns=SS VOIP\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\n"
+            + "m=audio 51000 RTP/SAVP 116 120\r\na=rtpmap:116 AMR-WB/16000/1\r\n"
+            + "a=fmtp:116 mode-set=0,1,2,3,4,5,6,7,8; mode-change-capability=2; max-red=0\r\n"
+            + "a=rtpmap:120 telephone-event/16000\r\na=fmtp:120 0-15\r\n"
+            + "a=crypto:5 AES_CM_128_HMAC_SHA1_80 \(Self.keyALine)\r\n"
+            + "a=sendonly\r\na=ptime:20\r\na=maxptime:240\r\n")
+        #expect(reply.plan.cryptoTag == 5 && reply.plan.tagBytes == 10)
+    }
+
+    @Test func reinviteAnswerBytes() throws {
+        let plan = try SDP.plan(offered: offered, answer: answerSDP())
+        let reply = try SDP.reinviteAnswer(offer: answerSDP(direction: "inactive"), plan: plan,
+                                           localIP: "192.0.2.10", port: 50000, version: 4, id: "42")
+        #expect(reply.sdp == "v=0\r\no=- 42 4 IN IP4 192.0.2.10\r\ns=SS VOIP\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\n"
+            + "m=audio 50000 RTP/SAVP 116 120\r\na=rtpmap:116 AMR-WB/16000/1\r\n"
+            + "a=fmtp:116 mode-set=0,1,2; mode-change-capability=2; max-red=0\r\n"
+            + "a=rtpmap:120 telephone-event/16000\r\na=fmtp:120 0-15\r\n"
+            + "a=crypto:1 AES_CM_128_HMAC_SHA1_80 \(Self.keyALine)\r\n"
+            + "a=inactive\r\na=ptime:20\r\na=maxptime:240\r\n")
+        #expect(reply.direction == "inactive")
+    }
+
     @Test func lineEndingsDoNotMatter() throws {
         let crlf = answerSDP()
         for text in [crlf, crlf.replacingOccurrences(of: "\r\n", with: "\n")] {
