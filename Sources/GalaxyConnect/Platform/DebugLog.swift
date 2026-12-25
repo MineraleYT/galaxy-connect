@@ -13,26 +13,6 @@ final class DebugLog {
     nonisolated static let subsystem = "io.github.mineraleyt.galaxyconnect"
     private static let environmentKey = "GALAXY_CONNECT_DEBUG"
 
-    struct Entry: Sendable {
-        let date: Date
-        let level: Level
-        let category: String
-        let message: String
-    }
-
-    enum Level: Sendable {
-        case info, notice, error, fault
-
-        var label: String {
-            switch self {
-            case .info: "INFO"
-            case .notice: "NOTE"
-            case .error: "ERR "
-            case .fault: "FAULT"
-            }
-        }
-    }
-
     private nonisolated let launchDate = Date().addingTimeInterval(-1)
     private var printer: Task<Void, Never>?
 
@@ -50,7 +30,7 @@ final class DebugLog {
     /// Every line since the app was opened that macOS still has. Throws when the log can't be read.
     nonisolated func lines() async throws -> [String] {
         let since = launchDate
-        return try await Task.detached(priority: .userInitiated) { try Self.read(since: since).map(Self.format) }.value
+        return try await Task.detached(priority: .userInitiated) { try Self.read(since: since).map(\.line) }.value
     }
 
     private nonisolated static func printAll(since start: Date) async {
@@ -58,10 +38,9 @@ final class DebugLog {
         /// Lines at exactly `since` were printed last time.
         var printed: Set<String> = []
         while !Task.isCancelled {
-            for entry in (try? read(since: since)) ?? [] {
-                let line = format(entry)
-                if entry.date == since, printed.contains(line) { continue }
-                if entry.date != since { since = entry.date; printed = [] }
+            for (date, line) in (try? read(since: since)) ?? [] {
+                if date == since, printed.contains(line) { continue }
+                if date != since { since = date; printed = [] }
                 printed.insert(line)
                 FileHandle.standardError.write(Data((line + "\n").utf8))
             }
@@ -69,27 +48,26 @@ final class DebugLog {
         }
     }
 
-    private nonisolated static func format(_ entry: Entry) -> String {
-        let time = entry.date.formatted(Date.VerbatimFormatStyle(
+    private nonisolated static func format(_ log: OSLogEntryLog) -> String {
+        let time = log.date.formatted(Date.VerbatimFormatStyle(
             format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits).\(secondFraction: .fractional(3))",
             locale: Locale(identifier: "en_US_POSIX"), timeZone: .current, calendar: Calendar(identifier: .gregorian)))
-        return "\(time) \(entry.level.label) [\(entry.category)] \(entry.message)"
+        let level = switch log.level {
+        case .fault: "FAULT"
+        case .error: "ERR "
+        case .notice: "NOTE"
+        default: "INFO"
+        }
+        return "\(time) \(level) [\(log.category)] \(log.composedMessage)"
     }
 
-    private nonisolated static func read(since: Date) throws -> [Entry] {
+    private nonisolated static func read(since: Date) throws -> [(date: Date, line: String)] {
         let store = try OSLogStore(scope: .currentProcessIdentifier)
         let position = store.position(date: since)
         let predicate = NSPredicate(format: "subsystem == %@", subsystem)
-        var out: [Entry] = []
+        var out: [(date: Date, line: String)] = []
         for case let log as OSLogEntryLog in try store.getEntries(at: position, matching: predicate) where log.date >= since {
-            let level: Level
-            switch log.level {
-            case .fault: level = .fault
-            case .error: level = .error
-            case .notice: level = .notice
-            default: level = .info
-            }
-            out.append(Entry(date: log.date, level: level, category: log.category, message: log.composedMessage))
+            out.append((log.date, format(log)))
         }
         return out
     }
