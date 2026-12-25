@@ -11,7 +11,6 @@ public protocol CallMediaControl: AnyObject {
     func setSendEnabled(_ value: Bool)
     /// Hold or resume: the direction our answer to a re-INVITE gave. Sending and receiving both follow it.
     func setDirection(_ direction: String)
-    func sendDTMF(_ digit: Character)
 }
 
 public enum CallMedia {

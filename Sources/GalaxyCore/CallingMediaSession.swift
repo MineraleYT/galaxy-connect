@@ -144,23 +144,6 @@ public final class CallMediaSession: @unchecked Sendable {
         if socket.send(protected, to: remoteIP, port: remotePort) { stats.sent += 1 }
     }
 
-    /// RFC 4733 telephone-event: three updates plus three end packets, timestamp fixed at the event start.
-    public func sendDTMF(_ digit: Character) {
-        let alphabet = Array("0123456789*#ABCD")
-        guard let pt = plan.dtmfPayloadType, let event = alphabet.firstIndex(of: digit) else { return }
-        queue.async {
-            let start = self.timestamp
-            for step in 1...6 {
-                let end = step > 3
-                let duration = UInt16(min(step, 3) * 320)
-                let payload = Data([UInt8(event), (end ? 0x80 : 0) | 10, UInt8(duration >> 8), UInt8(duration & 0xFF)])
-                self.transmit(RTPPacket(payloadType: UInt8(pt), marker: step == 1, sequence: self.sequence,
-                                        timestamp: start, ssrc: self.ssrc, payload: payload))
-                self.sequence &+= 1
-            }
-        }
-    }
-
     func receive(_ data: Data, from ip: String, port: UInt16) {
         queue.async { [self] in
             guard let clear = try? srtp.unprotect(data), let packet = try? RTPPacket(packet: clear) else {
