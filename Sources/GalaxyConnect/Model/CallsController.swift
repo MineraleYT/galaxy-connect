@@ -13,7 +13,6 @@ final class CallsController {
     enum Phase: Equatable {
         case idle
         case running
-        case succeeded
         case failed(String)
     }
 
@@ -156,11 +155,6 @@ final class CallsController {
     /// Turns calls off for good: the user did, signed out or reset the preferences. Hangs up and cleans up.
     func cancel() {
         setWanted(false)
-        guard !isDemo else {
-            isOn = false
-            readySince = nil
-            return
-        }
         isOn = false
         readySince = nil
         if isRunning { task?.cancel() } else { phase = .idle }
@@ -276,7 +270,7 @@ final class CallsController {
                 Log.calls.error("Registration failed: \(LoggableError.describe(failure), privacy: .public)")
                 phase = .failed(String(describing: failure))
             } else {
-                phase = .succeeded
+                phase = .idle
             }
         }
     }
