@@ -1881,12 +1881,12 @@
         }
       }
     },
-    "Ecco fatto. Premi Fine per iniziare a usare Galaxy Connect." : {
+    "Ecco fatto. Premi Continua per andare avanti." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "That's it. Click Done to start using Galaxy Connect."
+            "value" : "That's it. Click Continue to move on."
           }
         }
       }

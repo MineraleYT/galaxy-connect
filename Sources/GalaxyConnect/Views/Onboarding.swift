@@ -482,7 +482,7 @@ private struct DemoHub: View {
         if let message { return message }
         if !connectedOnce { return String(localized: "Trascina un dispositivo sul cerchio per connetterlo.") }
         if !disconnectedOnce { return String(localized: "Ora trascinalo fuori dal cerchio per scollegarlo.") }
-        return String(localized: "Ecco fatto. Premi Fine per iniziare a usare Galaxy Connect.")
+        return String(localized: "Ecco fatto. Premi Continua per andare avanti.")
     }
 
     @ViewBuilder private func dockedDevice(_ device: Device) -> some View {
