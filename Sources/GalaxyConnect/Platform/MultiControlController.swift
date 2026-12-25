@@ -239,18 +239,7 @@ final class MultiControlController {
         connection != nil && connection === self.connection
     }
 
-    /// Ends the session on an error: input capture and the edge go away and the
-    /// connection is closed, so the Mac never keeps a hidden, frozen pointer.
-    private func fail(_ reason: String) {
-        stopCapture()
-        removeEdgeMonitor()
-        endMedia()
-        connection?.onClose = nil
-        connection?.close()
-        connection = nil
-        session = nil
-        state = .failed(reason)
-    }
+    private func fail(_ reason: String) { endSession(.failed(reason)) }
 
     private func endMedia() {
         pendingMedia = []
@@ -267,15 +256,21 @@ final class MultiControlController {
         // The phone ignores keys once it has given the focus back.
         releaseHeld()
         releaseFocus()
-        endMedia()
+        endSession(.off)
+    }
+
+    /// Input capture and the edge go away and the connection is closed, so the
+    /// Mac never keeps a hidden, frozen pointer. `end` is set last.
+    private func endSession(_ end: State) {
         stopCapture()
         removeEdgeMonitor()
+        endMedia()
         // Closing on purpose is not a failure (close() reports through onClose).
         connection?.onClose = nil
         connection?.close()
         connection = nil
         session = nil
-        state = .off
+        state = end
     }
 
     private func perform(_ outputs: [MultiControlSession.Output]) {
