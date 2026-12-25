@@ -293,27 +293,8 @@ enum SMBMount {
     static var preferences: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/nsmb.conf") }
     static let journalKey = "storage.nsmbJournal"
 
-    enum Compatibility: CaseIterable {
-        case smb2
-        case smb3
-        case automatic
-
-        var protocolMap: String? {
-            switch self {
-            case .smb2: "2"
-            case .smb3: "4"
-            case .automatic: nil
-            }
-        }
-
-        var name: String {
-            switch self {
-            case .smb2: "SMB 2"
-            case .smb3: "SMB 3"
-            case .automatic: "automatico"
-            }
-        }
-    }
+    /// In the order to try them; a nil `protocol_vers_map` leaves the choice to macOS.
+    private static let dialects: [(name: String, protocolMap: String?)] = [("SMB 2", "2"), ("SMB 3", "4"), ("automatico", nil)]
 
     struct Failure: Error, CustomStringConvertible {
         let code: Int32
@@ -333,13 +314,13 @@ enum SMBMount {
 
     static func mount(ip: String, share: String, user: String, password: String) throws -> URL {
         var last: Failure?
-        for compatibility in Compatibility.allCases {
+        for dialect in dialects {
             do {
-                Log.storage.info("Storage mount: provo \(compatibility.name, privacy: .public)")
-                return try mount(ip: ip, share: share, user: user, password: password, compatibility: compatibility)
+                Log.storage.info("Storage mount: provo \(dialect.name, privacy: .public)")
+                return try mount(ip: ip, share: share, user: user, password: password, protocolMap: dialect.protocolMap)
             } catch let failure as Failure {
                 last = failure
-                Log.storage.error("Storage mount: \(compatibility.name, privacy: .public) fallito (\(failure.code, privacy: .public))")
+                Log.storage.error("Storage mount: \(dialect.name, privacy: .public) fallito (\(failure.code, privacy: .public))")
                 guard failure.worthAnotherProtocol else { throw failure }
             }
         }
@@ -347,9 +328,9 @@ enum SMBMount {
     }
 
     private static func mount(ip: String, share: String, user: String, password: String,
-                              compatibility: Compatibility) throws -> URL {
-        let lease = try Lease(host: ip, protocolMap: compatibility.protocolMap)
-        defer { lease.restore() }
+                              protocolMap: String?) throws -> URL {
+        let configured = try configure(host: ip, protocolMap: protocolMap)
+        defer { if configured { recover() } }
         var components = URLComponents()
         components.scheme = "smb"
         components.host = ip
@@ -363,51 +344,41 @@ enum SMBMount {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
+    /// Adds the host's block to nsmb.conf, saving first what `recover` needs to take it out again.
+    /// Returns false when the file was left alone: automatic, or the user already configured this host.
+    static func configure(host: String, protocolMap: String?,
+                          file: URL = preferences, defaults: UserDefaults = .standard) throws -> Bool {
+        recover(file: file, defaults: defaults)
+        let original = try? Data(contentsOf: file)
+        let text = original.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        let alreadyConfigured = text.components(separatedBy: .newlines)
+            .contains { $0.trimmingCharacters(in: .whitespaces) == "[\(host)]" }
+        guard let protocolMap, !alreadyConfigured else { return false }
+        let block = "\n# BEGIN Galaxy Connect\n[\(host)]\nprotocol_vers_map=\(protocolMap)\n# END Galaxy Connect\n"
+        var journal: [String: Any] = ["block": block]
+        if let original { journal["original"] = original }
+        defaults.set(journal, forKey: journalKey)
+        try (text + block).write(to: file, atomically: true, encoding: .utf8)
+        return true
+    }
+
     /// Restores nsmb.conf if a previous run was interrupted mid-mount.
-    static func recover() {
-        guard let saved = UserDefaults.standard.dictionary(forKey: journalKey),
+    static func recover(file: URL = preferences, defaults: UserDefaults = .standard) {
+        guard let saved = defaults.dictionary(forKey: journalKey),
               let block = saved["block"] as? String else { return }
         let original = saved["original"] as? Data
-        if let current = try? String(contentsOf: preferences, encoding: .utf8), current.contains(block) {
+        if let current = try? String(contentsOf: file, encoding: .utf8), current.contains(block) {
             if let original {
-                try? original.write(to: preferences, options: .atomic)
+                try? original.write(to: file, options: .atomic)
             } else {
                 let rest = current.replacingOccurrences(of: block, with: "")
                 if rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    try? FileManager.default.removeItem(at: preferences)
+                    try? FileManager.default.removeItem(at: file)
                 } else {
-                    try? rest.write(to: preferences, atomically: true, encoding: .utf8)
+                    try? rest.write(to: file, atomically: true, encoding: .utf8)
                 }
             }
         }
-        UserDefaults.standard.removeObject(forKey: journalKey)
-    }
-
-    struct Lease {
-        let block: String
-        let original: Data?
-
-        init(host: String, protocolMap: String?) throws {
-            SMBMount.recover()
-            original = try? Data(contentsOf: SMBMount.preferences)
-            let alreadyConfigured = original.flatMap { String(data: $0, encoding: .utf8) }
-                .map { $0.components(separatedBy: .newlines).contains(where: { $0.trimmingCharacters(in: .whitespaces) == "[\(host)]" }) }
-                ?? false
-            guard let protocolMap, !alreadyConfigured else {
-                block = ""   // automatic, or the user already configured this host
-                return
-            }
-            block = "\n# BEGIN Galaxy Connect\n[\(host)]\nprotocol_vers_map=\(protocolMap)\n# END Galaxy Connect\n"
-            var journal: [String: Any] = ["block": block]
-            if let original { journal["original"] = original }
-            UserDefaults.standard.set(journal, forKey: SMBMount.journalKey)
-            let text = (original.flatMap { String(data: $0, encoding: .utf8) } ?? "") + block
-            try text.write(to: SMBMount.preferences, atomically: true, encoding: .utf8)
-        }
-
-        func restore() {
-            guard !block.isEmpty else { return }
-            SMBMount.recover()
-        }
+        defaults.removeObject(forKey: journalKey)
     }
 }
