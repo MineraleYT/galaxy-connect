@@ -190,6 +190,8 @@ final class StorageShareController {
                         self.session = current
                         self.perform(outputs)
                     } catch {
+                        Log.link.error("Files: \(LoggableError.describe(error), privacy: .public)")
+                        if case .mounted = self.state { return }
                         self.state = .failed(String(describing: error))
                     }
                 }
@@ -261,12 +263,14 @@ final class StorageShareController {
 
     private func send(_ text: String) { connection?.send(Data(text.utf8)) }
 
-    private func perform(_ outputs: [StorageShareSession.Output]) {
+    func perform(_ outputs: [StorageShareSession.Output]) {
         for output in outputs {
             switch output {
             case .send(let text):
                 send(text)
             case .status(let text):
+                // The phone can still report on its server while the volume is mounted, as after a refused eject.
+                if case .mounted = state { break }
                 state = .connecting(text)
             case .retryStatusLater:
                 Task { [weak self] in

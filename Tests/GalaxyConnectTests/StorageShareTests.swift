@@ -32,6 +32,18 @@ import Testing
         #expect(mount.unmounts == 3)
     }
 
+    /// The phone asks to unmount, then says its server is stopping: the volume is still there.
+    @Test func phoneAsksToUnmountABusyVolume() {
+        let mount = Volume(EBUSY)
+        let storage = controller(mount)
+        storage.perform([.unmountRequested])
+        storage.perform([.status("Aspetto…")])
+        #expect(storage.state == .mounted(volume, busy: true))
+        mount.code = 0
+        storage.perform([.unmountRequested])
+        #expect(storage.state == .idle)
+    }
+
     @Test func endAfterABusyEjectStillUnmounts() {
         let mount = Volume(EBUSY)
         let storage = controller(mount)
