@@ -22,10 +22,8 @@ final class FeatureConnection {
     private let inbound: Bool
     private var connector: FeatureProtocol.Handshake?
     private var acceptor: FeatureProtocol.AcceptorHandshake?
-    private var key: Data?
     private var channel: FeatureProtocol.Channel?
     private var pending: [Data] = []
-    private var closed = false
 
     /// Outbound: we connect to the endpoint the phone returned.
     init(ip: String, port: UInt16, keys: [Data]) {
@@ -43,14 +41,13 @@ final class FeatureConnection {
 
     func start() {
         socket.onFrame = { [weak self] frame in MainActor.assumeIsolated { self?.handle(frame) } }
-        socket.onClose = { [weak self] reason in MainActor.assumeIsolated { self?.finish(reason) } }
+        socket.onClose = { [weak self] reason in MainActor.assumeIsolated { self?.onClose?(reason) } }
         socket.start { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.inbound, let first = self.keys.first else { return }
                 // As acceptor we speak first, with the most likely key.
                 let acceptor = FeatureProtocol.AcceptorHandshake(appKey: first)
                 self.acceptor = acceptor
-                self.key = first
                 if let hello = try? acceptor.hello() { self.socket.send(hello.encoded) }
             }
         }
@@ -83,24 +80,18 @@ final class FeatureConnection {
                     let handshake = FeatureProtocol.Handshake(appKey: candidate)
                     if let ack = try? handshake.answer(packet) {
                         connector = handshake
-                        key = candidate
                         Log.link.info("Feature hello decrypted with key #\(self.keys.firstIndex(of: candidate) ?? -1, privacy: .public)")
                         socket.send(ack.encoded)
                         return
                     }
                 }
                 throw GalaxyError.rejected(String(localized: "Nessuna chiave valida per la funzione."))
-            } else if packet.handler == 5, var connector, let key {
-                try connector.finish(packet)
-                self.connector = connector
-                guard let iv = connector.iv else { throw GalaxyError.rejected(String(localized: "Handshake incompleto.")) }
-                ready(key: key, iv: iv)
-            } else if packet.handler == 4, var acceptor, let key {
-                let fin = try acceptor.finish(packet)
-                self.acceptor = acceptor
+            } else if packet.handler == 5, let connector {
+                ready(try connector.finish(packet))
+            } else if packet.handler == 4, let acceptor {
+                let (fin, channel) = try acceptor.finish(packet)
                 socket.send(fin.encoded)
-                guard let iv = acceptor.iv else { throw GalaxyError.rejected(String(localized: "Handshake incompleto.")) }
-                ready(key: key, iv: iv)
+                ready(channel)
             }
         } catch {
             Log.link.error("Feature channel: \(LoggableError.describe(error), privacy: .public)")
@@ -108,8 +99,8 @@ final class FeatureConnection {
         }
     }
 
-    private func ready(key: Data, iv: Data) {
-        channel = FeatureProtocol.Channel(key: key, iv: iv)
+    private func ready(_ channel: FeatureProtocol.Channel) {
+        self.channel = channel
         socket.authenticated()
         Log.link.info("Feature channel authenticated (\(self.inbound ? "inbound" : "outbound", privacy: .public))")
         onReady?()
@@ -120,12 +111,6 @@ final class FeatureConnection {
         let items = pending
         pending = []
         items.forEach(onData)
-    }
-
-    private func finish(_ reason: String) {
-        guard !closed else { return }
-        closed = true
-        onClose?(reason)
     }
 }
 
