@@ -58,11 +58,10 @@ struct MenuBarMenu: View {
             }
 
             MenuSeparator()
-            OpenMainWindowButton(page: .general, title: "Impostazioni…")
+            OpenMainWindowButton(page: .general)
                 .buttonStyle(MenuRowButtonStyle(symbol: "gearshape", shortcut: "⌘,"))
-            MenuRow(title: "Esci da Galaxy Connect", symbol: "power", shortcut: "⌘Q") {
-                NSApp.terminate(nil)
-            }
+            Button("Esci da Galaxy Connect") { NSApp.terminate(nil) }
+                .buttonStyle(MenuRowButtonStyle(symbol: "power", shortcut: "⌘Q"))
         }
         .padding(4)
         .frame(width: 300)
@@ -83,23 +82,6 @@ private extension View {
 private struct MenuSeparator: View {
     var body: some View {
         Rectangle().fill(Theme.border).frame(height: 1).padding(.vertical, 4).padding(.horizontal, -4)
-    }
-}
-
-private struct MenuRow: View {
-    let title: LocalizedStringKey
-    let symbol: String
-    var shortcut: String?
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack {
-                Text(title)
-                Spacer(minLength: 8)
-            }
-        }
-        .buttonStyle(MenuRowButtonStyle(symbol: symbol, shortcut: shortcut))
     }
 }
 
