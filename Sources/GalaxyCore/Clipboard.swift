@@ -204,13 +204,7 @@ public struct ClipboardEngine: Sendable {
         }
         lastRemoteText = nil
         let (kind, compressed) = try Self.metadata(text: text, html: html, source: local, millis: Int64(now.timeIntervalSince1970 * 1000))
-        localSequence = localSequence >= 254 ? 1 : localSequence + 1
-        localClip = (localSequence, kind, compressed)
-        // Up to 32 MB that nothing will ask for again.
-        localImage = nil
-        publishedAt = now
-        pendingRemote = []
-        return [.send(.clipboard, Command(id: ClipCommand.announce, kind: .event))]
+        return publish(kind: kind, compressed, now: now)
     }
 
     /// The clip to serve. Browsers copy far more HTML than text: when the two together are over
@@ -232,14 +226,22 @@ public struct ClipboardEngine: Sendable {
             throw GalaxyError.rejected("Immagine non supportata.")
         }
         lastRemoteText = nil
-        localSequence = localSequence >= 254 ? 1 : localSequence + 1
         let uri = "galaxy-clipboard://" + UUID().uuidString + "/" + fileName
         let clip = ClipText(file: .init(originalUri: uri, fileName: fileName, fileLength: image.count, needUriList: false),
                             source: local, millis: Int64(now.timeIntervalSince1970 * 1000))
         // Kind 4 (image), like phone-to-phone: the phone fetches it eagerly with GET_CLIP.
-        localClip = (localSequence, 4, try Gzip.compress(JSONEncoder().encode(clip)))
-        localImage = (localSequence, image, fileName)
+        let compressed = try Gzip.compress(JSONEncoder().encode(clip))
+        // Only here: after a text copy the phone may still fetch the image it asked for.
         pendingUpload = nil
+        return publish(kind: 4, compressed, image: (image, fileName), now: now)
+    }
+
+    /// Makes this the clip to serve, under the next sequence, and returns its announcement.
+    private mutating func publish(kind: UInt8, _ compressed: Data, image: (data: Data, name: String)? = nil, now: Date) -> [Output] {
+        localSequence = localSequence >= 254 ? 1 : localSequence + 1
+        localClip = (localSequence, kind, compressed)
+        // Nil for text: the old image is up to 32 MB that nothing will ask for again.
+        localImage = image.map { (localSequence, $0.data, $0.name) }
         publishedAt = now
         pendingRemote = []
         return [.send(.clipboard, Command(id: ClipCommand.announce, kind: .event))]
@@ -277,21 +279,25 @@ public struct ClipboardEngine: Sendable {
     }
 
     public mutating func handle(handler: UInt64, command: Command, context: Data, now: Date = Date()) throws -> [Output] {
+        // First, whatever the command: one we don't know can announce a copy too.
         var out = try observe(context, fromAdvertisement: false, now: now)
+        guard let handler = CommandPacket.Handler(rawValue: handler), let kind = Command.Kind(rawValue: command.kind) else { return out }
+        func respond(_ payload: Data = Data()) {
+            out.append(.send(handler, Command(id: command.id, kind: .response, payload: payload)))
+        }
 
-        switch (handler, command.id, command.kind) {
-        case (CommandPacket.Handler.communication.rawValue, Communication.ping6, Command.Kind.request.rawValue),
-             (CommandPacket.Handler.communication.rawValue, Communication.ping9, Command.Kind.request.rawValue):
-            out.append(.send(.communication, Command(id: command.id, kind: .response)))
+        switch (handler, command.id, kind) {
+        case (.communication, Communication.ping6, .request), (.communication, Communication.ping9, .request):
+            respond()
 
-        case (CommandPacket.Handler.communication.rawValue, Communication.tcpOffer, Command.Kind.request.rawValue):
+        case (.communication, Communication.tcpOffer, .request):
             if let offer = WifiOffer.parse(command.payload) {
                 out.append(.handoverOffer(channel: offer.channel, endpoints: offer.endpoints))
             } else {
-                out.append(.send(.communication, Command(id: command.id, kind: .response, payload: WifiOffer.reply(channel: nil, accepted: false))))
+                respond(WifiOffer.reply(channel: nil, accepted: false))
             }
 
-        case (CommandPacket.Handler.communication.rawValue, Communication.dataChannel, Command.Kind.request.rawValue):
+        case (.communication, Communication.dataChannel, .request):
             // The phone asks us to connect to it for a transfer it wants (our image upload).
             let object = (try? JSONSerialization.jsonObject(with: command.payload)) as? [String: Any]
             let offer = WifiOffer.parse(command.payload)
@@ -299,11 +305,10 @@ public struct ClipboardEngine: Sendable {
                 pendingUpload = nil
                 out.append(.uploadChannel(channel: channel, endpoints: offer.endpoints, sequence: upload.sequence, data: upload.data))
             } else {
-                out.append(.send(.communication, Command(id: command.id, kind: .response,
-                                                         payload: WifiOffer.reply(channel: offer?.channel, accepted: false))))
+                respond(WifiOffer.reply(channel: offer?.channel, accepted: false))
             }
 
-        case (CommandPacket.Handler.clipboard.rawValue, ClipCommand.openChannel, Command.Kind.request.rawValue):
+        case (.clipboard, ClipCommand.openChannel, .request):
             guard let sequence = command.payload.first else { break }
             if localImage?.sequence == sequence {
                 out.append(.prepareImageSession(sequence: sequence))
@@ -311,17 +316,15 @@ public struct ClipboardEngine: Sendable {
                 out += imageSession(sequence: sequence, ready: false)
             }
 
-        case (CommandPacket.Handler.clipboard.rawValue, ClipCommand.metadata, Command.Kind.request.rawValue):
+        case (.clipboard, ClipCommand.metadata, .request):
             guard let sequence = command.payload.first else { break }
             if let clip = localClip, clip.sequence == sequence, clip.compressed.count < Self.inlineLimit {
-                out.append(.send(.clipboard, Command(id: ClipCommand.metadata, kind: .response,
-                                                     payload: Data([sequence, ClipCommand.Result.inline]) + clip.compressed)))
+                respond(Data([sequence, ClipCommand.Result.inline]) + clip.compressed)
             } else {
-                out.append(.send(.clipboard, Command(id: ClipCommand.metadata, kind: .response,
-                                                     payload: Data([sequence, ClipCommand.Result.unavailable]))))
+                respond(Data([sequence, ClipCommand.Result.unavailable]))
             }
 
-        case (CommandPacket.Handler.clipboard.rawValue, ClipCommand.metadata, Command.Kind.response.rawValue):
+        case (.clipboard, ClipCommand.metadata, .response):
             let payload = [UInt8](command.payload)
             guard payload.count >= 2, pendingRemote.contains(payload[0]) else { break }
             pendingRemote.remove(payload[0])
@@ -333,10 +336,10 @@ public struct ClipboardEngine: Sendable {
             default: break
             }
 
-        case (CommandPacket.Handler.clipboard.rawValue, ClipCommand.metadataPush, Command.Kind.event.rawValue):
+        case (.clipboard, ClipCommand.metadataPush, .event):
             out += try receive(command.payload)
 
-        case (CommandPacket.Handler.clipboard.rawValue, ClipCommand.openChannel, Command.Kind.response.rawValue):
+        case (.clipboard, ClipCommand.openChannel, .response):
             // 10 = the phone prepared its clipboard session; anything else is a refusal.
             guard let sequence = waitingImage else { break }
             waitingImage = nil
@@ -346,27 +349,25 @@ public struct ClipboardEngine: Sendable {
                 out.append(.unsupported(kind: 4))
             }
 
-        case (CommandPacket.Handler.communication.rawValue, Communication.dataChannel, Command.Kind.response.rawValue):
+        case (.communication, Communication.dataChannel, .response):
             let object = (try? JSONSerialization.jsonObject(with: command.payload)) as? [String: Any]
             let code = object?["RC"] as? Int ?? -1
             if code != 1 { out.append(.channelRefused(code: code)) }
 
-        case (CommandPacket.Handler.clipboard.rawValue, ClipCommand.getClip, Command.Kind.request.rawValue):
+        case (.clipboard, ClipCommand.getClip, .request):
             // GET_CLIP: the keyboard archive inline below 20 KiB, otherwise its
             // length now and the bytes over a data channel the phone opens.
             guard let sequence = command.payload.first else { break }
             guard let image = localImage, image.sequence == sequence else {
-                out.append(.send(.clipboard, Command(id: ClipCommand.getClip, kind: .response,
-                                                     payload: Data([sequence, ClipCommand.Result.noClip, localSequence]))))
+                respond(Data([sequence, ClipCommand.Result.noClip, localSequence]))
                 break
             }
             let archive = KeyboardClip.archive(image: image.data, fileName: image.name, date: now)
             if archive.count < Self.inlineLimit {
-                out.append(.send(.clipboard, Command(id: ClipCommand.getClip, kind: .response, payload: Data([sequence, 1]) + archive)))
+                respond(Data([sequence, 1]) + archive)
             } else {
                 pendingUpload = (sequence, archive)
-                out.append(.send(.clipboard, Command(id: ClipCommand.getClip, kind: .response,
-                                                     payload: Data([sequence, ClipCommand.Result.viaDataChannel]) + ClipboardData.length(archive.count))))
+                respond(Data([sequence, ClipCommand.Result.viaDataChannel]) + ClipboardData.length(archive.count))
             }
 
         default:
