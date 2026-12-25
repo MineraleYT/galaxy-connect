@@ -379,12 +379,31 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         await registrar.stop()
     }
 
-    @Test func invitesReachTheControllerAndOptionsAreAnswered() async throws {
+    /// A NOTIFY without an `Event` header gets a bare 200, To-tag or not, and counts for no subscription.
+    @Test(arguments: ["", ";tag=t"]) func notifyWithoutEventIsOnlyAcknowledged(toTag: String) async throws {
+        let server = Self.friendlyServer()
+        let registrar = registrar(server)
+        let notified = Notified()
+        registrar.onNotify = { notified.record($0) }
+        try await registrar.connectAndRegister()
+        server.inject(try SIPMessage.encode("NOTIFY sip:gruu@samsungims.com SIP/2.0", headers: [
+            ("Via", "SIP/2.0/TLS pcscf.example.invalid;branch=z9hG4bKne"), ("From", "<sip:server@samsungims.com>;tag=s"),
+            ("To", "<sip:LINE1@samsungims.com>" + toTag), ("Call-ID", "no-event"), ("CSeq", "1 NOTIFY"),
+            ("Subscription-State", "terminated"),
+        ]))
+        await waitFor { server.sent.contains { $0.status != nil && $0.cseq?.method == "NOTIFY" } }
+        let answers = server.sent.filter { $0.status != nil && $0.cseq?.method == "NOTIFY" }
+        #expect(answers.map(\.status) == [200])
+        #expect(answers.first?.header("to") == "<sip:LINE1@samsungims.com>" + toTag)
+        #expect(registrar.requestCounts["NOTIFY"] == 1)
+        #expect(registrar.notifyCounts.isEmpty && notified.events.isEmpty)
+        await registrar.stop()
+    }
+
+    @Test func optionsAndOtherRequestsAreAnswered() async throws {
         let server = Self.friendlyServer()
         let registrar = registrar(server)
         try await registrar.connectAndRegister()
-        let seen = Notified()
-        registrar.onRequest = { seen.record($0.method ?? "?") }
         func request(_ method: String, id: String) throws -> Data {
             try SIPMessage.encode("\(method) sip:gruu@samsungims.com SIP/2.0", headers: [
                 ("Via", "SIP/2.0/TLS pcscf.example.invalid;branch=z9hG4bK\(id)"), ("From", "<sip:caller@samsungims.com>;tag=c"),
@@ -392,9 +411,9 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
             ])
         }
         server.inject(try request("OPTIONS", id: "o"))
-        server.inject(try request("INVITE", id: "i"))
-        await waitFor { seen.events == ["INVITE"] && server.sent.contains { $0.status == 200 && $0.cseq?.method == "OPTIONS" } }
-        #expect(seen.events == ["INVITE"])
+        server.inject(try request("MESSAGE", id: "m"))
+        await waitFor { ["OPTIONS", "MESSAGE"].allSatisfy { m in server.sent.contains { $0.status != nil && $0.cseq?.method == m } } }
+        #expect(server.sent.filter { $0.status != nil && $0.cseq?.method == "MESSAGE" }.map(\.status) == [200])
         #expect(server.sent.contains { $0.status == 200 && $0.cseq?.method == "OPTIONS" && $0.header("allow") != nil })
         await registrar.stop()
     }

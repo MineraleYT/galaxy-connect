@@ -98,13 +98,7 @@ import Foundation
         case "CANCEL", "BYE":
             reply(message, 481, "Call/Transaction Does Not Exist")
         default:
-            if let onRequest {
-                onRequest(message)
-            } else if method != "INVITE" {
-                reply(message, 200, "OK")
-            } else {
-                reply(message, 486, "Busy Here", toTag: SIPBuild.token(8))
-            }
+            onRequest?(message)
         }
     }
 
