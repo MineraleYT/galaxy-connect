@@ -128,16 +128,12 @@ extension SamsungAccount {
     /// Samsung Phone's OAuth client. It rejects the `offline.access` scope our own client asks for.
     static let phoneClient = "8f9l37bswj"
 
-    /// Forgets the cached Phone token so the next call mints a new one.
-    public func invalidateCallingToken() { phoneToken = nil }
-
     /// Talks to Samsung's account, entitlement and device-configuration services (read only).
-    public func callingContext(status: Status = { _ in }, forceRefresh: Bool = false) async throws -> CallingAccountContext {
+    public func callingContext(status: Status = { _ in }) async throws -> CallingAccountContext {
         guard let account = try store.load() else { throw GalaxyError.rejected("Accedi con Samsung.") }
         guard let user = account.userID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
             throw GalaxyError.malformed("Account Samsung non valido per le chiamate.")
         }
-        if forceRefresh { phoneToken = nil }
         if let cached = phoneToken,
            cached.user == account.userID, cached.device == account.deviceID, cached.expires > now().addingTimeInterval(120) {
             do {
@@ -212,9 +208,10 @@ extension SamsungAccount {
         return headers
     }
 
-    /// Enrolls this Mac's own `pc_` device for calls only. See `enrollDevice`.
-    public func acquireCallingLease(journal: CallingJournal, status: Status = { _ in }) async throws -> CallingAccountContext {
-        try await enrollDevice(for: [.calls], journal: journal, replacingLeftover: true, status: status)
+    /// The device id the journal records. Nil without an entry, or with one that can't be read.
+    private func recordedDevice(_ journal: CallingJournal) throws -> String? {
+        guard let data = try journal.load() else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["device"] as? String
     }
 
     /// Enrolls this Mac's own `pc_` device for `services`, or updates the enrolled one (PUT) to exactly those.
@@ -225,63 +222,65 @@ extension SamsungAccount {
     public func enrollDevice(for services: Set<CMCService>, journal: CallingJournal, replacingLeftover: Bool,
                              onlyFor user: String? = nil, status: Status = { _ in }) async throws -> CallingAccountContext {
         precondition(!services.isEmpty, "release the lease instead")
-        return try await enroll(services, journal: journal, replacingLeftover: replacingLeftover, user: user, status: status,
-                                forceRefresh: false)
+        func currentContext() async throws -> CallingAccountContext {
+            let context = try await callingContext(status: status)
+            guard user == nil || user == context.userID else { throw GalaxyError.rejected("L'account Samsung è cambiato.") }
+            return context
+        }
+        // Outside the `do`: `callingContext` replaces a refused cached token itself, and a new one is not tried again.
+        let context = try await currentContext()
+        do {
+            return try await enroll(services, in: context, journal: journal, replacingLeftover: replacingLeftover, status: status)
+        } catch let error as SamsungHTTPError where CallingTokenPolicy.shouldRetryWithNewToken(status: error.status) {
+            phoneToken = nil
+            return try await enroll(services, in: currentContext(), journal: journal, replacingLeftover: replacingLeftover, status: status)
+        }
     }
 
-    private func enroll(_ services: Set<CMCService>, journal: CallingJournal, replacingLeftover: Bool, user: String?, status: Status,
-                        forceRefresh: Bool) async throws -> CallingAccountContext {
-        let context = try await callingContext(status: status, forceRefresh: forceRefresh)
-        guard user == nil || user == context.userID else { throw GalaxyError.rejected("L'account Samsung è cambiato.") }
-        do {
-            var present = context.isEnrolled
-            if replacingLeftover, let data = try journal.load(),
-               let entry = try? JSONSerialization.jsonObject(with: data) as? [String: Any], entry["device"] as? String == context.deviceID {
-                status("Rimuovo una registrazione rimasta da un'esecuzione precedente…")
-                do { _ = try await json(context.ownDeviceURL, headers: removeHeaders(context), method: "DELETE") }
-                catch let error as SamsungHTTPError where error.status == 404 {}
-                try journal.delete()
-                present = false
-            }
-            let body = context.enrollment(deviceName: deviceName, services: services)
-            // Recorded before asking: if the app dies, or the answer is lost, the device may be there all the same.
-            let recorded = try journal.load() != nil
-            try journal.save(try journalEntry(context))
-            if present {
-                status("Aggiorno la registrazione di questo Mac…")
-                do {
-                    let updated = try await json(context.ownDeviceURL, body: body, headers: removeHeaders(context), method: "PUT")
-                    guard updated.isEmpty || (updated["response"] as? [String: Any])?["result"] as? Bool == true else {
-                        throw GalaxyError.rejected("Samsung non ha accettato l'aggiornamento della registrazione di questo Mac.")
-                    }
-                } catch let error as SamsungHTTPError where error.status == 404 {
-                    present = false // removed meanwhile (from the phone, or by another copy of the app)
-                }
-            }
-            if !present {
-                status("Registro questo Mac su Samsung…")
-                do {
-                    let added = try await json(context.devicesURL, body: body, headers: context.headers)
-                    guard (added["response"] as? [String: Any])?["result"] as? Bool == true else {
-                        throw GalaxyError.rejected("Samsung non ha accettato la registrazione di questo Mac.")
-                    }
-                } catch {
-                    // Samsung said no: there is nothing to remove. A 5xx or no answer leaves that open.
-                    let refused = switch error {
-                    case GalaxyError.rejected: true
-                    case let error as SamsungHTTPError: (400..<500).contains(error.status)
-                    default: false
-                    }
-                    if refused, !recorded { try journal.delete() }
-                    throw error
-                }
-            }
-            return context
-        } catch let error as SamsungHTTPError where !forceRefresh && CallingTokenPolicy.shouldRetryWithNewToken(status: error.status) {
-            phoneToken = nil
-            return try await enroll(services, journal: journal, replacingLeftover: replacingLeftover, user: user, status: status,
-                                    forceRefresh: true)
+    private func enroll(_ services: Set<CMCService>, in context: CallingAccountContext, journal: CallingJournal,
+                        replacingLeftover: Bool, status: Status) async throws -> CallingAccountContext {
+        var present = context.isEnrolled
+        if replacingLeftover, try recordedDevice(journal) == context.deviceID {
+            status("Rimuovo una registrazione rimasta da un'esecuzione precedente…")
+            do { _ = try await json(context.ownDeviceURL, headers: removeHeaders(context), method: "DELETE") }
+            catch let error as SamsungHTTPError where error.status == 404 {}
+            try journal.delete()
+            present = false
         }
+        let body = context.enrollment(deviceName: deviceName, services: services)
+        // Recorded before asking: if the app dies, or the answer is lost, the device may be there all the same.
+        let recorded = try journal.load() != nil
+        try journal.save(try journalEntry(context))
+        if present {
+            status("Aggiorno la registrazione di questo Mac…")
+            do {
+                let updated = try await json(context.ownDeviceURL, body: body, headers: removeHeaders(context), method: "PUT")
+                guard updated.isEmpty || (updated["response"] as? [String: Any])?["result"] as? Bool == true else {
+                    throw GalaxyError.rejected("Samsung non ha accettato l'aggiornamento della registrazione di questo Mac.")
+                }
+            } catch let error as SamsungHTTPError where error.status == 404 {
+                present = false // removed meanwhile (from the phone, or by another copy of the app)
+            }
+        }
+        if !present {
+            status("Registro questo Mac su Samsung…")
+            do {
+                let added = try await json(context.devicesURL, body: body, headers: context.headers)
+                guard (added["response"] as? [String: Any])?["result"] as? Bool == true else {
+                    throw GalaxyError.rejected("Samsung non ha accettato la registrazione di questo Mac.")
+                }
+            } catch {
+                // Samsung said no: there is nothing to remove. A 5xx or no answer leaves that open.
+                let refused = switch error {
+                case GalaxyError.rejected: true
+                case let error as SamsungHTTPError: (400..<500).contains(error.status)
+                default: false
+                }
+                if refused, !recorded { try journal.delete() }
+                throw error
+            }
+        }
+        return context
     }
 
     /// Removes this Mac's own calling device. Throws, keeping the journal, if Samsung does not confirm it.
@@ -317,9 +316,7 @@ extension SamsungAccount {
     /// without a journal entry. Returns whether something was removed.
     @discardableResult
     public func recoverCallingLease(journal: CallingJournal, status: Status = { _ in }) async throws -> Bool {
-        guard let data = try journal.load(),
-              let entry = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let device = entry["device"] as? String else { return false }
+        guard let device = try recordedDevice(journal) else { return false }
         let context = try await callingContext(status: status)
         guard device == context.deviceID else {
             try journal.delete() // another account's or Mac's record: not ours to remove
