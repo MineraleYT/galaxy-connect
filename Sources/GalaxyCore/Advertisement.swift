@@ -26,24 +26,12 @@ public enum Advertisement {
         /// Normalized frame. Bytes 14/15 give start and length of the LTV area.
         public let raw: [UInt8]
 
-        var fields: [(type: UInt8, value: ArraySlice<UInt8>)] {
-            var out: [(UInt8, ArraySlice<UInt8>)] = []
-            var cursor = Int(raw[14])
-            let end = cursor + Int(raw[15])
-            while cursor < end {
-                let count = Int(raw[cursor] >> 4), type = raw[cursor] & 0x0F
-                cursor += 1
-                guard count > 0, cursor + count <= end else { break }
-                out.append((type, raw[cursor..<cursor + count]))
-                cursor += count
-            }
-            return out
-        }
+        var fields: [(type: UInt8, value: [UInt8])] { ContextItems.read(raw)?.items ?? [] }
 
         /// L2CAP channel the phone listens on (big-endian), if advertised.
         public var cocPSM: UInt16? {
             guard let value = fields.first(where: { $0.type == FieldType.cocPSM.rawValue })?.value, value.count >= 5 else { return nil }
-            let psm = UInt16(value[value.startIndex]) << 8 | UInt16(value[value.startIndex + 1])
+            let psm = UInt16(value[0]) << 8 | UInt16(value[1])
             return psm == 0 ? nil : psm
         }
 
@@ -118,16 +106,8 @@ public enum Advertisement {
             raw = Array(raw.prefix(start + length))
         }
 
-        // Every LTV item must fit inside the declared area.
-        var cursor = Int(raw[14])
-        let end = cursor + Int(raw[15])
-        guard end <= raw.count else { return nil }
-        while cursor < end {
-            let count = Int(raw[cursor] >> 4)
-            cursor += 1
-            guard count > 0, cursor + count <= end else { return nil }
-            cursor += count
-        }
+        // Every LTV item must fit inside the declared area, and none may be empty.
+        guard let parsed = ContextItems.read(raw), parsed.complete, parsed.items.allSatisfy({ !$0.value.isEmpty }) else { return nil }
         return Context(raw: raw)
     }
 
