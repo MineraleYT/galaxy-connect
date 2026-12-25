@@ -15,14 +15,7 @@ public struct BluetoothAddress: Hashable, Codable, Sendable, CustomStringConvert
         guard hex.count == 12, hex.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
             throw GalaxyError.malformed("Invalid Bluetooth address.")
         }
-        var out: [UInt8] = []
-        var i = hex.startIndex
-        while i < hex.endIndex {
-            let j = hex.index(i, offsetBy: 2)
-            out.append(UInt8(hex[i..<j], radix: 16)!)
-            i = j
-        }
-        bytes = out
+        bytes = try SignInCrypto.hexBytes(hex)
     }
 
     public var data: Data { Data(bytes) }
