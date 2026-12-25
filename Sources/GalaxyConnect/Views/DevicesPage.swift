@@ -44,51 +44,44 @@ private struct DeviceHub: View {
     @State private var spots: [String: CGSize] = [:]
     /// A docked device dragged out of the bubble, waiting for confirmation.
     @State private var releasing: Device?
-    @State private var message: String?
-    /// Bumped with every new message, so a timer only clears the one it was started for.
-    @State private var messageVersion = 0
+    @State private var message = HubMessage()
     /// Bumped with every drop on the orb, so a late timer from an earlier try does nothing.
     @State private var attempt = 0
     @State private var flare = Date.distantPast
     /// When the bubble last opened or closed (the particles gather into it).
     @State private var bubbleChange = Date.distantPast
 
-    static let orbSize: CGFloat = 124
-    static let bubbleSize: CGFloat = orbSize * 2.8
-    static let dockDistance: CGFloat = orbSize / 2 + DockedLayer.size / 2 + 26
+    static let geometry = HubGeometry(orbSize: 124, deviceSize: 50, gap: 26)
     static let space = "hub"
 
     @AppStorage(Prefs.deviceName) private var customName = ""
     private var macName: String { customName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? MacName.system : customName }
     private var docked: [Device] { model.devices.filter { model.session(with: $0) != .none || $0.id == pendingID } }
     private var waiting: [Device] { model.devices.filter { model.session(with: $0) == .none && $0.id != pendingID } }
-    private var orbCenter: CGPoint { CGPoint(x: sky.midX, y: sky.midY) }
     private var bubbleOpen: Bool { drag != nil }
-
+    /// Where the dragged device is, as an offset from the orb's centre.
+    private var dragOffset: CGSize? { drag.map { HubGeometry.offset(of: $0.location, in: sky) } }
     /// Whether the dragged device is over the bubble: letting go there connects
     /// it (or keeps it docked); outside, a docked device is let go.
-    private var overBubble: Bool {
-        guard let drag else { return false }
-        return hypot(drag.location.x - orbCenter.x, drag.location.y - orbCenter.y) < Self.bubbleSize / 2
-    }
+    private var overBubble: Bool { dragOffset.map(Self.geometry.isOverBubble) ?? false }
 
     private var draggingWaiting: Bool { drag.map { id in waiting.contains { $0.id == id.id } } ?? false }
 
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                ParticleField(orbRadius: Self.orbSize / 2, gatherRadius: Self.bubbleSize / 2,
+                ParticleField(orbRadius: Self.geometry.orbSize / 2, gatherRadius: Self.geometry.bubbleSize / 2,
                               gathered: bubbleOpen, since: bubbleChange, flare: flare)
 
                 // Opens out of the orb as a device is picked up, like on the phone.
-                Bubble(size: Self.bubbleSize, lit: overBubble)
-                    .frame(width: Self.bubbleSize, height: Self.bubbleSize)
+                Bubble(size: Self.geometry.bubbleSize, lit: overBubble)
+                    .frame(width: Self.geometry.bubbleSize, height: Self.geometry.bubbleSize)
                     .opacity(bubbleOpen ? 1 : 0)
-                    .scaleEffect(bubbleOpen ? (overBubble && draggingWaiting ? 1.03 : 1) : Self.orbSize / Self.bubbleSize)
+                    .scaleEffect(bubbleOpen ? (overBubble && draggingWaiting ? 1.03 : 1) : Self.geometry.orbSize / Self.geometry.bubbleSize)
 
-                Orb(size: Self.orbSize, kind: .pc, glow: overBubble ? 1 : (bubbleOpen ? 0.8 : 0.55), flare: flare)
+                Orb(size: Self.geometry.orbSize, kind: .pc, glow: overBubble ? 1 : (bubbleOpen ? 0.8 : 0.55), flare: flare)
 
-                DockedLayer(devices: docked, spots: spots, landingID: pendingID, dragging: drag) { device in
+                DockedLayer(devices: docked, spots: spots, landingID: pendingID, heldID: drag?.id, heldOffset: dragOffset) { device in
                     model.presentedDeviceID = device.id
                 } moved: { device, location in
                     pickUp(device, at: location)
@@ -102,7 +95,7 @@ private struct DeviceHub: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.4), radius: 4)
-                    .offset(y: Self.orbSize / 2 + 22)
+                    .offset(y: Self.geometry.orbSize / 2 + 22)
                     .opacity(docked.isEmpty ? 1 : 0)
             }
             .frame(maxWidth: .infinity, minHeight: 360, maxHeight: .infinity)
@@ -157,7 +150,7 @@ private struct DeviceHub: View {
             Button("Annulla", role: .cancel) {}
             Button("Disconnetti", role: .destructive) {
                 model.disconnectAll(from: device)
-                show(String(localized: "\(device.name) scollegato"), for: 3)
+                message.show(String(localized: "\(device.name) scollegato"), for: 3)
             }
         } message: { _ in
             Text("Multi Control e le altre funzioni in uso con questo dispositivo non saranno più disponibili.")
@@ -169,7 +162,7 @@ private struct DeviceHub: View {
         if drag != nil {
             return overBubble ? String(localized: "Trascinalo fuori dal cerchio per scollegarlo.") : String(localized: "Rilascia per scollegarlo.")
         }
-        if let message { return message }
+        if let text = message.text { return text }
         return String(localized: "Trascina un dispositivo sul cerchio per connetterlo.")
     }
 
@@ -185,20 +178,19 @@ private struct DeviceHub: View {
     /// Dropped on the bubble, a device lands right where it was let go (already
     /// showing that it is connecting) and glides to its place by the orb.
     private func trayDropped(_ device: Device) {
-        guard let drag, drag.id == device.id else { return }
+        guard drag?.id == device.id, let landing = dragOffset else { return }
         let inside = overBubble
         guard inside, device.connected else {
-            withAnimation(.spring(duration: 0.35, bounce: 0.2)) { self.drag = nil }
-            if inside { show(String(localized: "\(device.name) non è raggiungibile."), for: 3) }
+            withAnimation(.spring(duration: 0.35, bounce: 0.2)) { drag = nil }
+            if inside { message.show(String(localized: "\(device.name) non è raggiungibile."), for: 3) }
             return
         }
-        let landing = offset(of: drag.location)
         spots[device.id] = landing
-        self.drag = nil
+        drag = nil
         connect(device)
         DispatchQueue.main.async {
             withAnimation(.spring(duration: 0.6, bounce: 0.22)) {
-                spots[device.id] = dock(freeAngle(near: angle(of: landing), excluding: device.id))
+                spots[device.id] = place(device.id, near: landing.angle)
             }
         }
     }
@@ -207,7 +199,7 @@ private struct DeviceHub: View {
     /// down and to the left of the orb (`placeNewcomers`), as a device connected from its panel.
     private func connectFromTray(_ device: Device) {
         guard device.connected else {
-            show(String(localized: "\(device.name) non è raggiungibile."), for: 3)
+            message.show(String(localized: "\(device.name) non è raggiungibile."), for: 3)
             return
         }
         connect(device)
@@ -216,33 +208,20 @@ private struct DeviceHub: View {
     /// Let go inside the bubble, a docked device moves to that side of the orb;
     /// outside, it springs back and asks before disconnecting.
     private func dockedDropped(_ device: Device) {
-        guard let drag, drag.id == device.id else { return }
+        guard drag?.id == device.id, let at = dragOffset else { return }
         let inside = overBubble
-        let at = offset(of: drag.location)
         withAnimation(.spring(duration: 0.45, bounce: 0.25)) {
-            if inside { spots[device.id] = dock(freeAngle(near: angle(of: at), excluding: device.id)) }
-            self.drag = nil
+            if inside { spots[device.id] = place(device.id, near: at.angle) }
+            drag = nil
         }
         if !inside { releasing = device }
     }
 
     // MARK: Docking places
 
-    private func offset(of point: CGPoint) -> CGSize { CGSize(width: point.x - orbCenter.x, height: point.y - orbCenter.y) }
-    private func angle(of offset: CGSize) -> Double { atan2(offset.height, offset.width) }
-    private func dock(_ angle: Double) -> CGSize { CGSize(width: cos(angle) * Self.dockDistance, height: sin(angle) * Self.dockDistance) }
-
-    /// The direction closest to `wanted` that keeps clear of the other docked devices.
-    private func freeAngle(near wanted: Double, excluding id: String) -> Double {
-        let others = docked.filter { $0.id != id }.compactMap { spots[$0.id] }.map(angle(of:))
-        let gap = 0.8   // ≈ 46°, enough for two devices side by side
-        func free(_ a: Double) -> Bool { others.allSatisfy { abs(remainder(a - $0, 2 * .pi)) >= gap } }
-        for step in 0..<13 {
-            for sign in [1.0, -1.0] where free(wanted + sign * Double(step) * 0.25) {
-                return wanted + sign * Double(step) * 0.25
-            }
-        }
-        return wanted
+    /// The place by the orb closest to `angle` that keeps clear of the other docked devices.
+    private func place(_ id: String, near angle: Double) -> CGSize {
+        Self.geometry.dock(near: angle, clearOf: docked.filter { $0.id != id }.compactMap { spots[$0.id] })
     }
 
     /// Devices docked from elsewhere (their panel, the menu) go down and to the
@@ -250,7 +229,7 @@ private struct DeviceHub: View {
     /// left are forgotten.
     private func placeNewcomers(_ ids: [String]) {
         for id in spots.keys where !ids.contains(id) { spots[id] = nil }
-        for id in ids where spots[id] == nil { spots[id] = dock(freeAngle(near: .pi * 0.75, excluding: id)) }
+        for id in ids where spots[id] == nil { spots[id] = place(id, near: .pi * 0.75) }
     }
 
     // MARK: Connecting
@@ -260,7 +239,7 @@ private struct DeviceHub: View {
         attempt += 1
         let thisAttempt = attempt
         pendingID = device.id
-        show(String(localized: "Mi collego a \(device.name)…"))
+        message.show(String(localized: "Mi collego a \(device.name)…"))
         model.connectMultiControl(on: device)
         // Never leave a device hanging by the orb if no answer comes. Only for this try:
         // dropping the same device again starts a new 30 s wait.
@@ -268,21 +247,8 @@ private struct DeviceHub: View {
             try? await Task.sleep(for: .seconds(30))
             if attempt == thisAttempt, pendingID == device.id, model.session(with: device) == .none {
                 withAnimation(.spring(duration: 0.45, bounce: 0.2)) { pendingID = nil }
-                show(nil)
+                message.show(nil)
             }
-        }
-    }
-
-    /// Shows a message under the orb, cleared after `seconds` unless another one replaced
-    /// it meanwhile (even with the same text, like a second "Multi Control attivato").
-    private func show(_ text: String?, for seconds: Double? = nil) {
-        messageVersion += 1
-        message = text
-        guard let seconds else { return }
-        let version = messageVersion
-        Task {
-            try? await Task.sleep(for: .seconds(seconds))
-            if messageVersion == version { message = nil }
         }
     }
 
@@ -293,7 +259,7 @@ private struct DeviceHub: View {
             guard model.multiControlDeviceID == id else { return }
             pendingID = nil
             flare = .now
-            show(String(localized: "Multi Control attivato"), for: 3.5)
+            message.show(String(localized: "Multi Control attivato"), for: 3.5)
             let thisAttempt = attempt
             Task {
                 try? await Task.sleep(for: .seconds(1.4))
@@ -307,9 +273,57 @@ private struct DeviceHub: View {
         case .failed(let reason):
             // Back to the tray.
             withAnimation(.spring(duration: 0.45, bounce: 0.2)) { pendingID = nil }
-            show(reason, for: 4)
+            message.show(reason, for: 4)
         default:
             break
+        }
+    }
+}
+
+/// A hub's sizes, and where its docked devices go. Places are offsets from the orb's centre.
+struct HubGeometry {
+    let orbSize: CGFloat
+    let deviceSize: CGFloat
+    /// Between the orb's rim and a docked device's.
+    let gap: CGFloat
+    var bubbleSize: CGFloat { orbSize * 2.8 }
+
+    /// The orb is in the middle of the sky.
+    static func offset(of point: CGPoint, in sky: CGRect) -> CGSize { CGSize(width: point.x - sky.midX, height: point.y - sky.midY) }
+
+    func isOverBubble(_ offset: CGSize) -> Bool { hypot(offset.width, offset.height) < bubbleSize / 2 }
+
+    /// The place by the orb closest to the direction `wanted` that keeps clear of the `others`.
+    func dock(near wanted: Double, clearOf others: [CGSize]) -> CGSize {
+        let clearance = 0.8   // ≈ 46°, enough for two devices side by side
+        let tries = (0..<13).flatMap { [wanted + Double($0) * 0.25, wanted - Double($0) * 0.25] }
+        let angle = tries.first { angle in
+            others.allSatisfy { abs(remainder(angle - $0.angle, 2 * .pi)) >= clearance }
+        } ?? wanted
+        let distance = orbSize / 2 + deviceSize / 2 + gap
+        return CGSize(width: cos(angle) * distance, height: sin(angle) * distance)
+    }
+}
+
+extension CGSize {
+    /// The direction this offset points in.
+    var angle: Double { atan2(height, width) }
+}
+
+/// What a hub says under the orb instead of its hint.
+@MainActor @Observable final class HubMessage {
+    private(set) var text: String?
+    @ObservationIgnored private let clearing = LatestTask()
+
+    /// Clears the text after `seconds`, unless another message replaced it meanwhile
+    /// (even with the same text, like a second "Multi Control attivato").
+    func show(_ text: String?, for seconds: Double? = nil) {
+        self.text = text
+        clearing.cancel()
+        guard let seconds else { return }
+        clearing.run { isCurrent in
+            try? await Task.sleep(for: .seconds(seconds))
+            if isCurrent() { self.text = nil }
         }
     }
 }
@@ -517,34 +531,38 @@ private struct DockedLayer: View {
     let spots: [String: CGSize]
     /// The device just dropped: it appears right where it was let go.
     let landingID: String?
-    let dragging: (id: String, location: CGPoint)?
+    /// The device being dragged, if any, and where it is.
+    let heldID: String?
+    let heldOffset: CGSize?
     let open: (Device) -> Void
     let moved: (Device, CGPoint) -> Void
     let ended: (Device) -> Void
     /// Asks before disconnecting, as dragging it out of the bubble does.
     let release: (Device) -> Void
 
-    static let size: CGFloat = 50
+    private static let geometry = DeviceHub.geometry
 
     var body: some View {
         ZStack {
             ForEach(devices) { device in
                 let spot = spots[device.id] ?? CGSize(width: -80, height: 80)
-                let held = dragging?.id == device.id
-                let offset = held ? dragging.map { CGSize(width: $0.location.x - center.x, height: $0.location.y - center.y) } ?? spot : spot
+                let held = heldID == device.id
+                let offset = held ? heldOffset ?? spot : spot
                 let session = model.session(with: device)
-                Tether(offset: offset, from: DeviceHub.orbSize / 2, to: Self.size / 2)
+                Tether(offset: offset, from: Self.geometry.orbSize / 2, to: Self.geometry.deviceSize / 2)
                     .stroke(.white.opacity(0.7), lineWidth: 1.2)
                     .opacity(session == .active && !held ? 1 : 0)
                     .allowsHitTesting(false)
                 // The empty place it was picked up from, as on the phone.
                 Circle()
                     .strokeBorder(.white.opacity(0.22), lineWidth: 1)
-                    .frame(width: Self.size, height: Self.size)
+                    .frame(width: Self.geometry.deviceSize, height: Self.geometry.deviceSize)
                     .offset(spot)
                     .opacity(held ? 1 : 0)
                     .allowsHitTesting(false)
-                DockedDevice(device: device, session: session == .none ? .connecting : session)
+                DockedDevice(device: device, connecting: session != .active, size: Self.geometry.deviceSize, glyphSize: 20)
+                    .animation(.easeInOut(duration: 0.35), value: session == .active)
+                    .accessibilityHint(Text("Apre il pannello del dispositivo"))
                     .offset(offset)
                     .dragOrTap(in: DeviceHub.space) {
                         open(device)
@@ -559,41 +577,34 @@ private struct DockedLayer: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onGeometryChange(for: CGPoint.self) { proxy in
-            let frame = proxy.frame(in: .named(DeviceHub.space))
-            return CGPoint(x: frame.midX, y: frame.midY)
-        } action: { center = $0 }
     }
-
-    /// This layer's centre (the orb's) in hub coordinates.
-    @State private var center: CGPoint = .zero
 }
 
-private struct DockedDevice: View {
+/// A device by the orb: an arc spins around it while it connects, then it is a small orb.
+struct DockedDevice: View {
     let device: Device
-    let session: AppModel.Session
-    private static let size = DockedLayer.size
+    let connecting: Bool
+    let size: CGFloat
+    let glyphSize: CGFloat
 
     var body: some View {
         ZStack {
-            if session == .active {
-                Orb(size: Self.size, kind: device.kind, glow: 0.4)
-                    .frame(width: Self.size, height: Self.size)
-                    .transition(.opacity)
+            if connecting {
+                Circle().fill(Color(white: 0.2)).frame(width: size, height: size)
+                DeviceGlyph(kind: device.kind, size: glyphSize).foregroundStyle(.white)
+                ConnectingArc().frame(width: size + 6, height: size + 6)
             } else {
-                Circle().fill(Color(white: 0.2)).frame(width: Self.size, height: Self.size)
-                DeviceGlyph(kind: device.kind, size: 20).foregroundStyle(.white)
-                ConnectingArc().frame(width: Self.size + 6, height: Self.size + 6)
+                Orb(size: size, kind: device.kind, glow: 0.4)
+                    .frame(width: size, height: size)
+                    .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.35), value: session)
-        .frame(width: Self.size + 10, height: Self.size + 10)
+        .frame(width: size + 10, height: size + 10)
         .contentShape(Circle())
         .help(device.name)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: device.name))
-        .accessibilityValue(session == .active ? Text("Connesso") : Text("Connessione in corso"))
-        .accessibilityHint(Text("Apre il pannello del dispositivo"))
+        .accessibilityValue(connecting ? Text("Connessione in corso") : Text("Connesso"))
     }
 }
 
