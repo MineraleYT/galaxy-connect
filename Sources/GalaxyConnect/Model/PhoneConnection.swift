@@ -472,14 +472,14 @@ final class PhoneConnection {
         }
     }
 
-    /// Asks a Galaxy Tab to start (or stop) Second screen for this Mac.
+    /// Asks a Galaxy Tab to start (or stop) Second screen for this Mac, over USB.
     @discardableResult
-    func requestSecondScreen(start: Bool, usb: Bool) -> Bool {
+    func requestSecondScreen(start: Bool) -> Bool {
         guard session != nil else { return false }
         // The tablet finds us again by MCF_ID = hash of our lower-case address (as the id).
         let id = SecondScreen.deviceID(profile.localAddress)
         send(.sdkClient, SecondScreen.request(start: start, deviceID: id,
-                                              deviceName: MacName.current, mcfID: String(id), usb: usb))
+                                              deviceName: MacName.current, mcfID: String(id), usb: true))
         return true
     }
 

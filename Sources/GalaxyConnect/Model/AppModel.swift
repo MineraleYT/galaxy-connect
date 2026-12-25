@@ -55,17 +55,10 @@ struct Device: Identifiable, Hashable {
     /// The device ignores the status request that carries the battery: phones answer
     /// it only while "Auto Hotspot" is on (One UI turns it off with airplane mode).
     var batteryNeedsAutoHotspot = false
-    var connected: Bool
+    var connected = false
+}
 
-    init(id: String, name: String, model: String? = nil, kind: Kind, battery: Int? = nil, connected: Bool = false) {
-        self.id = id
-        self.name = name
-        self.model = model
-        self.kind = kind
-        self.battery = battery
-        self.connected = connected
-    }
-
+extension Device {
     init(peer: AccountProfile.Peer) {
         let kind: Kind = switch peer.deviceType?.lowercased() {
         case "phone": .phone
@@ -100,11 +93,8 @@ struct ContinueSuggestion: Identifiable, Equatable {
 
 /// One entry of the shared clipboard history: what was copied, on which device, and when.
 struct ClipItem: Identifiable {
-    enum Content {
-        case text(String, html: String?)
-        /// The original bytes, so copying it again gives back the image and not its name.
-        case image(Data, name: String)
-    }
+    /// Images keep their original bytes, so copying one again gives back the image and not its name.
+    typealias Content = MacClipboard.Content
 
     let id = UUID()
     var content: Content
@@ -414,11 +404,6 @@ final class AppModel {
         liveConnection(device)?.1.requestStatus()
     }
 
-    /// The device the menu bar and summaries lead with.
-    var primaryDevice: Device? {
-        preferredDevice ?? devices.first { $0.kind == .phone } ?? devices.first
-    }
-
     /// The live connection to a device, or to the preferred one.
     private func liveConnection(_ device: Device?) -> (String, PhoneConnection)? {
         guard let device = device ?? preferredDevice, device.connected, let connection = connections[device.id] else { return nil }
@@ -460,8 +445,6 @@ final class AppModel {
     @ObservationIgnored private var cameraAppsUsing = false
     @ObservationIgnored private let secondScreenController = SecondScreenController()
     var secondScreen: SecondScreenController.State = .off
-    /// Whether a tablet is connected (Second screen does not depend on the selection).
-    var tabletConnected: Bool { devices.contains { $0.kind == .tablet && $0.connected } }
     /// Whether a Samsung device is plugged into this Mac with a USB cable (Second screen needs one).
     var usbCableAttached = false
     @ObservationIgnored private let usbWatcher = USBWatcher()
@@ -793,7 +776,7 @@ final class AppModel {
             secondScreen = .failed(String(localized: "Collega il tablet al Mac con un cavo USB."))
             return
         }
-        let sent = connection.requestSecondScreen(start: true, usb: true)
+        let sent = connection.requestSecondScreen(start: true)
         Log.link.info("Second screen start requested over USB: \(sent, privacy: .public)")
         guard sent else { return }
         let model = devices.first { connections[$0.id] === connection }?.model
@@ -802,7 +785,7 @@ final class AppModel {
 
     func stopSecondScreen() {
         secondScreenController.stop()
-        connection(kind: .tablet)?.0.requestSecondScreen(start: false, usb: true)
+        connection(kind: .tablet)?.0.requestSecondScreen(start: false)
     }
 
     // MARK: Buds
@@ -1375,10 +1358,7 @@ final class AppModel {
         }
         MacClipboard.shared.add(self) { [weak self] content, count in
             guard let self, count != self.seenChangeCount else { return }
-            switch content {
-            case .text(let text, let html): self.remember(ClipItem(content: .text(text, html: html), source: nil))
-            case .image(let data, let name): self.remember(ClipItem(content: .image(data, name: name), source: nil))
-            }
+            self.remember(ClipItem(content: content, source: nil))
         }
     }
 
