@@ -478,7 +478,10 @@ final class AppModel {
         refreshBuds()
         watchPasteboard()
         buds.onState = { [weak self] state in self?.budsState = state }
-        storageShare.onState = { [weak self] state in self?.storage = state }
+        storageShare.onState = { [weak self] state in
+            self?.storage = state
+            if case .mounted(_, busy: true) = state { self?.showStorageBusy() }
+        }
         hotKey.onPress = { [weak self] in self?.toggleMultiControl() }
         applyMultiControlShortcut()
         multi.onState = { [weak self] state in self?.multiControl = state }
@@ -525,12 +528,25 @@ final class AppModel {
             storage = .failed(String(localized: "Il dispositivo non è collegato."))
             return
         }
-        if storageDeviceID != id, storage != .idle { storageShare.disconnect() }
+        if storageDeviceID != id, storage != .idle {
+            storageShare.disconnect()
+            // The other device's volume has files open: it stays that device's until it can be ejected.
+            if case .mounted = storage { return }
+        }
         storageDeviceID = id
         storageShare.connect(using: connection)
     }
 
     func disconnectStorage() { storageShare.disconnect() }
+
+    static var storageBusyReason: String { String(localized: "Chiudi i file aperti dal telefono, poi riprova.") }
+
+    /// The volume could not be ejected, asked from anywhere (its switch, the hub, the menu, the phone):
+    /// the device's panel says why, and a notification does when the app is not in front.
+    private func showStorageBusy() {
+        presentedDeviceID = storageDeviceID
+        Notifier.post(title: String(localized: "I file del telefono sono ancora nel Finder"), body: Self.storageBusyReason)
+    }
 
     // MARK: Multi Control
 

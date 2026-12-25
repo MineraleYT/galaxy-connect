@@ -135,7 +135,8 @@ final class StorageShareController {
     enum State: Equatable {
         case idle
         case connecting(String)
-        case mounted(URL)
+        /// `busy`: ejecting it failed because of files still open. The volume is still there and still usable.
+        case mounted(URL, busy: Bool = false)
         case failed(String)
     }
 
@@ -149,6 +150,13 @@ final class StorageShareController {
     /// Bumped by every `connect` and teardown: a start or a mount that ends
     /// after the user cancelled is dropped.
     private var attempt = 0
+    /// Unmounts without forcing: 0, or the error.
+    private let unmountVolume: (URL) -> Int32
+
+    init(state: State = .idle, unmountVolume: @escaping (URL) -> Int32 = { unmount($0.path, 0) == 0 ? 0 : errno }) {
+        self.state = state
+        self.unmountVolume = unmountVolume
+    }
 
     func connect(using phone: PhoneConnection) {
         // A failed attempt leaves the old feature connection open so its SMB
@@ -206,9 +214,11 @@ final class StorageShareController {
         connection != nil && connection === self.connection
     }
 
+    /// Ejects the volume, on the user's or the phone's request. With files still open it stays mounted and the
+    /// session goes on, so those files stay usable; once they are closed, calling it again ejects the volume.
     func disconnect() {
-        if case .mounted(let url) = state, unmount(url.path, 0) != 0 {
-            state = .failed(String(localized: "Chiudi i file aperti dal telefono, poi riprova."))
+        if case .mounted(let url, _) = state, !eject(url) {
+            state = .mounted(url, busy: true)
             return
         }
         tearDown(deletingCredentials: true)
@@ -220,13 +230,21 @@ final class StorageShareController {
     /// Returns false when the volume was left mounted.
     @discardableResult
     func end() -> Bool {
-        if case .mounted(let url) = state, unmount(url.path, 0) != 0 {
-            Log.link.notice("Files: volume busy, left mounted (errno \(errno, privacy: .public))")
+        if case .mounted(let url, _) = state, !eject(url) {
             tearDown(deletingCredentials: false)
             return false
         }
         tearDown(deletingCredentials: true)
         return true
+    }
+
+    /// Returns false when the volume is still mounted.
+    private func eject(_ url: URL) -> Bool {
+        let code = unmountVolume(url)
+        // EINVAL and ENOENT: nothing is mounted there any more, it was already ejected in Finder.
+        if [0, EINVAL, ENOENT].contains(code) { return true }
+        Log.link.notice("Files: volume busy, left mounted (errno \(code, privacy: .public))")
+        return false
     }
 
     private func tearDown(deletingCredentials: Bool) {
