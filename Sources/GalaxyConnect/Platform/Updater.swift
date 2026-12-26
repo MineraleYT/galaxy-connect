@@ -368,9 +368,9 @@ final class Updater {
             process.arguments = arguments
             process.standardOutput = output
             process.standardError = output
-            let finished = OSAllocatedUnfairLock(initialState: false)
+            let finished = OneShot()
             process.terminationHandler = { process in
-                guard finished.withLock({ let was = $0; $0 = true; return !was }) else { return }
+                guard finished.set() else { return }
                 try? output.close()
                 let data = (try? Data(contentsOf: log)) ?? Data()
                 try? FileManager.default.removeItem(at: log)
@@ -382,7 +382,7 @@ final class Updater {
             do {
                 try process.run()
             } catch {
-                finished.withLock { $0 = true }
+                _ = finished.set()
                 try? output.close()
                 try? FileManager.default.removeItem(at: log)
                 return continuation.resume(returning: (false, error.localizedDescription))
