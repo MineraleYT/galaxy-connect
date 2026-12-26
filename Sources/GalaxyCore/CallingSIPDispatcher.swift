@@ -34,9 +34,10 @@ import Foundation
     public init(transport: @escaping @Sendable (Data) async throws -> Void) {
         let (stream, continuation) = AsyncStream<Data>.makeStream(bufferingPolicy: .unbounded)
         outbox = continuation
-        pump = Task { [weak self] in
+        // Off the main actor: after a hang-up the audio stops there, and the BYE must not wait for it.
+        pump = Task.detached { [weak self] in
             for await data in stream {
-                do { try await transport(data) } catch { self?.shutdown(error); return }
+                do { try await transport(data) } catch { await self?.shutdown(error); return }
             }
         }
     }

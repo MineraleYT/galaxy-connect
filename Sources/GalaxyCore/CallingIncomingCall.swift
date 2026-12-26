@@ -230,6 +230,7 @@ public struct CallerID: Equatable, Sendable {
             stopMedia() // the person hung up: no microphone while the ACK is awaited, possibly for 32 s
         case .active:
             sendBye()
+            stopMedia() // nor while the answer to the BYE is awaited, possibly for 8 s
         case .ending, .ended:
             break
         }
@@ -373,7 +374,7 @@ public struct CallerID: Equatable, Sendable {
             if answer.plan != plan {
                 let wasOnHold = onHold
                 self.plan = answer.plan
-                guard !mediaStopped else { return } // hung up, BYE awaiting the ACK: no audio to change
+                guard !mediaStopped else { return } // hung up, the BYE sent or awaiting the ACK: no audio to change
                 if onHold != wasOnHold { onChange?(self) } // hold or resume, as in a re-INVITE
                 onMedia?(.replace(answer.plan))
             }
