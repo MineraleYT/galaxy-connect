@@ -85,9 +85,8 @@ final class SecondScreenController {
         return true
     }
 
-    /// Call right after asking the tablet to start Second screen (USB mode).
-    /// `model`: the tablet's ("SM-X710"), which tells its panel's refresh rate.
-    func start(tabletIP: String?, model: String?) {
+    /// Starts a session and our servers, then calls `reachTablet`. The tests use other ports.
+    func start(model: String?, rtspPort: UInt16, uibcPort: UInt16, reachTablet: @escaping (_ session: UUID) async -> Void) {
         stop()
         source = WFDSource()
         loggedSinkParameters = false
@@ -95,7 +94,7 @@ final class SecondScreenController {
         if let format = defaults.string(forKey: "experimental.secondScreen.videoFormat") { source.videoFormat = format }
         source.extraParameters = defaults.stringArray(forKey: "experimental.secondScreen.m4") ?? []
         if let audio = defaults.string(forKey: "experimental.secondScreen.audioCodecs") { source.audioCodecs = audio }
-        source.uibcPort = Int(Self.uibcPort)
+        source.uibcPort = Int(uibcPort)
         refreshRate = Self.refreshRate(model: model)
         source.preferHEVC = refreshRate > 60
         source.hevcSize = Self.size
@@ -103,14 +102,25 @@ final class SecondScreenController {
         let session = UUID()
         self.session = session
         state = .starting(String(localized: "Aspetto il tablet…"))
-        do {
-            try startRTSPListener()
-            try startUIBCListener()
-        } catch {
-            fail(String(describing: error))
-            return
-        }
         Task {
+            do {
+                try await listen(session: session) { try rtspListener(port: rtspPort, session: session) }
+                try await listen(session: session) { try inputListener(port: uibcPort, session: session) }
+            } catch {
+                guard isCurrent(session) else { return }
+                Log.link.error("Second screen: cannot listen on the Mac: \(String(describing: error), privacy: .public)")
+                fail(String(localized: "Nessuna porta per la funzione."))
+                return
+            }
+            guard isCurrent(session) else { return }
+            await reachTablet(session)
+        }
+    }
+
+    /// Call right after asking the tablet to start Second screen (USB mode).
+    /// `model`: the tablet's ("SM-X710"), which tells its panel's refresh rate.
+    func start(tabletIP: String?, model: String?) {
+        start(model: model, rtspPort: Self.rtspPort, uibcPort: Self.uibcPort) { [self] session in
             if Self.prefersUSBTunnel, let link = await openTunnel(session: session) {
                 tunnel = link
                 videoTarget = .tunnel(link)
@@ -345,18 +355,52 @@ final class SecondScreenController {
         return false
     }
 
+    // MARK: Servers on the Mac
+
+    /// Starts the listener that `make` creates and stores, and returns once it is ready, or once
+    /// `session` is over: `stop()` cancels the stored listener. macOS frees the port of a cancelled
+    /// listener only a moment later, so right after a stop it is still in use: keep trying for a while.
+    private func listen(session: UUID, make: () throws -> NWListener) async throws {
+        var retries = 100 // a little over 2 s
+        while isCurrent(session) {
+            let listener = try make()
+            guard let error = await Self.start(listener) else { return }
+            listener.cancel()
+            guard error == .posix(.EADDRINUSE), retries > 0 else { throw error }
+            retries -= 1
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// Returns nil once the listener is ready or cancelled, or the error that stopped it.
+    private static func start(_ listener: NWListener) async -> NWError? {
+        await withCheckedContinuation { continuation in
+            let finished = OneShot()
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready, .cancelled:
+                    if finished.set() { continuation.resume(returning: nil) }
+                case .failed(let error), .waiting(let error):
+                    if finished.set() { continuation.resume(returning: error) }
+                default: break
+                }
+            }
+            listener.start(queue: .main)
+        }
+    }
+
     // MARK: RTSP
 
-    private func startRTSPListener() throws {
+    private func rtspListener(port: UInt16, session: UUID) throws -> NWListener {
         let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.rtspPort)!)
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
         parameters.allowLocalEndpointReuse = true
         let listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [weak self] connection in
-            MainActor.assumeIsolated { self?.accept(connection) }
+            MainActor.assumeIsolated { self?.accept(connection, session: session) }
         }
-        listener.start(queue: .main)
         self.listener = listener
+        return listener
     }
 
     /// Any local process can connect to the RTSP and touch ports, and touch events become real
@@ -375,8 +419,8 @@ final class SecondScreenController {
         return false
     }
 
-    private func accept(_ connection: NWConnection) {
-        guard rtsp == nil, let session else { connection.cancel(); return }
+    private func accept(_ connection: NWConnection, session: UUID) {
+        guard rtsp == nil, self.session == session else { connection.cancel(); return }
         Task {
             guard await isFromTablet(connection), self.session == session, rtsp == nil else {
                 Log.link.error("Second screen: RTSP connection refused (not from the tablet)")
@@ -450,9 +494,9 @@ final class SecondScreenController {
 
     // MARK: Touch (UIBC)
 
-    private func startUIBCListener() throws {
+    private func inputListener(port: UInt16, session: UUID) throws -> NWListener {
         let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.uibcPort)!)
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
         parameters.allowLocalEndpointReuse = true
         let listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [weak self] connection in
@@ -460,7 +504,7 @@ final class SecondScreenController {
                 // Any local process can reach this port and its events become
                 // real clicks: only one input connection, only once the
                 // tablet's RTSP session is up, and only from the tablet.
-                guard let self, let rtsp = self.rtsp, self.uibc == nil else {
+                guard let self, self.session == session, let rtsp = self.rtsp, self.uibc == nil else {
                     Log.link.error("Second screen: input connection refused")
                     connection.cancel()
                     return
@@ -479,8 +523,8 @@ final class SecondScreenController {
                 }
             }
         }
-        listener.start(queue: .main)
         uibcListener = listener
+        return listener
     }
 
     private func receiveInput(on connection: NWConnection) {
