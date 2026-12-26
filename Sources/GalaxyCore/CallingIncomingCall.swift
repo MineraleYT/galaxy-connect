@@ -252,11 +252,8 @@ public struct CallerID: Equatable, Sendable {
         case .ringing:
             respond(480, "Temporarily Unavailable", contact: false)
             finish(.unanswered)
-        case .connecting, .active:
-            sendInDialog("BYE")
-            finish(.localHangup)
-        case .ending where byeAwaitsAck:
-            byeAwaitsAck = false
+        case .connecting, .active,
+             .ending where byeAwaitsAck:
             sendInDialog("BYE")
             finish(.localHangup)
         case .ending, .ended: // the BYE is already out, or the call is over
@@ -266,15 +263,8 @@ public struct CallerID: Equatable, Sendable {
 
     /// No ACK within 64*T1: the BYE may go out now (RFC 3261 15), and the call ends here.
     private func ackTimedOut() {
-        if byeAwaitsAck {
-            byeAwaitsAck = false
-            sendInDialog("BYE")
-            finish(.localHangup)
-            return
-        }
-        guard state == .connecting else { return }
         sendInDialog("BYE")
-        finish(.failed("La rete non ha confermato la risposta."))
+        finish(byeAwaitsAck ? .localHangup : .failed("La rete non ha confermato la risposta."))
     }
 
     // MARK: Messages from the network
@@ -430,6 +420,7 @@ public struct CallerID: Equatable, Sendable {
         ringTimer?.cancel()
         ackTimer?.cancel()
         byeTimer?.cancel()
+        byeAwaitsAck = false
         state = .ended(reason)
         dispatcher?.unregister(dialog: self)
         stopMedia()
