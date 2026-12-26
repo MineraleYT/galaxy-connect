@@ -121,7 +121,7 @@ import Testing
         await waitFor { call.isOver && !self.responses(server, "BYE").isEmpty }
         #expect(call.state == .ended(.remoteHangup))
         #expect(responses(server, "BYE").map(\.status) == [200])
-        #expect(recorder.media.last == .stop)
+        #expect(recorder.media.last == .stop && recorder.media.count == 2) // started, then stopped once
         #expect(registrar.incomingCalls.isEmpty)
         await registrar.stop()
     }
@@ -142,6 +142,70 @@ import Testing
         // The friendly server answers every request with 200, so the BYE's 200 ends the call.
         await waitFor { call.isOver }
         #expect(call.state == .ended(.localHangup) && recorder.media.last == .stop)
+        await registrar.stop()
+    }
+
+    /// The answer to the BYE may be lost: the audio doesn't wait for it, and nothing that arrives meanwhile starts it again.
+    @Test func hangingUpStopsTheMediaBeforeTheAnswerToTheBye() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        let plan = try call.accept(localIP: "192.0.2.10", port: 50000)
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { call.state == .active }
+        let answer = server.reply
+        server.reply = { $0.method == "BYE" ? [] : answer($0) } // answered below
+        call.hangUp()
+        #expect(call.state == .ending && recorder.media == [.start(plan), .stop])
+        await waitFor { server.sent.contains { $0.method == "BYE" } }
+        let bye = try #require(server.sent.first { $0.method == "BYE" })
+
+        let moved = offer(direction: "sendonly").replacingOccurrences(of: "203.0.113.5", with: "203.0.113.9")
+        server.inject(try request("UPDATE", cseq: 11, toTag: tag, branch: "upd", body: moved))
+        server.inject(try request("INVITE", cseq: 12, toTag: tag, branch: "hold", body: moved))
+        await waitFor { self.responses(server, "INVITE").contains { $0.cseq?.number == 12 } }
+        #expect(responses(server, "UPDATE").map(\.status) == [200])
+        #expect(responses(server, "INVITE").last?.status == 491)
+        #expect(call.state == .ending && recorder.media == [.start(plan), .stop])
+
+        server.inject(try SIPBuild.response(to: bye, code: 200, reason: "OK"))
+        await waitFor { call.isOver }
+        #expect(call.state == .ended(.localHangup) && recorder.media == [.start(plan), .stop])
+        #expect(server.sent.filter { $0.method == "BYE" }.count == 1)
+        await registrar.stop()
+    }
+
+    /// Stopping the audio takes the main thread for as long as the audio devices need: the BYE leaves meanwhile.
+    @Test func theByeDoesNotWaitForTheMediaToStop() async throws {
+        let (server, registrar, _) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        _ = try call.accept(localIP: "192.0.2.10", port: 50000)
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { call.state == .active }
+        let byeSent = DispatchSemaphore(value: 0)
+        let answer = server.reply
+        server.reply = { if $0.method == "BYE" { byeSent.signal() }; return answer($0) }
+        var sentMeanwhile: [Bool] = []
+        call.onMedia = { if $0 == .stop { sentMeanwhile.append(byeSent.wait(timeout: .now() + 5) == .success) } }
+        call.hangUp()
+        await waitFor { call.isOver }
+        #expect(call.state == .ended(.localHangup) && sentMeanwhile == [true])
+        await registrar.stop()
+    }
+
+    /// Both sides hang up at once: the BYE of the network crosses ours and ends the call, without a second stop.
+    @Test func aByeThatCrossesOursStopsTheMediaOnce() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        let plan = try call.accept(localIP: "192.0.2.10", port: 50000)
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { call.state == .active }
+        let answer = server.reply
+        server.reply = { $0.method == "BYE" ? [] : answer($0) }
+        call.hangUp()
+        server.inject(try request("BYE", cseq: 11, toTag: tag, branch: "bye"))
+        await waitFor { call.isOver && !self.responses(server, "BYE").isEmpty }
+        #expect(call.state == .ended(.localHangup) && responses(server, "BYE").map(\.status) == [200])
+        #expect(recorder.media == [.start(plan), .stop])
         await registrar.stop()
     }
 
