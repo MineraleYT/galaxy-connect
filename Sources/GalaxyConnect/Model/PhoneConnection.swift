@@ -812,26 +812,36 @@ final class PhoneConnection {
     }
 
     /// Listener the phone may connect to for the clipboard core session.
-    /// Concurrent callers wait on the listener already being set up instead of creating another.
     private func commandPort() async throws -> UInt16 {
+        try await listenerPort(\.commandListener, using: .phoneLink,
+                               failure: String(localized: "Nessuna porta per il canale di comando.")) { owner, connection in
+            guard owner.admitInboundLink(limit: 3) else { connection.cancel(); return }
+            owner.adopt(CommandLink(socket: FramedSocket(connection: connection), profile: owner.profile, role: .responder), label: "inbound")
+        }
+    }
+
+    /// Port of the listener kept in `slot`, started on first use.
+    /// Concurrent callers wait on the listener already being set up instead of creating another.
+    private func listenerPort(_ slot: ReferenceWritableKeyPath<PhoneConnection, NWListener?>, using parameters: NWParameters, failure: String,
+                              accept: @escaping @MainActor (PhoneConnection, NWConnection) -> Void) async throws -> UInt16 {
         let listener: NWListener
-        if let existing = commandListener {
+        if let existing = self[keyPath: slot] {
             listener = existing
         } else {
-            listener = try NWListener(using: .phoneLink, on: .any)
-            commandListener = listener
+            listener = try NWListener(using: parameters, on: .any)
+            self[keyPath: slot] = listener
             listener.newConnectionHandler = { [weak self] connection in
                 MainActor.assumeIsolated {
-                    guard let self, self.admitInboundLink(limit: 3) else { connection.cancel(); return }
-                    self.adopt(CommandLink(socket: FramedSocket(connection: connection), profile: self.profile, role: .responder), label: "inbound")
+                    guard let self else { connection.cancel(); return }
+                    accept(self, connection)
                 }
             }
             listener.start(queue: .main)
         }
         guard let port = try await Self.port(of: listener) else {
             // Drop it so the next attempt starts over; teardown may already have replaced it.
-            if commandListener === listener { listener.cancel(); commandListener = nil }
-            throw GalaxyError.rejected(String(localized: "Nessuna porta per il canale di comando."))
+            if self[keyPath: slot] === listener { listener.cancel(); self[keyPath: slot] = nil }
+            throw GalaxyError.rejected(failure)
         }
         return port
     }
@@ -890,38 +900,20 @@ final class PhoneConnection {
     private var inboundFeatures: [FeatureConnection] = []
 
     /// Listener the phone may use for feature sockets; inbound sockets are authenticated and logged.
-    /// Concurrent callers wait on the listener already being set up instead of creating another.
     private func sdkListenerPort() async throws -> UInt16 {
-        let listener: NWListener
-        if let existing = sdkListener {
-            listener = existing
-        } else {
-            listener = try NWListener(using: .tcp, on: .any)
-            sdkListener = listener
-            listener.newConnectionHandler = { [weak self] connection in
-                MainActor.assumeIsolated {
-                    guard let self else { connection.cancel(); return }
-                    let pending = self.inboundFeatures.filter { !$0.isAuthenticated }
-                    switch InboundAdmission.decide(authenticated: self.inboundFeatures.count - pending.count, pending: pending.count, limit: 3) {
-                    case .accept: break
-                    case .acceptClosingOldestPending: pending.first?.close()
-                    case .refuse: connection.cancel(); return
-                    }
-                    Log.link.info("Phone opened an inbound feature socket")
-                    let feature = FeatureConnection(socket: FramedSocket(connection: connection), keys: self.sdkKeys)
-                    feature.onClose = { [weak self, weak feature] _ in self?.inboundFeatures.removeAll { $0 === feature } }
-                    self.inboundFeatures.append(feature)
-                    feature.start()
-                }
+        try await listenerPort(\.sdkListener, using: .tcp, failure: String(localized: "Nessuna porta per la funzione.")) { owner, connection in
+            let pending = owner.inboundFeatures.filter { !$0.isAuthenticated }
+            switch InboundAdmission.decide(authenticated: owner.inboundFeatures.count - pending.count, pending: pending.count, limit: 3) {
+            case .accept: break
+            case .acceptClosingOldestPending: pending.first?.close()
+            case .refuse: connection.cancel(); return
             }
-            listener.start(queue: .main)
+            Log.link.info("Phone opened an inbound feature socket")
+            let feature = FeatureConnection(socket: FramedSocket(connection: connection), keys: owner.sdkKeys)
+            feature.onClose = { [weak owner, weak feature] _ in owner?.inboundFeatures.removeAll { $0 === feature } }
+            owner.inboundFeatures.append(feature)
+            feature.start()
         }
-        guard let port = try await Self.port(of: listener) else {
-            // Drop it so the next attempt starts over; teardown may already have replaced it.
-            if sdkListener === listener { listener.cancel(); sdkListener = nil }
-            throw GalaxyError.rejected(String(localized: "Nessuna porta per la funzione."))
-        }
-        return port
     }
 
     /// The phone wants our image: open the clipboard core session (app 102) first.
