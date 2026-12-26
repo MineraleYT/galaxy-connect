@@ -75,15 +75,13 @@ final class PhoneConnection {
     private var imageChannel: ImageChannel?
     private var wifiLinks: [CommandLink] = []
     private var commandListener: NWListener?
-    private var featureReply: CheckedContinuation<Bool, Never>?
-    private var featureWaiters: [UInt8: CheckedContinuation<FeatureProtocol.Reply, Never>] = [:]
+    /// The `id` of a waiter is its request's: a timeout acts only if its request is still the current one.
+    private var featureReply: (id: UUID, continuation: CheckedContinuation<Bool, Never>)?
+    private var featureWaiters: [UInt8: (id: UUID, continuation: CheckedContinuation<FeatureProtocol.Reply, Never>)] = [:]
     private var handoff = HandoffTracker()
     private var handoffTimer: Timer?
     /// `GET_DATA` requests on their way, per app: the page asked for and who waits for the answer.
     private var handoffWaiters: [UInt8: (id: UUID, announcement: Handoff.Announcement, waiters: [CheckedContinuation<Handoff.Result?, Never>])] = [:]
-    /// Latest request per waiter: a timeout acts only if its request is still the current one.
-    private var featureReplyToken = 0
-    private var featureWaiterTokens: [UInt8: Int] = [:]
     private var uploads: [ObjectIdentifier: UploadConnection] = [:]
     /// The latest thing copied on this Mac while the link was down, and the pasteboard change it was.
     private var offlineCopy: (content: MacClipboard.Content, changeCount: Int, madeAt: ContinuousClock.Instant)?
@@ -358,7 +356,7 @@ final class PhoneConnection {
            let app = command.payload.first, let waiter = featureWaiters[app],
            let reply = FeatureProtocol.reply(command, appID: app) {
             featureWaiters[app] = nil
-            waiter.resume(returning: reply)
+            waiter.continuation.resume(returning: reply)
             return
         }
         if packet.handler == CommandPacket.Handler.sdkClient.rawValue, ClipboardFeature.isPhoneRequest(command) {
@@ -380,7 +378,7 @@ final class PhoneConnection {
             Log.clipboard.info("Clipboard core session reply: \(accepted ? "accepted" : "refused", privacy: .public)")
             let pending = featureReply
             featureReply = nil
-            pending?.resume(returning: accepted)
+            pending?.continuation.resume(returning: accepted)
             return
         }
         #if DEBUG
@@ -738,10 +736,10 @@ final class PhoneConnection {
         inboundFeatures = []
         let pending = featureReply
         featureReply = nil
-        pending?.resume(returning: false)
+        pending?.continuation.resume(returning: false)
         let waiters = featureWaiters
         featureWaiters = [:]
-        waiters.values.forEach { $0.resume(returning: .refused(String(localized: "connessione chiusa"))) }
+        waiters.values.forEach { $0.continuation.resume(returning: .refused(String(localized: "connessione chiusa"))) }
         keepAliveTimer?.invalidate()
         keepAliveTimer = nil
         statusTimer?.invalidate()
@@ -865,16 +863,15 @@ final class PhoneConnection {
         let request = try FeatureProtocol.request(appID: appID, local: profile.localAddress, networks: advertisedNetworks(),
                                                   sdkPort: sdkPort, commandPort: try await commandPort())
         let reply = await withCheckedContinuation { (continuation: CheckedContinuation<FeatureProtocol.Reply, Never>) in
-            featureWaiters[appID]?.resume(returning: .refused(String(localized: "richiesta sostituita")))
-            featureWaiters[appID] = continuation
-            let token = (featureWaiterTokens[appID] ?? 0) &+ 1
-            featureWaiterTokens[appID] = token
+            featureWaiters[appID]?.continuation.resume(returning: .refused(String(localized: "richiesta sostituita")))
+            let id = UUID()
+            featureWaiters[appID] = (id, continuation)
             send(.sdkClient, request)
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(45))
-                guard let self, self.featureWaiterTokens[appID] == token,
-                      let waiter = self.featureWaiters.removeValue(forKey: appID) else { return }
-                waiter.resume(returning: .refused(String(localized: "il telefono non ha risposto (controlla la richiesta sul telefono)")))
+                guard let self, let waiter = self.featureWaiters[appID], waiter.id == id else { return }
+                self.featureWaiters[appID] = nil
+                waiter.continuation.resume(returning: .refused(String(localized: "il telefono non ha risposto (controlla la richiesta sul telefono)")))
             }
         }
         switch reply {
@@ -939,16 +936,15 @@ final class PhoneConnection {
                     let port = try await commandPort()
                     let request = try ClipboardFeature.request(local: profile.localAddress, networks: networks, commandPort: port)
                     let accepted = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-                        self.featureReply?.resume(returning: false)
-                        self.featureReply = continuation
-                        self.featureReplyToken &+= 1
-                        let token = self.featureReplyToken
+                        self.featureReply?.continuation.resume(returning: false)
+                        let id = UUID()
+                        self.featureReply = (id, continuation)
                         self.send(.sdkClient, request, via: route)
                         Task { [weak self] in
                             try? await Task.sleep(for: .seconds(10))
-                            guard let self, self.featureReplyToken == token, let pending = self.featureReply else { return }
+                            guard let self, let pending = self.featureReply, pending.id == id else { return }
                             self.featureReply = nil
-                            pending.resume(returning: false)
+                            pending.continuation.resume(returning: false)
                         }
                     }
                     // Give the phone time to open its Wi-Fi command link. If it refused, it opens none.
