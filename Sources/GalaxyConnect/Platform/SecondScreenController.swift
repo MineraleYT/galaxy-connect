@@ -927,7 +927,7 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
             self.sendQueue.async {
                 if self.statsEnabled {
                     self.stats.add(capture: captureDelay, encode: encoded - submitted, queued: CACurrentMediaTime() - encoded,
-                                   bytes: sample.totalSampleSize, keyFrame: !((CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]])?.first?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false))
+                                   bytes: sample.totalSampleSize, keyFrame: sample.isKeyFrame)
                 }
                 self.send(sample, captured: stamp, isRepeat: capturedAt == nil)
                 if self.statsEnabled { self.measureSend(since: encoded) }
@@ -939,13 +939,13 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
 
     private func send(_ sample: CMSampleBuffer, captured: Double, isRepeat: Bool) {
         guard let block = sample.dataBuffer, let format = sample.formatDescription else { return }
-        let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]]
-        let keyFrame = !(attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false)
+        let keyFrame = sample.isKeyFrame
 
         var annexB = Data()
         let startCode: [UInt8] = [0, 0, 0, 1]
         if keyFrame {
-            for parameterSet in parameterSets(of: format) { annexB += startCode + parameterSet }
+            // SPS and PPS (HEVC: VPS too).
+            for parameterSet in format.parameterSets { annexB += startCode + parameterSet }
         }
         // AVCC (4-byte big-endian lengths) -> Annex B.
         var length = 0
@@ -976,19 +976,6 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         if frames % 600 == 1 { Log.link.info("Second screen: \(self.frames, privacy: .public) frames sent") }
     }
 
-    /// SPS and PPS (HEVC: VPS too), sent before every key frame.
-    private func parameterSets(of format: CMFormatDescription) -> [Data] {
-        let read = codec == .hevc ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex : CMVideoFormatDescriptionGetH264ParameterSetAtIndex
-        var count = 0
-        _ = read(format, 0, nil, nil, &count, nil)
-        return (0..<count).compactMap { index in
-            var pointer: UnsafePointer<UInt8>?
-            var size = 0
-            guard read(format, index, &pointer, &size, nil, nil) == noErr, let pointer else { return nil }
-            return Data(bytes: pointer, count: size)
-        }
-    }
-
     /// Time from the encoder's output until the frame's last USB transfer completed.
     private func measureSend(since encoded: Double) {
         let done: () -> Void = { [weak self] in
@@ -1001,6 +988,10 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         }
         if let tunnel { tunnel.whenSent(done) } else { done() }
     }
+}
+
+private extension CMSampleBuffer {
+    var isKeyFrame: Bool { !(sampleAttachments.first?[.notSync] as? Bool ?? false) }
 }
 
 /// Development transport: forwards the tablet's MICE port and our RTSP port

@@ -531,18 +531,12 @@ final class H264Decoder {
         }
         let sample = H264Depacketizer.avcc(unit.nalUnits)
         guard !sample.isEmpty, let format, let session else { return }
-        var block: CMBlockBuffer?
-        guard CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: sample.count, blockAllocator: nil,
-                                                 customBlockSource: nil, offsetToData: 0, dataLength: sample.count, flags: 0,
-                                                 blockBufferOut: &block) == noErr, let block else { return }
-        sample.withUnsafeBytes { _ = CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: sample.count) }
-        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(value: CMTimeValue(unit.timestamp), timescale: 90_000),
+        let timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(value: CMTimeValue(unit.timestamp), timescale: 90_000),
                                         decodeTimeStamp: .invalid)
-        var size = sample.count
-        var buffer: CMSampleBuffer?
-        guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1,
-                                        sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1,
-                                        sampleSizeArray: &size, sampleBufferOut: &buffer) == noErr, let buffer else { return }
+        guard let block = try? CMBlockBuffer(length: sample.count) else { return }
+        try? sample.withUnsafeBytes(block.replaceDataBytes)
+        guard let buffer = try? CMSampleBuffer(dataBuffer: block, formatDescription: format, numSamples: 1,
+                                               sampleTimings: [timing], sampleSizes: [sample.count]) else { return }
         let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: buffer, flags: [._EnableAsynchronousDecompression], infoFlagsOut: nil) { [weak self] status, _, image, pts, _ in
             guard let self else { return }
             if status != noErr {
@@ -569,17 +563,11 @@ final class H264Decoder {
 
     private func makeSession(_ sets: [Data]) -> Bool {
         invalidate()
-        var description: CMVideoFormatDescription?
-        let status = sets[0].withUnsafeBytes { spsBytes in
-            sets[1].withUnsafeBytes { ppsBytes in
-                let pointers = [spsBytes.bindMemory(to: UInt8.self).baseAddress!, ppsBytes.bindMemory(to: UInt8.self).baseAddress!]
-                let sizes = [sets[0].count, sets[1].count]
-                return CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: nil, parameterSetCount: 2, parameterSetPointers: pointers,
-                                                                           parameterSetSizes: sizes, nalUnitHeaderLength: 4, formatDescriptionOut: &description)
-            }
-        }
-        guard status == noErr, let description else {
-            Log.camera.error("Camera share: bad parameter sets (\(status, privacy: .public))")
+        let description: CMVideoFormatDescription
+        do {
+            description = try CMVideoFormatDescription(h264ParameterSets: sets)
+        } catch {
+            Log.camera.error("Camera share: bad parameter sets (\((error as NSError).code, privacy: .public))")
             return false
         }
         let attributes: [CFString: Any] = [
@@ -591,8 +579,7 @@ final class H264Decoder {
                                                 imageBufferAttributes: attributes as CFDictionary, outputCallback: nil,
                                                 decompressionSessionOut: &created)
         guard made == noErr, let created else { return false }
-        let dimensions = CMVideoFormatDescriptionGetDimensions(description)
-        Log.camera.info("Camera share: decoding \(dimensions.width, privacy: .public)x\(dimensions.height, privacy: .public)")
+        Log.camera.info("Camera share: decoding \(description.dimensions.width, privacy: .public)x\(description.dimensions.height, privacy: .public)")
         VTSessionSetProperty(created, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         format = description
         session = created
@@ -601,18 +588,11 @@ final class H264Decoder {
     }
 
     private func deliver(_ image: CVImageBuffer, pts: CMTime) {
-        var description: CMVideoFormatDescription?
-        guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: image, formatDescriptionOut: &description) == noErr,
-              let description else { return }
-        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
-        var sample: CMSampleBuffer?
-        guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: image, formatDescription: description,
-                                                       sampleTiming: &timing, sampleBufferOut: &sample) == noErr, let sample else { return }
-        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true), CFArrayGetCount(attachments) > 0 {
-            let dictionary = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
-            CFDictionarySetValue(dictionary, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
-                                 Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
-        }
+        let timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
+        guard let description = try? CMVideoFormatDescription(imageBuffer: image),
+              let sample = try? CMSampleBuffer(imageBuffer: image, formatDescription: description, sampleTiming: timing) else { return }
+        // Never empty: a sample buffer made from an image holds exactly one sample.
+        sample.sampleAttachments[0][.displayImmediately] = true
         let decoded = lock.withLock { counters.decoded += 1; return counters.decoded }
         if decoded == 1 { Log.camera.info("Camera share: first frame decoded") }
         onFrame(sample)

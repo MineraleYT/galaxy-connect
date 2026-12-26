@@ -306,14 +306,9 @@ final class FrameFitter {
     }
 
     private func stamped(_ image: CVPixelBuffer, at time: CMTime) -> CMSampleBuffer? {
-        if format == nil || !CMVideoFormatDescriptionMatchesImageBuffer(format!, imageBuffer: image) {
-            format = nil
-            CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: image, formatDescriptionOut: &format)
-        }
+        if format?.matchesImageBuffer(image) != true { format = try? CMVideoFormatDescription(imageBuffer: image) }
         guard let format else { return nil }
-        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 30), presentationTimeStamp: time, decodeTimeStamp: .invalid)
-        var sample: CMSampleBuffer?
-        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: image, formatDescription: format, sampleTiming: &timing, sampleBufferOut: &sample)
-        return sample
+        let timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 30), presentationTimeStamp: time, decodeTimeStamp: .invalid)
+        return try? CMSampleBuffer(imageBuffer: image, formatDescription: format, sampleTiming: timing)
     }
 }
