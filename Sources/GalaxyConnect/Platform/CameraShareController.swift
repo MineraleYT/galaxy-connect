@@ -33,15 +33,23 @@ final class CameraShareController {
     /// Bumped by every `connect` and `disconnect`: a start that the phone
     /// answers after the camera was turned off here is dropped.
     private var attempt = 0
+    /// Bumped whenever a stream is torn down: the frames it was still decoding
+    /// come out later, and must not pass for the next stream's.
+    private var streamAttempt = 0
 
     func connect(using phone: PhoneConnection) {
+        connect { try await phone.startFeature(appID: CameraShare.appID) }
+    }
+
+    /// `startFeature` asks the phone for its endpoint; the tests give their own.
+    func connect(startFeature: @escaping () async throws -> (ip: String, port: UInt16, keys: [Data])) {
         guard connection == nil else { return }
         state = .connecting
         attempt += 1
         let current = attempt
         Task { [self] in
             do {
-                let (ip, port, keys) = try await phone.startFeature(appID: CameraShare.appID)
+                let (ip, port, keys) = try await startFeature()
                 guard attempt == current else {
                     Log.camera.info("Camera share: start answered after it was cancelled, dropped")
                     return
@@ -162,12 +170,13 @@ final class CameraShareController {
 
     private func play(host: String, port: UInt16) {
         teardownStream()
+        let current = streamAttempt
         do {
             let stream = try CameraStream(phoneIP: host) { [weak self] sample in
                 // Handed straight to the main queue and never touched again here.
                 nonisolated(unsafe) let sample = sample
                 DispatchQueue.main.async {
-                    guard let self else { return }
+                    guard let self, self.streamAttempt == current else { return }
                     if self.state == .starting { self.state = .streaming }
                     self.onFrame?(sample)
                 }
@@ -205,6 +214,7 @@ final class CameraShareController {
     }
 
     private func teardownStream() {
+        streamAttempt += 1
         rtsp?.close()
         rtsp = nil
         stream?.close()
