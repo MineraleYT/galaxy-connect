@@ -457,6 +457,147 @@ the app opens one only for keys and closes it after 20 s without keys. Opening t
 already on, the keys use that session. Basic Windows Set 1 scan codes equal Linux codes; extended ones (`E0xx`, as
 `ScanCodes` sends arrows, Home/End, Cmd) are outside Linux's range (untested).
 
+### Phone notifications on the Mac
+
+Feasibility study, 24 December 2026. **Nothing is implemented, and nothing here was tried on a
+phone.** "Verified" below means read in the source code or official page named; the AOSP files
+are from branch `android16-release`, and One UI may differ. No extra app on the phone is a
+requirement, so the choice is Phone Link's protocol, if passing through Microsoft is acceptable.
+
+| Route | Every app | Codes (OTP) | On the phone | Verdict |
+|---|---|---|---|---|
+| Samsung continuity (MCFDs) | – | – | – | no known notification handler |
+| Phone Link's protocol, with Link to Windows on the phone | yes | reported to work on Galaxy | already there on most Galaxy phones; Microsoft account | **only full route without an extra app**, but through Microsoft's servers |
+| Bluetooth MAP | no, messages only | SMS | allow message access | not enough |
+| Own Android app (`NotificationListenerService`) | yes | yes, with a companion association | install an APK, two approvals | the private route; set aside, it is an extra app |
+| KDE Connect's Android app, protocol on the Mac | yes | hidden, unless `adb` is used once | app from the Play Store | set aside, extra app |
+| Samsung Flow's Android app, protocol on the Mac | yes, says Samsung | unknown | app from a store | set aside, extra app and unknown protocol |
+| `adb shell dumpsys notification` | yes | yes | wireless debugging always on | rejected |
+
+#### Verified
+
+**Samsung's protocol.** None of the handlers listed above carries notifications.
+A Galaxy Book gets them from Microsoft's Phone Link and its app on the phone, Link to Windows
+(`com.microsoft.appmanager`), which Samsung
+[preinstalls on select phones](https://support.microsoft.com/en-us/topic/phone-link-requirements-and-setup-cd2a1ee7-75a7-66a6-9d4e-bf22e735f9e3).
+
+**Phone Link's protocol.** Read in two independent MIT projects, without running them:
+[phone-link](https://github.com/nnnlog/phone-link) (Rust, macOS and Linux, commit `71f1896`) and
+[linkmyphone](https://github.com/YMGPwcca/linkmyphone) (Go, Linux, commit `a8712ac`).
+- *Path.* Phone and computer each open a WebSocket to Microsoft's relay
+  (`dcg.microsoft.com/relayhub/`, SignalR with MessagePack). Neither project has a local path for
+  notifications; phone-link's direct connection serves screen mirroring, files and the camera.
+- *Privacy.* The connection to the relay is TLS. Both projects read a notification straight out of
+  the relayed packets, with no decryption step, so **there is no end-to-end encryption and
+  Microsoft's relay is able to read the text**, codes included. Whether it keeps any is not known.
+- *Identity.* The computer signs in to a Microsoft account, creates a P-384 key and certificate,
+  enrols as a Phone Link device (`PL`), and gets the account's phones with their certificates.
+  A new phone is paired with a QR code or a PIN.
+- *Two ways to sign in.* phone-link imitates Windows' token broker and recovers a device key from
+  Microsoft's obfuscated licence data. linkmyphone uses the ordinary device code page, which is
+  much simpler. Both present Phone Link's own client ID.
+- *Messages.* The phone sends `/legacy/phonecontent` with `contentType=notifications`: a list of
+  keys, operations (1 posted, 2 removed, 3 already there) and JSON bodies with app, title, text,
+  icons and actions. The computer sends `/notifications` to dismiss, resynchronise, run an action
+  or reply. Settings per app exist too.
+
+linkmyphone's authors report arrival, dismissal and reply working on a Galaxy S23 that was
+already linked to a Windows PC. We have not repeated that.
+
+*Codes.* phone-link models a separate permission for sensitive notifications, off until the phone
+grants it. Sources disagree on the result: Microsoft says they
+[stay hidden on Android 15 and later](https://support.microsoft.com/en-US/Windows/apps/phonelink/troubleshooting-notifications-in-the-phone-link),
+while Android Authority describes
+[a prompt that allows them](https://www.androidauthority.com/phone-link-sensitive-notifications-fix-3540158).
+
+*Risks.* The protocol is private: Microsoft can change it or refuse clients that are not its own,
+and phone-link's README warns of possible action on the account. Microsoft's terms were not reviewed.
+
+**Bluetooth MAP** carries messages, not notifications.
+- The phone's server declares SMS/MMS, plus e-mail or IM only for apps that ship a content
+  provider made for MAP (`BluetoothMapMasInstance.createMasSdpRecord`,
+  `BluetoothMapAccountLoader.parsePackages`). An ordinary app's notification never goes through it.
+- macOS has no MAP client API. The public IOBluetooth headers have only the UUIDs
+  (`0x1132`–`0x1134`) and the pieces to write one: `IOBluetoothOBEXSession`, and
+  `publishedServiceRecordWithDictionary:` for the Mac's own notification server record.
+- It needs a Bluetooth classic link, which stops the continuity link from opening if it is
+  there first (see "Classic link blocks the continuity link").
+- For texts, PR #182 already has a route without Bluetooth.
+
+**`NotificationListenerService`** gives an app every notification posted, changed or removed,
+once the user grants "Notification access". Two Android rules shape the design:
+- *Hidden codes.* Since Android 15, listeners that are not trusted get "Sensitive notification
+  content hidden" in place of notifications with codes. A listener is trusted if it holds
+  `RECEIVE_SENSITIVE_NOTIFICATIONS` (signature or role only), is signed by the platform, has the
+  matching app op, or **has an association in `CompanionDeviceManager`**
+  (`NotificationManagerService.isAppTrustedNotificationListenerService`). The
+  `COMPANION_DEVICE_COMPUTER` role is for system apps only, but the association needs no role.
+  A self-managed association needs a privileged permission; a Bluetooth one does not, and a
+  request for one address also looks among the devices already paired
+  (`CompanionDeviceDiscoveryService.checkBoundDevicesIfNeeded`).
+- *Restricted settings.* For an app installed from a downloaded or local file, "Notification
+  access" is blocked until the user picks "Allow restricted settings" in the app's info page
+  (`EnhancedConfirmationService.isPackageEcmGuarded`). `requestNotificationAccess` of
+  `CompanionDeviceManager` checks the same thing.
+
+**Installing an APK on a Galaxy.** Samsung's Auto Blocker stops apps from outside the stores and
+is on by default on models released with One UI 6.1.1 or later
+([Samsung](https://www.samsung.com/ie/support/mobile-devices/protect-your-galaxy-device-with-the-new-auto-blocker-feature/)).
+Google's [developer verification](https://developer.android.com/developer-verification) started in
+some countries on 30 September 2026 and goes global in 2027: an unregistered developer's app will
+then need the "advanced flow". A limited distribution account is another way, and installs over
+`adb` are exempt.
+
+**KDE Connect** (Android 1.37.8, source read) does most of this today: mutual TLS with
+certificates kept from pairing, a verification code shown on both sides, per-app choice, and a
+cancel packet when a notification goes away. But it creates no companion association, so codes
+arrive hidden; [its wiki](https://userbase.kde.org/KDEConnect) gives an `adb appops` command that
+may not work on every phone. It also asks for many permissions we don't need (files, SMS, call
+log, location), and its code is GPL: this MIT project could implement the protocol, not copy it.
+
+**Samsung Flow** still lists notification sync, and is
+[on Google Play](https://play.google.com/store/apps/details?id=com.samsung.android.galaxycontinuity)
+for Android 12 and later. It is a separate app with its own pairing, not part of MCFDs.
+
+**adb.** `dumpsys notification --noredact` prints the full text, but it has to be polled and keeps
+a debugging channel open on the phone that can do far more than read notifications.
+
+#### Hypotheses, still to check on a phone
+
+- The device code sign-in works from a Mac, and QR pairing works after it with no Windows PC involved.
+- Codes arrive in full through Link to Windows on One UI.
+- The phone keeps delivering with the screen off, and can stay linked to a Windows PC as well.
+
+For the routes set aside:
+
+- One UI applies the same companion association rule, so codes arrive in full.
+- One UI keeps the listener bound in the background without a battery exception.
+- The association finds a Mac already paired over Bluetooth, and does not disturb the continuity link.
+- An APK installed over `adb` skips "Allow restricted settings".
+- Galaxy phones offer MAP to a Mac, and a Mac can register for its new message events.
+- Samsung Flow's protocol can be reproduced: its pairing, its encryption and how it treats codes are unknown.
+
+#### Proposed design, if Microsoft's relay is acceptable
+
+- **Transport.** Port to Swift only what notifications need: device code sign-in, enrolment, QR
+  pairing, relay and the notification messages. phone-link covers far more than we need, and
+  embedding it would add a Rust toolchain to the build.
+- **Consent.** Off at first. Before sign-in the app says that notifications, codes and private
+  messages included, pass through Microsoft's servers and can be read there.
+- **Account.** Tokens and private keys go in the Keychain. Turning the feature off signs out and
+  deletes them.
+- **Switch and apps.** One switch per device. Excluded apps are set on the phone through the
+  protocol's own settings, so that they are never sent, and dropped on the Mac as well.
+- **Updates.** The phone's key identifies the Mac's notification: an update replaces it and a
+  removal takes it away.
+- **No duplicates.** Skip ongoing and group summary notifications and media players. Skip calls
+  while Calls is on, and the default SMS app while Texts (PR #182) is on.
+- **Privacy.** Contents never reach logs or files of ours. macOS does keep delivered notifications in
+  Notification Center and may show them on the lock screen: the switch has to say so.
+
+Replying from the Mac comes later; the protocol supports it. If the relay is not acceptable, no
+route found covers every app without an extra app on the phone.
+
 ### Remote media data channel
 
 Same data channel as clipboard images (handler 100 command 2, Mac listens) with
