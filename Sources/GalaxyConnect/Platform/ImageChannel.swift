@@ -157,14 +157,14 @@ private final class ImageConnection {
     var onFinish: ((Result<(Data, String), Error>) -> Void)?
     var onMedia: ((Data, String) -> Void)?
     var isMedia: Bool { media != nil }
-    var isAuthenticated: Bool { stage == 2 }
+    var isAuthenticated: Bool { key != nil }
 
     private let connection: NWConnection
     private let responder: Handshake.Responder?
     private let claim: (String) -> ImageChannel.Purpose?
     private var reader = FrameReader(maximumFrame: FrameReader.handshakeLimit)
-    private var stage = 0  // 0 hello, 1 confirm, 2 data
-    private var key = Data()
+    /// Set once the phone has authenticated.
+    private var key: Data?
     private var download: ImageDownload?
     private var media: RemoteMediaDownload?
     private var mediaFiles = 0
@@ -219,10 +219,8 @@ private final class ImageConnection {
                 if let error { self.fail(error); return }
                 if complete {
                     // Remote media: the phone closes the channel after its last file.
-                    if self.media != nil, self.mediaFiles > 0 {
-                        self.finished = true
-                        self.deadline?.cancel()
-                        self.onFinish?(.success((Data(), "")))
+                    if self.mediaFiles > 0 {
+                        self.finish(.success((Data(), "")))
                     } else {
                         self.fail(GalaxyError.rejected(String(localized: "Il telefono ha chiuso il trasferimento.")))
                     }
@@ -235,8 +233,21 @@ private final class ImageConnection {
 
     private func handle(_ frame: Data) throws {
         guard let responder else { throw GalaxyError.rejected(String(localized: "Profilo non valido.")) }
-        switch stage {
-        case 0:
+        if let key {
+            let handler = isMedia ? RemoteMedia.handler : CommandPacket.Handler.clipboard.rawValue
+            for item in try ClipboardData.decode(frame, key: key, handler: handler) {
+                try perform(download?.receive(item) ?? [], key: key)
+                for output in try media?.receive(item) ?? [] {
+                    switch output {
+                    case .send(let command):
+                        send(FrameReader.frame(try ClipboardData.encode(command: command, key: key, handler: handler)))
+                    case .file(let data, let name):
+                        mediaFiles += 1
+                        onMedia?(data, name)
+                    }
+                }
+            }
+        } else if download == nil, media == nil {
             let reply = try responder.answer(CommandPacket(decoding: frame))
             guard let name = responder.channel, ClipboardData.isValidChannelName(name), let purpose = claim(name) else {
                 throw GalaxyError.rejected(String(localized: "Connessione non richiesta."))
@@ -246,52 +257,27 @@ private final class ImageConnection {
             case .remoteMedia: media = RemoteMediaDownload()
             }
             send(reply.framed)
-            stage = 1
-        case 1:
-            key = try responder.confirm(CommandPacket(decoding: frame)).sessionKey
-            stage = 2
+        } else {
+            let key = try responder.confirm(CommandPacket(decoding: frame)).sessionKey
+            self.key = key
             reader.maximumFrame = ProtoWire.maximumMessage
-            if media != nil {
+            if isMedia {
                 // The user may still be taking the picture.
                 setDeadline(.seconds(600), String(localized: "Foto non arrivata in tempo."))
             } else {
                 setDeadline(.seconds(60), String(localized: "Trasferimento dell'immagine scaduto."))
             }
-            try perform(download?.start() ?? [])
-        default:
-            if var media {
-                for item in try ClipboardData.decode(frame, key: key, handler: RemoteMedia.handler) {
-                    for output in try media.receive(item) {
-                        switch output {
-                        case .send(let command):
-                            send(FrameReader.frame(try ClipboardData.encode(command: command, key: key, handler: RemoteMedia.handler)))
-                        case .file(let data, let name):
-                            mediaFiles += 1
-                            onMedia?(data, name)
-                        }
-                    }
-                }
-                self.media = media
-                return
-            }
-            for item in try ClipboardData.decode(frame, key: key) {
-                guard var download else { return }
-                let outputs = try download.receive(item)
-                self.download = download
-                try perform(outputs)
-            }
+            try perform(download?.start() ?? [], key: key)
         }
     }
 
-    private func perform(_ outputs: [ImageDownload.Output]) throws {
+    private func perform(_ outputs: [ImageDownload.Output], key: Data) throws {
         for output in outputs {
             switch output {
             case .send(let command):
                 send(FrameReader.frame(try ClipboardData.encode(command: command, key: key)))
             case .finished(let data, let name):
-                finished = true
-                deadline?.cancel()
-                onFinish?(.success((data, name)))
+                finish(.success((data, name)))
                 // Let the final "done" command leave before closing.
                 Task { [connection] in
                     try? await Task.sleep(for: .seconds(1))
@@ -305,12 +291,15 @@ private final class ImageConnection {
         connection.send(content: data, completion: .contentProcessed { _ in })
     }
 
-    private func fail(_ error: Error) {
+    private func fail(_ error: Error) { finish(.failure(error)) }
+
+    private func finish(_ result: Result<(Data, String), Error>) {
         guard !finished else { return }
         finished = true
         deadline?.cancel()
-        connection.cancel()
-        onFinish?(.failure(error))
+        // After a success the last command must still leave.
+        if case .failure = result { connection.cancel() }
+        onFinish?(result)
     }
 }
 

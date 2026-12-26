@@ -49,6 +49,69 @@ extension SteadyRowTests {
             #expect(await holds { received == image })
         }
 
+        /// The last answer of an image transfer reaches the phone, and what follows the image is ignored.
+        @Test func theLastAnswerLeavesAfterTheImage() async throws {
+            let channel = ImageChannel(profile: try profile(local: Self.mac, peer: Self.phone))
+            defer { channel.stop() }
+            var received: [Data] = []
+            channel.onImage = { data, _ in received.append(data) }
+            let port = try await channel.port()
+            channel.expect(name: "ab12", sequence: Self.sequence)
+
+            let phone = try PhoneSocket(port: port, profile: profile(local: Self.phone, peer: Self.mac), channel: "ab12")
+            #expect(await holds { phone.wasAskedForImage })
+            let image = Data((0..<1500).map { UInt8($0 % 251) })
+            try phone.send(image: image, sequence: Self.sequence, extraChunk: Data([1, 2, 3]))
+            #expect(await holds { phone.received.last == Command(id: ClipboardData.Op.finish, kind: .request, payload: Data([Self.sequence, 1])) })
+            #expect(await holds { phone.closed })
+            #expect(received == [image])
+        }
+
+        /// Photos and scans we asked for: every file is answered, and the phone closes the channel after the last one.
+        @Test func remoteMediaEndsWhenThePhoneClosesAfterItsFiles() async throws {
+            let channel = ImageChannel(profile: try profile(local: Self.mac, peer: Self.phone))
+            defer { channel.stop() }
+            var files: [Data] = [], names: [String] = [], ends: [String?] = []
+            channel.onMedia = { files.append($0); names.append($1) }
+            channel.onMediaEnd = { ends.append($0) }
+            let port = try await channel.port()
+            channel.expectMedia(name: "ab12")
+
+            let phone = try PhoneSocket(port: port, profile: profile(local: Self.phone, peer: Self.mac), channel: "ab12",
+                                        handler: RemoteMedia.handler)
+            #expect(await holds { phone.isAuthenticated })
+            // Larger than a chunk and than one read of the socket.
+            let photos = [251, 241].map { modulus in Data((0..<700_000).map { UInt8($0 % modulus) }) }
+            for (index, photo) in photos.enumerated() { try phone.send(file: photo, name: "\(index).jpg") }
+            #expect(await holds { phone.received.count == 2 })
+            #expect(phone.received == [RemoteMedia.fileReceived(), RemoteMedia.fileReceived()])
+            #expect(files == photos)
+            #expect(names == ["0.jpg", "1.jpg"])
+            #expect(ends.isEmpty)
+
+            phone.close()
+            #expect(await holds { !ends.isEmpty })
+            #expect(ends == [nil])
+        }
+
+        @Test func remoteMediaFailsWhenThePhoneClosesWithoutAFile() async throws {
+            let channel = ImageChannel(profile: try profile(local: Self.mac, peer: Self.phone))
+            defer { channel.stop() }
+            var files = 0, ends: [String?] = []
+            channel.onMedia = { _, _ in files += 1 }
+            channel.onMediaEnd = { ends.append($0) }
+            let port = try await channel.port()
+            channel.expectMedia(name: "ab12")
+
+            let phone = try PhoneSocket(port: port, profile: profile(local: Self.phone, peer: Self.mac), channel: "ab12",
+                                        handler: RemoteMedia.handler)
+            #expect(await holds { phone.isAuthenticated })
+            phone.close()
+            #expect(await holds { !ends.isEmpty })
+            #expect(ends.count == 1 && ends.first != .some(nil))
+            #expect(files == 0)
+        }
+
         private static let mac = "02:00:00:00:00:01"
         private static let phone = "02:00:00:00:00:02"
 
@@ -81,16 +144,21 @@ extension SteadyRowTests {
     }
 }
 
-/// The phone's side of an image transfer.
+/// The phone's side of an image or remote media transfer.
 @MainActor private final class PhoneSocket {
     private(set) var closed = false
+    /// The commands the Mac sent on the channel.
+    private(set) var received: [Command] = []
     /// The Mac authenticated us and asked which image was copied.
-    private(set) var wasAskedForImage = false
+    var wasAskedForImage: Bool { received.contains { $0.id == ClipboardData.Op.uriList } }
+    var isAuthenticated: Bool { key != nil }
     private let socket: FramedSocket
     private let handshake: Handshake.Initiator
+    private let handler: UInt64
     private var key: Data?
 
-    init(port: UInt16, profile: AccountProfile, channel: String) throws {
+    init(port: UInt16, profile: AccountProfile, channel: String, handler: UInt64 = CommandPacket.Handler.clipboard.rawValue) throws {
+        self.handler = handler
         socket = FramedSocket(host: "127.0.0.1", port: port)
         handshake = try Handshake.Initiator(profile: profile)
         let hello = try handshake.hello(channel: channel).encoded
@@ -103,10 +171,7 @@ extension SteadyRowTests {
 
     private func handle(_ frame: Data) throws {
         if let key {
-            let items = try ClipboardData.decode(frame, key: key)
-            if items.contains(where: { if case .command(let command) = $0 { command.id == ClipboardData.Op.uriList } else { false } }) {
-                wasAskedForImage = true
-            }
+            for case .command(let command) in try ClipboardData.decode(frame, key: key, handler: handler) { received.append(command) }
         } else {
             let (confirmation, result) = try handshake.finish(CommandPacket(decoding: frame))
             key = result.sessionKey
@@ -115,13 +180,26 @@ extension SteadyRowTests {
         }
     }
 
-    func send(image: Data, sequence: UInt8) throws {
+    func close() { socket.close("") }
+
+    func send(file: Data, name: String) throws {
+        let key = try #require(key)
+        let info = Data(#"{"fileName":"\#(name)","fileSize":\#(file.count),"returnType":1}"#.utf8)
+        socket.send(try ClipboardData.encode(command: Command(id: 3, kind: .request, payload: info), key: key, handler: handler))
+        for start in stride(from: 0, to: file.count, by: ClipboardData.chunkSize) {
+            socket.send(try ClipboardData.encode(chunk: file[start..<min(start + ClipboardData.chunkSize, file.count)], key: key))
+        }
+    }
+
+    /// `extraChunk` follows the image in the same frame.
+    func send(image: Data, sequence: UInt8, extraChunk: Data? = nil) throws {
         let key = try #require(key)
         let list = #"[{"relativePath":"a.png","uri":"content://clip/1","size":\#(image.count),"isFolder":false}]"#
         socket.send(try ClipboardData.encode(chunk: Data(list.utf8), key: key))
         socket.send(try ClipboardData.encode(command: Command(id: ClipboardData.Op.uriList, kind: .response, payload: Data([sequence, 0])), key: key))
         let header = Data([16]) + ClipboardData.length(image.count)
         socket.send(try ClipboardData.encode(command: Command(id: ClipboardData.Op.fileRequest, kind: .response, payload: header), key: key))
-        socket.send(try ClipboardData.encode(chunk: image, key: key))
+        let extra = try extraChunk.map { try ClipboardData.encode(chunk: $0, key: key) } ?? Data()
+        socket.send(try ClipboardData.encode(chunk: image, key: key) + extra)
     }
 }
