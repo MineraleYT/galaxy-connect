@@ -514,6 +514,10 @@ public struct USBTunnelSession: Sendable {
 func le16(_ values: UInt16...) -> Data { values.withUnsafeBytes { Data($0) } }
 func le32(_ values: UInt32...) -> Data { values.withUnsafeBytes { Data($0) } }
 
+/// The values one after the other, big-endian.
+func be16(_ values: UInt16...) -> Data { values.map(\.bigEndian).withUnsafeBytes { Data($0) } }
+func be32(_ values: UInt32...) -> Data { values.map(\.bigEndian).withUnsafeBytes { Data($0) } }
+
 extension Data {
     func u32(at offset: Int) -> UInt32? {
         guard offset >= 0, offset + 4 <= count else { return nil }

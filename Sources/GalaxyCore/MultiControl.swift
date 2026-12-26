@@ -17,7 +17,7 @@ public enum MultiControlWire {
     }
 
     /// `K` + up/down + Windows scan code (big-endian).
-    public static func key(scanCode: UInt16, down: Bool) -> Data { Data([0x4B, down ? 0 : 1, UInt8(scanCode >> 8), UInt8(scanCode & 0xFF)]) }
+    public static func key(scanCode: UInt16, down: Bool) -> Data { Data([0x4B, down ? 0 : 1]) + be16(scanCode) }
 
     /// `C` + up/down + button (1 left, 2 right, 3 middle).
     public static func click(button: UInt8, down: Bool) -> Data { Data([0x43, down ? 0 : 1, button]) }
@@ -25,7 +25,7 @@ public enum MultiControlWire {
     /// `M` (move) or `W` (wheel) + Int16 dx + Int16 dy + elapsed ms.
     public static func motion(dx: Int, dy: Int, wheel: Bool = false, elapsed: UInt8 = 0) -> Data {
         let x = UInt16(bitPattern: Int16(clamping: dx)), y = UInt16(bitPattern: Int16(clamping: dy))
-        return Data([wheel ? 0x57 : 0x4D, UInt8(x >> 8), UInt8(x & 0xFF), UInt8(y >> 8), UInt8(y & 0xFF), elapsed])
+        return Data([wheel ? 0x57 : 0x4D]) + be16(x, y) + [elapsed]
     }
 
     /// (-100, -100) is a reserved "focus returned" marker on the phone; split it.

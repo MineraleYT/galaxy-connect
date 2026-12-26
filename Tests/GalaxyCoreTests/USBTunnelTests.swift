@@ -50,6 +50,11 @@ import Testing
         return session
     }
 
+    @Test func byteOrder() {
+        #expect(le16(0x0102, 0xFF00) == Data([2, 1, 0, 0xFF]) && le32(0x0102_0304, 5) == Data([4, 3, 2, 1, 5, 0, 0, 0]))
+        #expect(be16(0x0102, 0xFF00) == Data([1, 2, 0xFF, 0]) && be32(0x0102_0304, 5) == Data([1, 2, 3, 4, 0, 0, 0, 5]))
+    }
+
     @Test func framesAndSplitsMessages() throws {
         let keepAlive = USBTunnel.Message(.keepAlive, kind: .request, sequence: 12)
         #expect(keepAlive.encoded == hex("434f4e4e0a00000014000000010000000c000000"))
