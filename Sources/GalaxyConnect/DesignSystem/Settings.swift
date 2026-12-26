@@ -223,7 +223,6 @@ struct PrimaryButtonStyle: ButtonStyle {
 /// Hovering shows a hint; clicking again hides it.
 struct RevealableText: View {
     let text: String
-    var hint: LocalizedStringKey = "Clic per mostrare l'email"
     @State private var revealed = false
     @State private var hovering = false
 
@@ -243,7 +242,7 @@ struct RevealableText: View {
             .pointerStyle(.link)
             .overlay(alignment: .top) {
                 if hovering && !revealed {
-                    Text(hint)
+                    Text("Clic per mostrare l'email")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Theme.foreground)
                         .fixedSize()
@@ -259,7 +258,7 @@ struct RevealableText: View {
             }
             .zIndex(hovering ? 1 : 0)
             .accessibilityLabel(revealed ? Text(verbatim: text) : Text("Email nascosta"))
-            .accessibilityHint(revealed ? Text("Nascondi l'email") : Text(hint))
+            .accessibilityHint(revealed ? Text("Nascondi l'email") : Text("Clic per mostrare l'email"))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { withAnimation { revealed.toggle() } }
     }
@@ -271,11 +270,6 @@ struct SharePickerButton<Label: View>: View {
     let items: () -> [Any]
     @ViewBuilder let label: Label
     @State private var anchor = ViewAnchor()
-
-    init(items: @escaping () -> [Any], @ViewBuilder label: () -> Label) {
-        self.items = items
-        self.label = label()
-    }
 
     var body: some View {
         Button {

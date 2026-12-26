@@ -534,7 +534,7 @@ private struct PageContent: View {
     var body: some View {
         switch page {
         case .general: GeneralPage()
-        case .devices: DevicesPage()
+        case .devices: NoDeviceView() // with devices, `PageContainer` shows the hub
         case .clipboard: ClipboardPage()
         case .buds: BudsPage()
         case .calls: CallsPage()
