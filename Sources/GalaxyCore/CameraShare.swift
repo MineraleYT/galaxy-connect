@@ -333,7 +333,7 @@ public struct H264Depacketizer: Sendable {
             damaged = false
             fragment = nil
             if gap { lossBefore = true }
-            if gap || lastSequence == nil, !Self.beginsAccessUnit(packet.payload) { damage("frame head lost") }
+            if gap, !Self.beginsAccessUnit(packet.payload) { damage("frame head lost") }
         } else if gap {
             damaged = true
             fragment = nil
@@ -528,12 +528,9 @@ public struct RTPReorderBuffer: Sendable {
     public var heldCount: Int { held.count }
 
     public mutating func push(_ packet: RTPPacket, now: TimeInterval) -> [RTPPacket] {
-        let newSource = ssrc != packet.ssrc
+        let newSource = ssrc != packet.ssrc   // the first packet too
         ssrc = packet.ssrc
-        guard let expected = next else {
-            next = packet.sequence &+ 1
-            return [packet]
-        }
+        let expected = next ?? packet.sequence
         let distance = Int16(bitPattern: packet.sequence &- expected)
         var out: [RTPPacket] = []
         if newSource || distance > 3000 || distance < -3000 {
@@ -585,7 +582,7 @@ public struct RTPReorderBuffer: Sendable {
 /// them it keeps the full bitrate however many packets Wi-Fi drops.
 public struct RTPLossCounter: Sendable {
     public private(set) var sourceSSRC: UInt32?
-    private var base: UInt32?
+    private var base: UInt32 = 0
     private var highest: UInt32 = 0
     private var received: UInt32 = 0
     private var expectedPrior: UInt32 = 0
@@ -597,13 +594,10 @@ public struct RTPLossCounter: Sendable {
         if sourceSSRC != ssrc {
             self = RTPLossCounter()
             sourceSSRC = ssrc
+            base = UInt32(sequence)
+            highest = base
         }
         received &+= 1
-        guard base != nil else {
-            base = UInt32(sequence)
-            highest = UInt32(sequence)
-            return
-        }
         // Extend the 16-bit sequence with wrap-around cycles.
         let cycles = highest & 0xFFFF_0000
         var extended = cycles | UInt32(sequence)
@@ -614,7 +608,7 @@ public struct RTPLossCounter: Sendable {
 
     /// Fraction lost since the last report (0...255) and cumulative loss, per RFC 3550 A.3.
     public mutating func interval() -> (fraction: UInt8, cumulative: Int32, highest: UInt32) {
-        guard let base else { return (0, 0, 0) }
+        guard sourceSSRC != nil else { return (0, 0, 0) }
         let expected = highest &- base &+ 1
         let cumulative = Int32(bitPattern: expected) &- Int32(bitPattern: received)
         let expectedInterval = expected &- expectedPrior

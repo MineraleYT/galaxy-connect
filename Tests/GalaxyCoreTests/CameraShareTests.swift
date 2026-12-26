@@ -371,6 +371,7 @@ import Testing
 
     @Test func lossCounterAndReport() {
         var counter = RTPLossCounter()
+        #expect(counter.interval() == (0, 0, 0))  // nothing received yet
         for seq: UInt16 in [65530, 65531, 65532, 65535, 0, 1, 2] { counter.record(sequence: seq, ssrc: 0xABCD) }
         // 65533, 65534 missing across the wrap: 9 expected, 7 received.
         let first = counter.interval()
@@ -381,6 +382,17 @@ import Testing
         // What the phone's ReceiverReportParser reads: PT 201, source SSRC at 8, fraction at 12, 32 bytes.
         #expect(report.count == 32 && report[1] == 201 && report[12] == 56)
         #expect(Array(report[8..<12]) == [0, 0, 0xAB, 0xCD])
+    }
+
+    @Test func lossCounterStartsOverOnANewSource() {
+        var counter = RTPLossCounter()
+        // 0 is a valid SSRC: it must count as a source like any other.
+        for (ssrc, first) in [(UInt32(0), UInt16(65535)), (7, 100)] {
+            counter.record(sequence: first, ssrc: ssrc)
+            counter.record(sequence: first &+ 2, ssrc: ssrc)
+            #expect(counter.sourceSSRC == ssrc)
+            #expect(counter.interval() == (UInt8((1 << 8) / 3), 1, UInt32(first) + 2))
+        }
     }
 
     @Test func setupServerPorts() throws {

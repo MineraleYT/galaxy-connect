@@ -27,7 +27,6 @@ final class CameraShareController {
     var video = CameraShare.VideoConfig()
 
     private var connection: FeatureConnection?
-    private var phoneIP: String?
     private var wantsStream = false
     private var stream: CameraStream?
     private var rtsp: RTSPClient?
@@ -48,7 +47,6 @@ final class CameraShareController {
                     return
                 }
                 let connection = FeatureConnection(ip: ip, port: port, keys: keys)
-                phoneIP = ip
                 connection.onReady = { [weak self, weak connection] in
                     guard let self, self.owns(connection) else { return }
                     Log.camera.info("Camera share session ready")
@@ -61,7 +59,7 @@ final class CameraShareController {
                 }
                 connection.onStreamCommand = { [weak self, weak connection] data in
                     guard let self, self.owns(connection) else { return }
-                    self.receiveStreamCommand(data)
+                    self.receiveStreamCommand(data, from: ip)
                 }
                 connection.onClose = { [weak self, weak connection] reason in
                     guard let self, self.owns(connection) else { return }
@@ -141,12 +139,12 @@ final class CameraShareController {
         }
     }
 
-    private func receiveStreamCommand(_ data: Data) {
+    private func receiveStreamCommand(_ data: Data, from phoneIP: String) {
         let text = String(decoding: data.prefix(400), as: UTF8.self)
         Log.camera.info("Camera share stream command: \(text, privacy: .public)")
         switch CameraShare.streamCommand(data) {
         case .streamInfo(let info):
-            guard wantsStream, let phoneIP else { return }
+            guard wantsStream else { return }
             guard info.secure == 0 else {
                 state = .failed(String(localized: "Il telefono chiede un flusso cifrato (SRTP), non ancora supportato."))
                 return
@@ -237,7 +235,6 @@ final class RTSPClient {
     private var buffer = Data()
     private var waiter: CheckedContinuation<RTSPResponse, Error>?
     private var ready: CheckedContinuation<Void, Error>?
-    private var started = false
 
     init(host: String, port: UInt16) {
         connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
@@ -265,7 +262,7 @@ final class RTSPClient {
     }
 
     func close() {
-        if started, let session {
+        if let session {
             let request = RTSPMessage.request("TEARDOWN", base, cseq: cseq, headers: [("Session", session)])
             connection.send(content: request.encoded, completion: .contentProcessed { [connection] _ in connection.cancel() })
         } else {
@@ -282,7 +279,6 @@ final class RTSPClient {
                     guard let self else { return }
                     switch state {
                     case .ready:
-                        self.started = true
                         self.ready?.resume()
                         self.ready = nil
                         self.receive()
