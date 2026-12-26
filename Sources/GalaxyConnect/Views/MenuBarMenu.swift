@@ -87,7 +87,7 @@ private struct MenuSeparator: View {
 
 struct MenuRowButtonStyle: ButtonStyle {
     let symbol: String
-    var shortcut: String?
+    let shortcut: String
 
     func makeBody(configuration: Configuration) -> some View {
         MenuRowBody(symbol: symbol, shortcut: shortcut, pressed: configuration.isPressed) {
@@ -98,11 +98,10 @@ struct MenuRowButtonStyle: ButtonStyle {
 
 private struct MenuRowBody<Label: View>: View {
     let symbol: String
-    var shortcut: String?
-    var pressed: Bool
+    let shortcut: String
+    let pressed: Bool
     @ViewBuilder var label: Label
     @State private var hovering = false
-    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         HStack(spacing: 8) {
@@ -114,15 +113,12 @@ private struct MenuRowBody<Label: View>: View {
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.foreground)
             Spacer(minLength: 8)
-            if let shortcut {
-                Text(shortcut).font(.system(size: 11)).tracking(0.4).foregroundStyle(Theme.mutedForeground)
-            }
+            Text(shortcut).font(.system(size: 11)).tracking(0.4).foregroundStyle(Theme.mutedForeground)
         }
         .padding(.horizontal, 8)
         .frame(height: Theme.rowHeight)
-        .background((hovering || pressed) && enabled ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .background(hovering || pressed ? Theme.hover : .clear, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
         .contentShape(Rectangle())
-        .opacity(enabled ? 1 : 0.5)
         .onHover { hovering = $0 }
     }
 }

@@ -142,10 +142,7 @@ import Testing
                 ? (200, ["objectList": ["object": [], "cursor": "same"]])
                 : (201, ["reference": ["resourceURL": "https://nms.samsungmdec.com/nms/v1/msgstore/box:LINE1/objects/new"]])
         }
-        let store = MemoryStore()
-        try store.save(SamsungCredentials(authServer: "https://eu-auth2.samsungosp.com", masterToken: "MASTER",
-                                          userID: "user1", loginID: "me@example.invalid", deviceID: "install-1"))
-        let account = SamsungAccount(http: http, store: store, now: { [clock] in clock.now })
+        let account = SamsungAccount(http: http, store: MemoryStore.signedIn(), now: { [clock] in clock.now })
         return (account, try #require(TextDeviceContext(calling: try await account.callingContext())))
     }
 

@@ -27,6 +27,12 @@ import Testing
         #expect(archive.range(of: Data([0xAC, 0xED, 0x00, 0x05])) != nil)
     }
 
+    @Test func clipObjectEndsWithThePath() {
+        let path = Data("/data/user/0/com.samsung.android.honeyboard/clipboard/remote_send/image.png".utf8)
+        let object = KeyboardClip.clipObject(fileName: "image.png", date: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(object.dropFirst(KeyboardClip.objectPrefix.count) == Data([0x74, 0, 75]) + path + Data([0x71, 0, 0x7E, 0, 8]))
+    }
+
     /// Byte for byte what Python's `struct` and `zlib` build from the ZIP format; its `zipfile` reads it back.
     @Test func zipBytes() {
         let zip = KeyboardClip.zip([("image.png", Data("img".utf8)), ("clip", Data("object".utf8))])

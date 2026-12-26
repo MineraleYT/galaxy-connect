@@ -238,9 +238,7 @@ final class UploadConnection {
     }
 
     func start() {
-        deadline = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(60))
-            guard !Task.isCancelled else { return }
+        deadline = .after(.seconds(60)) { [weak self] in
             self?.finish(.failure(GalaxyError.rejected(String(localized: "Invio dell'immagine scaduto."))))
         }
         socket.onFrame = { [weak self] frame in MainActor.assumeIsolated { self?.handle(frame) } }

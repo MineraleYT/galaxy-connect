@@ -27,28 +27,34 @@ final class CameraShareController {
     var video = CameraShare.VideoConfig()
 
     private var connection: FeatureConnection?
-    private var phoneIP: String?
     private var wantsStream = false
     private var stream: CameraStream?
     private var rtsp: RTSPClient?
     /// Bumped by every `connect` and `disconnect`: a start that the phone
     /// answers after the camera was turned off here is dropped.
     private var attempt = 0
+    /// Bumped whenever a stream is torn down: the frames it was still decoding
+    /// come out later, and must not pass for the next stream's.
+    private var streamAttempt = 0
 
     func connect(using phone: PhoneConnection) {
+        connect { try await phone.startFeature(appID: CameraShare.appID) }
+    }
+
+    /// `startFeature` asks the phone for its endpoint; the tests give their own.
+    func connect(startFeature: @escaping () async throws -> (ip: String, port: UInt16, keys: [Data])) {
         guard connection == nil else { return }
         state = .connecting
         attempt += 1
         let current = attempt
         Task { [self] in
             do {
-                let (ip, port, keys) = try await phone.startFeature(appID: CameraShare.appID)
+                let (ip, port, keys) = try await startFeature()
                 guard attempt == current else {
                     Log.camera.info("Camera share: start answered after it was cancelled, dropped")
                     return
                 }
                 let connection = FeatureConnection(ip: ip, port: port, keys: keys)
-                phoneIP = ip
                 connection.onReady = { [weak self, weak connection] in
                     guard let self, self.owns(connection) else { return }
                     Log.camera.info("Camera share session ready")
@@ -61,7 +67,7 @@ final class CameraShareController {
                 }
                 connection.onStreamCommand = { [weak self, weak connection] data in
                     guard let self, self.owns(connection) else { return }
-                    self.receiveStreamCommand(data)
+                    self.receiveStreamCommand(data, from: ip)
                 }
                 connection.onClose = { [weak self, weak connection] reason in
                     guard let self, self.owns(connection) else { return }
@@ -141,12 +147,12 @@ final class CameraShareController {
         }
     }
 
-    private func receiveStreamCommand(_ data: Data) {
+    private func receiveStreamCommand(_ data: Data, from phoneIP: String) {
         let text = String(decoding: data.prefix(400), as: UTF8.self)
         Log.camera.info("Camera share stream command: \(text, privacy: .public)")
         switch CameraShare.streamCommand(data) {
         case .streamInfo(let info):
-            guard wantsStream, let phoneIP else { return }
+            guard wantsStream else { return }
             guard info.secure == 0 else {
                 state = .failed(String(localized: "Il telefono chiede un flusso cifrato (SRTP), non ancora supportato."))
                 return
@@ -164,12 +170,13 @@ final class CameraShareController {
 
     private func play(host: String, port: UInt16) {
         teardownStream()
+        let current = streamAttempt
         do {
             let stream = try CameraStream(phoneIP: host) { [weak self] sample in
                 // Handed straight to the main queue and never touched again here.
                 nonisolated(unsafe) let sample = sample
                 DispatchQueue.main.async {
-                    guard let self else { return }
+                    guard let self, self.streamAttempt == current else { return }
                     if self.state == .starting { self.state = .streaming }
                     self.onFrame?(sample)
                 }
@@ -207,6 +214,7 @@ final class CameraShareController {
     }
 
     private func teardownStream() {
+        streamAttempt += 1
         rtsp?.close()
         rtsp = nil
         stream?.close()
@@ -237,7 +245,6 @@ final class RTSPClient {
     private var buffer = Data()
     private var waiter: CheckedContinuation<RTSPResponse, Error>?
     private var ready: CheckedContinuation<Void, Error>?
-    private var started = false
 
     init(host: String, port: UInt16) {
         connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
@@ -265,7 +272,7 @@ final class RTSPClient {
     }
 
     func close() {
-        if started, let session {
+        if let session {
             let request = RTSPMessage.request("TEARDOWN", base, cseq: cseq, headers: [("Session", session)])
             connection.send(content: request.encoded, completion: .contentProcessed { [connection] _ in connection.cancel() })
         } else {
@@ -282,7 +289,6 @@ final class RTSPClient {
                     guard let self else { return }
                     switch state {
                     case .ready:
-                        self.started = true
                         self.ready?.resume()
                         self.ready = nil
                         self.receive()
@@ -301,9 +307,7 @@ final class RTSPClient {
         cseq += 1
         // Times out this request only: cancelled as soon as it is answered,
         // so it cannot fail a later request still waiting for its reply.
-        let timeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(10))
-            guard !Task.isCancelled else { return }
+        let timeout = Task.after(.seconds(10)) { [weak self] in
             self?.fail(GalaxyError.rejected(String(localized: "Il telefono non risponde a \(method).")))
         }
         defer { timeout.cancel() }

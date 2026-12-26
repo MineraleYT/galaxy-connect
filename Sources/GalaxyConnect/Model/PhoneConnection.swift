@@ -51,7 +51,8 @@ final class PhoneConnection {
     private let target: BluetoothAddress?
     private var transport: BLETransport?
     private var initiator: Handshake.Initiator?
-    private var session: CommandSession?
+    /// The Bluetooth session. Set elsewhere only by tests, which have no Bluetooth.
+    var session: CommandSession?
     private var engine: ClipboardEngine
     private let resources = PhoneConnection.makeResources()
     private var keepAliveTimer: Timer?
@@ -72,7 +73,7 @@ final class PhoneConnection {
     /// connects never time out, so a phone gone mid-connect would block the link forever.
     private var linkWatchdog: Task<Void, Never>?
     private static let linkTimeout: Duration = .seconds(25)
-    private var imageChannel: ImageChannel?
+    private(set) var imageChannel: ImageChannel?
     private var wifiLinks: [CommandLink] = []
     private var commandListener: NWListener?
     /// The `id` of a waiter is its request's: a timeout acts only if its request is still the current one.
@@ -105,10 +106,13 @@ final class PhoneConnection {
         return ClipboardData.Network(isWiFi: true, ip: ip, mask: mask, hardwareAddress: "", bssid: saved["bssid"] ?? "", ssid: saved["ssid"] ?? "")
     }
 
+    /// The networks this Mac is on; tests put their own here.
+    var localNetworks: () -> [ClipboardData.Network] = LocalNetworks.current
+
     /// Networks we tell the phone about. With the routed-LAN experiment on, and no
     /// shared subnet, a bridge entry with the phone's identity and our address is added.
     private func advertisedNetworks() -> [ClipboardData.Network] {
-        let local = LocalNetworks.current()
+        let local = localNetworks()
         guard allowRouted else { return local }
         var phone = phoneNetwork
         if phone == nil, let text = UserDefaults.standard.string(forKey: "experimental.phoneSubnet") {
@@ -237,9 +241,8 @@ final class PhoneConnection {
     private func show(reason: String) {
         hideReason()
         onState?(.waiting(reason))
-        reasonTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.reasonShown)
-            guard !Task.isCancelled, let self else { return }
+        reasonTask = .after(Self.reasonShown) { [weak self] in
+            guard let self else { return }
             self.reasonTask = nil
             self.showSearching()
         }
@@ -256,9 +259,8 @@ final class PhoneConnection {
             hideReason()
             onState?(.searching(String(localized: "Telefono trovato, mi collego…")))
             linkWatchdog?.cancel()
-            linkWatchdog = Task { [weak self, weak transport = self.transport] in
-                try? await Task.sleep(for: Self.linkTimeout)
-                guard !Task.isCancelled, let self, let transport, transport === self.transport else { return }
+            linkWatchdog = .after(Self.linkTimeout) { [weak self, weak transport = self.transport] in
+                guard let self, let transport, transport === self.transport else { return }
                 Log.link.error("Link not ready in time, starting over")
                 transport.close(String(localized: "Il telefono non ha completato il collegamento in tempo."))
             }
@@ -390,7 +392,7 @@ final class PhoneConnection {
             handoffWaiters.removeValue(forKey: reply.app)?.waiters.forEach { $0.resume(returning: reply.result) }
         }
         if packet.handler == RemoteMedia.handler {
-            if let event = RemoteMedia.parse(handler: packet.handler, command: command) { handleRemoteMedia(event, via: route) }
+            if let event = RemoteMedia.parse(handler: packet.handler, command: command) { handleRemoteMedia(event, from: command, via: route) }
             return
         }
         if packet.handler == DeviceResources.handler {
@@ -482,14 +484,18 @@ final class PhoneConnection {
 
     var onRemoteMedia: ((RemoteMediaUpdate) -> Void)?
     private var mediaRequest: (id: Int, kind: RemoteMedia.Kind)?
+    private var cancelledMedia = RemoteMedia.CancelledRequests()
     private var mediaFilesReceived = 0
 
     /// Asks the device to take a photo or scan a document. Progress arrives through `onRemoteMedia`.
     @discardableResult
     func requestRemoteMedia(_ kind: RemoteMedia.Kind) -> Bool {
         guard session != nil else { return false }
-        if let previous = mediaRequest { send(.remoteMedia, RemoteMedia.cancel(id: previous.id)) }
-        let id = Int.random(in: 1...30_000)
+        if let previous = mediaRequest {
+            send(.remoteMedia, RemoteMedia.cancel(id: previous.id))
+            cancelledMedia.add(previous.id)
+        }
+        let id = cancelledMedia.newID()
         mediaRequest = (id, kind)
         mediaFilesReceived = 0
         Log.link.info("Remote media: asking for kind \(kind.rawValue, privacy: .public)")
@@ -500,17 +506,22 @@ final class PhoneConnection {
     func cancelRemoteMedia() {
         guard let request = mediaRequest else { return }
         send(.remoteMedia, RemoteMedia.cancel(id: request.id))
+        cancelledMedia.add(request.id)
         imageChannel?.stopMedia()
         mediaRequest = nil
     }
 
-    private func handleRemoteMedia(_ event: RemoteMedia.Event, via route: Route) {
+    private func handleRemoteMedia(_ event: RemoteMedia.Event, from command: Command, via route: Route) {
         Log.link.info("Remote media: \(String(describing: event), privacy: .public)")
+        guard !cancelledMedia.contains(requestOf: command) else {
+            Log.link.info("Remote media: that was about a cancelled request, ignored")
+            return
+        }
         guard let request = mediaRequest else { return }
         switch event {
         case .answer(code: RemoteMedia.Code.accepted):
             onRemoteMedia?(.cameraOpen)
-            openMediaChannel()
+            openMediaChannel(for: request.id)
         case .answer(let code):
             failRemoteMedia(RemoteMedia.reason(code))
         case .media(code: RemoteMedia.Code.mediaReady, let files) where !files.isEmpty:
@@ -522,6 +533,8 @@ final class PhoneConnection {
         }
     }
 
+    /// The device refused or gave up, or the link or the transfer broke. It isn't told: either it
+    /// ended the request itself, or it isn't known whether it still has it open.
     private func failRemoteMedia(_ reason: String) {
         guard mediaRequest != nil else { return }
         mediaRequest = nil
@@ -529,16 +542,24 @@ final class PhoneConnection {
         onRemoteMedia?(.failed(reason))
     }
 
+    /// This Mac can't receive the picture. The device doesn't know, and would keep its camera open.
+    private func abandonRemoteMedia(_ reason: String) {
+        cancelRemoteMedia()
+        onRemoteMedia?(.failed(reason))
+    }
+
     /// The channel the device sends its photo or scan on (handler 10 data channel).
-    private func openMediaChannel() {
+    private func openMediaChannel(for id: Int) {
         let channel = dataChannel()
         Task { [weak self] in
             guard let self else { return }
             do {
                 let port = try await channel.port()
+                // Cancelled or replaced meanwhile: whoever did it already told the device.
+                guard self.mediaRequest?.id == id else { return }
                 let networks = self.advertisedNetworks()
                 guard !networks.isEmpty else {
-                    self.failRemoteMedia(String(localized: "Il Mac non è collegato a una rete: la foto arriva via Wi-Fi."))
+                    self.abandonRemoteMedia(String(localized: "Il Mac non è collegato a una rete: la foto arriva via Wi-Fi."))
                     return
                 }
                 let name = ClipboardData.channelName()
@@ -546,7 +567,8 @@ final class PhoneConnection {
                 self.send(.communication, try ClipboardData.channelRequest(local: self.profile.localAddress, name: name, networks: networks,
                                                                            port: port, handler: RemoteMedia.handler))
             } catch {
-                self.failRemoteMedia(String(localized: "Impossibile ricevere la foto: \(error.localizedDescription)"))
+                guard self.mediaRequest?.id == id else { return }
+                self.abandonRemoteMedia(String(localized: "Impossibile ricevere la foto: \(error.localizedDescription)"))
             }
         }
     }
@@ -646,11 +668,8 @@ final class PhoneConnection {
         heardSinceStatusRequest = false
         send(.sdkClient, AutoHotspot.statusRequest())
         statusCheck?.cancel()
-        statusCheck = Task { [weak self] in
-            try? await Task.sleep(for: Self.statusTimeout)
-            guard let self, !Task.isCancelled, self.session != nil else { return }
-            self.statusCheck = nil
-            guard self.heardSinceStatusRequest else { return }
+        statusCheck = .after(Self.statusTimeout) { [weak self] in
+            guard let self, self.session != nil, self.heardSinceStatusRequest else { return }
             Log.link.info("No status reply from \(self.logTag, privacy: .public): Auto Hotspot is probably off")
             self.onBattery?(nil)
         }
@@ -781,16 +800,9 @@ final class PhoneConnection {
     /// Whether a listener may take another inbound command link. Only authenticated links count
     /// toward `limit`: anyone on the LAN can open sockets, and idle ones must not keep the device out.
     private func admitInboundLink(limit: Int) -> Bool {
-        let pending = wifiLinks.filter { $0.isInbound && !$0.ready }
-        switch InboundAdmission.decide(authenticated: wifiLinks.count { $0.ready }, pending: pending.count, limit: limit) {
-        case .accept:
-            return true
-        case .acceptClosingOldestPending:
+        InboundAdmission.admit(limit: limit, among: wifiLinks, isInbound: { $0.isInbound }, isAuthenticated: { $0.ready }) {
             Log.link.info("Too many Wi-Fi links in the handshake; closing the oldest")
-            pending.first?.close()
-            return true
-        case .refuse:
-            return false
+            $0.close()
         }
     }
 
@@ -902,12 +914,8 @@ final class PhoneConnection {
     /// Listener the phone may use for feature sockets; inbound sockets are authenticated and logged.
     private func sdkListenerPort() async throws -> UInt16 {
         try await listenerPort(\.sdkListener, using: .tcp, failure: String(localized: "Nessuna porta per la funzione.")) { owner, connection in
-            let pending = owner.inboundFeatures.filter { !$0.isAuthenticated }
-            switch InboundAdmission.decide(authenticated: owner.inboundFeatures.count - pending.count, pending: pending.count, limit: 3) {
-            case .accept: break
-            case .acceptClosingOldestPending: pending.first?.close()
-            case .refuse: connection.cancel(); return
-            }
+            guard InboundAdmission.admit(limit: 3, among: owner.inboundFeatures, isAuthenticated: { $0.isAuthenticated },
+                                         close: { $0.close() }) else { connection.cancel(); return }
             Log.link.info("Phone opened an inbound feature socket")
             let feature = FeatureConnection(socket: FramedSocket(connection: connection), keys: owner.sdkKeys)
             feature.onClose = { [weak owner, weak feature] _ in owner?.inboundFeatures.removeAll { $0 === feature } }

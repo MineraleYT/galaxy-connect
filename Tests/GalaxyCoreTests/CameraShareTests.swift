@@ -132,6 +132,14 @@ import Testing
         #expect(next == [.init(timestamp: 3100, nalUnits: [Data([0x41, 0x9A])], complete: true)])
     }
 
+    @Test func avccLengths() {
+        // Parameter sets and delimiters are left out; the longer unit is 0x010203 bytes.
+        let long = Data([0x41]) + Data(repeating: 0xEE, count: 0x01_0202)
+        let sample = H264Depacketizer.avcc([Data([0x67, 1]), Data([0x68, 2]), Data([0x09, 3]), Data([0x65, 4]), long])
+        #expect(sample.prefix(10) == Data([0, 0, 0, 2, 0x65, 4, 0, 1, 2, 3]))
+        #expect(sample.dropFirst(10) == long)
+    }
+
     @Test func lossMarksUnitIncomplete() {
         var d = H264Depacketizer()
         _ = d.push(rtp(10, 0, marker: false, [0x7C, 0x81, 0x01]))
@@ -371,6 +379,7 @@ import Testing
 
     @Test func lossCounterAndReport() {
         var counter = RTPLossCounter()
+        #expect(counter.interval() == (0, 0, 0))  // nothing received yet
         for seq: UInt16 in [65530, 65531, 65532, 65535, 0, 1, 2] { counter.record(sequence: seq, ssrc: 0xABCD) }
         // 65533, 65534 missing across the wrap: 9 expected, 7 received.
         let first = counter.interval()
@@ -379,8 +388,22 @@ import Testing
         #expect(counter.interval().fraction == 0)
         let report = RTCPReport.receiver(ssrc: 1, source: 0xABCD, fraction: 56, cumulative: 2, highest: 0x1_0002)
         // What the phone's ReceiverReportParser reads: PT 201, source SSRC at 8, fraction at 12, 32 bytes.
-        #expect(report.count == 32 && report[1] == 201 && report[12] == 56)
-        #expect(Array(report[8..<12]) == [0, 0, 0xAB, 0xCD])
+        let zeros = [UInt8](repeating: 0, count: 12)
+        #expect([UInt8](report) == [0x81, 201, 0, 7, 0, 0, 0, 1, 0, 0, 0xAB, 0xCD, 56, 0, 0, 2, 0, 1, 0, 2] + zeros)
+        // More packets than expected: the 24-bit count is negative and leaves the fraction alone.
+        let negative = RTCPReport.receiver(ssrc: 1, source: 0xABCD, fraction: 0, cumulative: -2, highest: 0x1_0002)
+        #expect(Array(negative[12..<16]) == [0, 0xFF, 0xFF, 0xFE])
+    }
+
+    @Test func lossCounterStartsOverOnANewSource() {
+        var counter = RTPLossCounter()
+        // 0 is a valid SSRC: it must count as a source like any other.
+        for (ssrc, first) in [(UInt32(0), UInt16(65535)), (7, 100)] {
+            counter.record(sequence: first, ssrc: ssrc)
+            counter.record(sequence: first &+ 2, ssrc: ssrc)
+            #expect(counter.sourceSSRC == ssrc)
+            #expect(counter.interval() == (UInt8((1 << 8) / 3), 1, UInt32(first) + 2))
+        }
     }
 
     @Test func setupServerPorts() throws {

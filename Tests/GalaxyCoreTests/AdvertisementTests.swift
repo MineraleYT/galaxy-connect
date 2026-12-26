@@ -21,7 +21,7 @@ import Crypto
         return Data([0x75, 0] + raw)
     }
 
-    let legacy = Data(hex: "7500021861b1701bfdd35f29e6ce34639126554cbe")
+    let legacy = hex("7500021861b1701bfdd35f29e6ce34639126554cbe")
 
     @Test func decodesExtendedFrame() throws {
         let context = try #require(Advertisement.decode(extended(), fingerprint: fingerprint, now: now))
@@ -53,6 +53,27 @@ import Crypto
         #expect(Advertisement.decode(legacy, fingerprint: Data(repeating: 0xFF, count: 32), target: phone, now: now) == nil)
         #expect(Advertisement.decode(legacy, fingerprint: fingerprint, target: tablet, now: now) == nil)
         #expect(Advertisement.decode(legacy.prefix(8), fingerprint: fingerprint, now: now) == nil)
+    }
+
+    /// This frame's filter holds the bits of the window of `now` and of the next one, so 24 hours later
+    /// only the previous window matches.
+    @Test func acceptsLegacyFrameInPreviousRotationWindow() {
+        let later = now.addingTimeInterval(24 * 3600)
+        #expect(Advertisement.decode(legacy, fingerprint: fingerprint, target: phone, now: later) != nil)
+        #expect(Advertisement.decode(legacy, fingerprint: fingerprint, target: phone, now: later.addingTimeInterval(12 * 3600)) == nil)
+    }
+
+    /// Asked directly: a changed filter also changes the obfuscation seed, so `decode` would refuse the frame anyway.
+    @Test func legacyFilterNeedsEveryAccountBit() {
+        let frame = [UInt8](legacy.dropFirst(2))
+        let rotation = Int(now.timeIntervalSince1970 * 1000) / 43_200_000
+        #expect(Advertisement.legacyAccountMatches(frame, fingerprint: [UInt8](fingerprint), rotation: rotation))
+        let needed = (0..<40).filter { bit in
+            var changed = frame
+            changed[8 - bit / 8] ^= UInt8(1 << (bit % 8))
+            return !Advertisement.legacyAccountMatches(changed, fingerprint: [UInt8](fingerprint), rotation: rotation)
+        }
+        #expect(needed == [5, 7, 12, 14, 15, 18, 30, 33])
     }
 
     @Test func decodesConcatenatedFrames() throws {

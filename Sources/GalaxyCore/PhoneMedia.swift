@@ -72,7 +72,7 @@ public enum AVRCP {
         var body: [UInt8]
 
         var bytes: Data {
-            Data([label << 4 | (isResponse ? 0x02 : 0), UInt8(AVRCP.profileID >> 8), UInt8(AVRCP.profileID & 0xFF)] + body)
+            Data([label << 4 | (isResponse ? 0x02 : 0)]) + be16(AVRCP.profileID) + Data(body)
         }
 
         init(label: UInt8, isResponse: Bool, body: [UInt8]) {
@@ -118,9 +118,9 @@ public enum AVRCP {
         }
 
         func body(_ ctype: CType) -> [UInt8] {
-            let length = UInt16(parameters.count)
-            return [ctype.rawValue, AVRCP.panel, Opcode.vendor.rawValue] + AVRCP.company
-                + [pdu, packetType, UInt8(length >> 8), UInt8(length & 0xFF)] + parameters
+            var body = [ctype.rawValue, AVRCP.panel, Opcode.vendor.rawValue] + AVRCP.company + [pdu, packetType]
+            body += be16(UInt16(parameters.count))
+            return body + parameters
         }
     }
 
@@ -343,7 +343,7 @@ public struct PhoneMediaSession: Sendable {
         // Element 0 (now playing), then the attributes wanted.
         let wanted: [AVRCP.Attribute] = [.title, .artist, .album, .duration]
         var p = [UInt8](repeating: 0, count: 8) + [UInt8(wanted.count)]
-        for attribute in wanted { p += withUnsafeBytes(of: attribute.rawValue.bigEndian, Array.init) }
+        for attribute in wanted { p += be32(attribute.rawValue) }
         return .send(vendorFrame(.status, .getElementAttributes, p))
     }
 

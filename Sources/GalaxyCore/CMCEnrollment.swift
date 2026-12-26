@@ -19,8 +19,8 @@ public final class CMCEnrollment {
     private let log: (String) -> Void
     /// The features that are on.
     public private(set) var services: Set<CMCService> = []
-    /// What Samsung last confirmed the device for. Nil when a change failed and it can't be known.
-    private var confirmed: Set<CMCService>? = []
+    /// Samsung confirmed the last enrollment or update. Only meaningful while a feature is on: otherwise the journal tells.
+    private var confirmed = false
     /// The context of the last enrollment or update; its tokens let the device be removed even after
     /// the Keychain is cleared (sign out).
     private var context: CallingAccountContext?
@@ -46,7 +46,7 @@ public final class CMCEnrollment {
     private var isRecorded: Bool { (try? journal.load()) != nil }
 
     /// Samsung has exactly the services that are on, as far as this Mac knows.
-    private var isSettled: Bool { services.isEmpty ? !isRecorded : confirmed == services }
+    private var isSettled: Bool { services.isEmpty ? !isRecorded : confirmed }
 
     /// Runs `body` after every change queued before it. Not cancelled with the caller: a change
     /// that was sent must be recorded.
@@ -58,6 +58,17 @@ public final class CMCEnrollment {
         }
         tail = Task { _ = await task.result }
         return try await task.value
+    }
+
+    /// `serialized`, for a change that is tried again in the background when it fails. Not for `settle`: it is
+    /// that new try, and `retryLater` would cancel it.
+    private func change<T: Sendable>(_ body: @escaping @MainActor () async throws -> T) async throws -> T {
+        try await serialized { [self] in
+            do { return try await body() } catch {
+                retryLater()
+                throw error
+            }
+        }
     }
 
     /// Same as `enable`, but waits out what can pass (no network at launch): `pacer` spaces the tries, and
@@ -87,50 +98,34 @@ public final class CMCEnrollment {
 
     /// Adds `service` to the device and returns the context it was enrolled with.
     public func enable(_ service: CMCService, status: @escaping SamsungAccount.Status = { _ in }) async throws -> CallingAccountContext {
-        try await serialized { [self] in
-            let wanted = services.union([service])
-            let enrolled = try await declare(wanted, status: status)
-            services = wanted
-            return enrolled
-        }
+        try await change { [self] in try await declare(services.union([service]), status: status) }
     }
 
     /// Takes `service` away. The device stays for the others; with none left it is removed.
     /// Throws if Samsung did not confirm: it is then tried again in the background, and at the next start.
     public func disable(_ service: CMCService, status: @escaping SamsungAccount.Status = { _ in }) async throws {
-        try await serialized { [self] in
+        try await change { [self] in
             guard services.contains(service), let context else { return }
             services.remove(service)
-            guard services.isEmpty else {
-                _ = try await declare(services, status: status)
-                return
-            }
-            self.context = nil
-            confirmed = nil
-            do {
+            if services.isEmpty {
+                self.context = nil
                 try await account.releaseCallingLease(context, journal: journal)
-                confirmed = []
-            } catch {
-                retryLater()
-                throw error
+            } else {
+                _ = try await declare(services, status: status)
             }
         }
     }
 
     /// Enrolls the device for exactly `wanted`, or updates it.
-    private func declare(_ wanted: Set<CMCService>, status: @escaping SamsungAccount.Status) async throws -> CallingAccountContext {
-        confirmed = nil
-        do {
-            // The first enrollment of a run replaces one an earlier run left behind.
-            let enrolled = try await account.enrollDevice(for: wanted, journal: journal, replacingLeftover: context == nil,
-                                                          onlyFor: context?.userID, status: status)
-            context = enrolled
-            confirmed = wanted
-            return enrolled
-        } catch {
-            retryLater()
-            throw error
-        }
+    private func declare(_ wanted: Set<CMCService>, status: @escaping SamsungAccount.Status = { _ in }) async throws -> CallingAccountContext {
+        confirmed = false
+        // The first enrollment of a run replaces one an earlier run left behind.
+        let enrolled = try await account.enrollDevice(for: wanted, journal: journal, replacingLeftover: context == nil,
+                                                      onlyFor: context?.userID, status: status)
+        context = enrolled
+        services = wanted
+        confirmed = true
+        return enrolled
     }
 
     /// A newer context (a new token) for the enrolled device, so that turning a feature off days later
@@ -175,12 +170,8 @@ public final class CMCEnrollment {
                 guard connecting.isEmpty, !isSettled else { return }
                 if services.isEmpty {
                     _ = try await account.recoverCallingLease(journal: journal)
-                    confirmed = []
                 } else {
-                    let wanted = services
-                    context = try await account.enrollDevice(for: wanted, journal: journal, replacingLeftover: false,
-                                                             onlyFor: context?.userID)
-                    confirmed = wanted
+                    _ = try await declare(services)
                 }
                 log("Device on the line set right after an earlier failure")
             }

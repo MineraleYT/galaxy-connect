@@ -118,9 +118,7 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
         guard let device = IOBluetoothDevice(addressString: buds.id), device.isPaired() else {
             throw GalaxyError.rejected(String(localized: "Abbina le Buds al Mac in Impostazioni di Sistema > Bluetooth."))
         }
-        let timeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(20))
-            guard !Task.isCancelled else { return }
+        let timeout = Task.after(.seconds(20)) { [weak self] in
             self?.fail(GalaxyError.rejected(String(localized: "Le Buds non rispondono. Tienile vicine e riprova.")))
         }
         defer { timeout.cancel() }

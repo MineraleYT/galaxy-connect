@@ -103,7 +103,7 @@ import Testing
         let reply = try SDP.reinviteAnswer(offer: answerSDP(direction: "sendonly"), plan: plan, localIP: "192.0.2.10", port: 50000, version: 3)
         #expect(reply.direction == "recvonly")
         let parsed = try SDP.parse(reply.sdp)
-        #expect(parsed.sessionVersion == 3 && parsed.cryptos[0].key == keyA)
+        #expect(reply.sdp.contains("o=- 1 3 IN IP4 ") && parsed.cryptos[0].key == keyA)
         #expect(try SDP.reinviteAnswer(offer: answerSDP(), plan: plan, localIP: "192.0.2.10", port: 50000, version: 4).direction == "sendrecv")
         #expect(throws: GalaxyError.self) {
             try SDP.reinviteAnswer(offer: answerSDP(key: keyA), plan: plan, localIP: "192.0.2.10", port: 50000, version: 5)
@@ -119,7 +119,7 @@ import Testing
             .replacingOccurrences(of: "mode-set=0,1,2;", with: "mode-set=1; octet-align=1;")
         let reply = try SDP.updateAnswer(offer: changed, plan: initial, localIP: "192.0.2.10", port: 51000, version: 3, id: "42")
         let parsed = try SDP.parse(reply.sdp)
-        #expect(parsed.port == 51000 && parsed.sessionVersion == 3 && parsed.sessionID == "42")
+        #expect(parsed.port == 51000 && reply.sdp.contains("o=- 42 3 IN IP4 "))
         #expect(parsed.cryptos.first?.key == initial.outboundKey)
         #expect(reply.plan.inboundKey == keyA && reply.plan.remotePort == 41000 && reply.plan.remoteIP == "198.51.100.9")
         #expect(reply.plan.direction == "recvonly" && reply.plan.encoderMode == 1 && reply.plan.octetAligned)
@@ -198,6 +198,52 @@ import Testing
         for text in [crlf, crlf.replacingOccurrences(of: "\r\n", with: "\n")] {
             let media = try SDP.parse(text)
             #expect(media.port == 40000 && media.codecs.map(\.payloadType) == [116, 120] && media.cryptos.count == 1)
+        }
+    }
+
+    /// The audio section's own address wins over the session's, and without one the session's counts, not another section's (RFC 8866 5.7).
+    /// With no session address either the SDP is invalid: another section's `c=` before the audio still counts, so the call goes ahead.
+    @Test func mediaAddressPrecedence() throws {
+        let session = "c=IN IP4 192.0.2.1\r\n", audio = "m=audio 4000 RTP/SAVP 116\r\n", own = "c=IN IP4 192.0.2.2\r\n"
+        let video = "m=video 5000 RTP/SAVP 99\r\n", other = "c=IN IP4 192.0.2.3\r\n"
+        #expect(try SDP.parse(session + audio).ip == "192.0.2.1")
+        #expect(try SDP.parse(audio + own).ip == "192.0.2.2")
+        #expect(try SDP.parse(session + audio + own).ip == "192.0.2.2")
+        #expect(try SDP.parse(session + audio + own + video + other).ip == "192.0.2.2")
+        #expect(try SDP.parse(session + audio + video + other).ip == "192.0.2.1")
+        #expect(try SDP.parse(session + video + other + audio + own).ip == "192.0.2.2")
+        #expect(try SDP.parse(session + video + other + audio).ip == "192.0.2.1")
+        #expect(try SDP.parse(video + other + audio).ip == "192.0.2.3")
+        #expect(try SDP.parse(video + other + audio + own).ip == "192.0.2.2")
+        #expect(throws: GalaxyError.malformed("SDP has no media address.")) { try SDP.parse(audio) }
+        #expect(throws: GalaxyError.malformed("SDP has no media address.")) { try SDP.parse(audio + video + other) }
+        // An address we can't read is refused in any section.
+        #expect(throws: GalaxyError.self) { try SDP.parse(session + video + "c=IN IP6 2001:db8::1\r\n" + audio) }
+        #expect(throws: GalaxyError.self) { try SDP.parse(session + video + "c=IN IP4\r\n" + audio) }
+    }
+
+    /// An incoming call that also offers video, with its own address, before the audio.
+    @Test func videoAddressDoesNotTakeTheAudio() throws {
+        let offer = answerSDP().replacingOccurrences(of: "m=audio", with: "m=video 5000 RTP/SAVP 99\r\nc=IN IP4 192.0.2.3\r\nm=audio")
+        let plan = try SDP.answer(offer: offer, localIP: "192.0.2.10", port: 51000).plan
+        #expect(plan.remoteIP == "198.51.100.7" && plan.remotePort == 40000)
+    }
+
+    /// The audio section's own direction wins over the session's, which is its default. Another section's never counts (RFC 8866 6.7).
+    @Test(arguments: ["sendrecv", "sendonly", "recvonly", "inactive"]) func mediaDirectionPrecedence(own: String) throws {
+        let start = "v=0\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\n", audio = "m=audio 4000 RTP/SAVP 116\r\n", direction = "a=\(own)\r\n"
+        for other in ["sendrecv", "sendonly", "recvonly", "inactive"] {
+            let session = "a=\(other)\r\n", video = "m=video 5000 RTP/SAVP 99\r\na=\(other)\r\n"
+            #expect(try SDP.parse(start + direction + audio).direction == own)
+            #expect(try SDP.parse(start + session + audio + direction).direction == own)
+            #expect(try SDP.parse(start + direction + video + audio).direction == own)
+            #expect(try SDP.parse(start + direction + audio + video).direction == own)
+            #expect(try SDP.parse(start + session + video + audio + direction).direction == own)
+            #expect(try SDP.parse(start + session + audio + direction + video).direction == own)
+            #expect(try SDP.parse(start + video + audio + direction).direction == own)
+            // Nothing for the audio: `sendrecv`, whatever the video says.
+            #expect(try SDP.parse(start + video + audio).direction == "sendrecv")
+            #expect(try SDP.parse(start + audio + video).direction == "sendrecv")
         }
     }
 

@@ -272,6 +272,36 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
         #expect(throws: GalaxyError.self) { try SignInCrypto.decryptCallback(hex, key: "sbagliata") }
     }
 
+    /// Made with `openssl enc -aes-128-ecb -K <key> | xxd -p`: a key shorter than 16 bytes is filled
+    /// with zeros, a longer one is cut, here in the middle of the "ù". Two equal blocks give equal hex.
+    @Test(arguments: [
+        ("chiave", "sedici byte qui.sedici byte qui.più altro",
+         "b8263acaa30c3ef73187f67ff8f4cf9eb8263acaa30c3ef73187f67ff8f4cf9e54672131401d82067e7c41627de1b8c3"),
+        ("chiave-di-provaù lunga", "sedici byte qui.sedici byte qui.più altro",
+         "b49de2d857cb2ff8e35a37b938b3afeeb49de2d857cb2ff8e35a37b938b3afeea438ec41f4c50d1aaf3bd0f6d48a009b"),
+        ("chiave", "sedici byte qui.", "b8263acaa30c3ef73187f67ff8f4cf9e0c3f0a1f877a425ed331bc9a88ab27a8"),
+        ("chiave", "", "0c3f0a1f877a425ed331bc9a88ab27a8"),
+    ])
+    func callbackCryptoMatchesOpenSSL(key: String, text: String, hex: String) throws {
+        #expect(try SignInCrypto.decryptCallback(hex, key: key) == text)
+        #expect(try SignInCrypto.encryptCallback(text, key: key) == hex)
+    }
+
+    /// The last four are openssl ciphertexts (`-nopad` for the padding ones) under the key "chiave".
+    @Test(arguments: [
+        ("", "Invalid sign-in callback."),
+        ("b8263acaa30c3ef73187f67ff8f4cf", "Invalid sign-in callback."),
+        (String(repeating: "0", count: 32_800), "Invalid sign-in callback."),
+        ("zz263acaa30c3ef73187f67ff8f4cf9e", "Invalid hex."),
+        ("4a4600da1dcafacf4ff16f0aba5238a8", "Invalid sign-in callback padding."), // ends in 01 00
+        ("785af787471284257202763310e5636f785af787471284257202763310e5636f", "Invalid sign-in callback padding."), // 32 times 11
+        ("f19fab6bffe9cc10f6d332855a857bfe", "Invalid sign-in callback padding."), // ends in 02 03 03
+        ("463cd6ffe110dbe3f81b81cb186313dd", "Unreadable sign-in callback."), // "ciao " and ff fe
+    ])
+    func callbackCryptoRejects(hex: String, message: String) {
+        #expect(throws: GalaxyError.malformed(message)) { try SignInCrypto.decryptCallback(hex, key: "chiave") }
+    }
+
     @Test func hexBytesReadsBothCases() throws {
         #expect(try SignInCrypto.hexBytes("") == [])
         #expect(try SignInCrypto.hexBytes("000f7F80abCDeFff") == [0x00, 0x0F, 0x7F, 0x80, 0xAB, 0xCD, 0xEF, 0xFF])
@@ -292,5 +322,13 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
         #expect(csr.first == 0x30)
         #expect(csr.count > 600)
         #expect(!key.isEmpty)
+    }
+
+    /// The key block Samsung gets: rsaEncryption with a NULL parameter, then the PKCS#1 key as a bit string.
+    @Test func certificateRequestCarriesThePublicKey() throws {
+        let (csr, key) = try CertificateRequest.make(commonName: "reg-42")
+        let publicKey = try _RSA.Signing.PrivateKey(derRepresentation: key).publicKey
+        let header = try SignInCrypto.hexBytes("30820122300d06092a864886f70d01010105000382010f00")
+        #expect(csr.range(of: Data(header) + publicKey.pkcs1DERRepresentation) != nil)
     }
 }

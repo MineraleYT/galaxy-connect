@@ -2,14 +2,14 @@ import Foundation
 import Testing
 @testable import GalaxyCore
 
+/// Waits for `condition` without sleeping: lets other main-actor work run.
+@MainActor private func until(_ condition: () -> Bool) async {
+    for _ in 0..<10_000 where !condition() { await Task.yield() }
+}
+
 /// The hotspot join (#110): superseded work must not write its result, and a
 /// second Location prompt must not leak the first one's continuation.
 @MainActor @Suite struct LatestTaskTests {
-    /// Waits for `condition` without sleeping: lets other main-actor work run.
-    private func until(_ condition: () -> Bool) async {
-        for _ in 0..<10_000 where !condition() { await Task.yield() }
-    }
-
     @Test func cancelledWorkCannotOverwriteNewerWork() async {
         let work = LatestTask()
         var state = "idle"
@@ -62,10 +62,6 @@ import Testing
 
 // A leaked continuation shows up as a wait that never ends: fail instead of hanging.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct PendingAnswerTests {
-    private func until(_ condition: () -> Bool) async {
-        for _ in 0..<10_000 where !condition() { await Task.yield() }
-    }
-
     private struct Denied: Error {}
 
     @Test func answerResumesTheWait() async throws {

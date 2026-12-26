@@ -41,10 +41,17 @@ import Testing
         var session = PhoneBookSession()
         #expect(session.start() == Data([0x80, 0, 26, 0x10, 0, 0x20, 0, 0x46, 0, 19]) + PhoneBookSession.target)
         guard case .send(let get)? = session.receive(connected).first else { Issue.record("no request"); return }
-        #expect(get.prefix(8) == Data([0x83, 0, UInt8(get.count), 0xCB, 0, 0, 0, 1]))
-        #expect(get.range(of: Data("x-bt/phonebook\0".utf8)) != nil)
+        #expect(get.prefix(8) == Data([0x83, 0, 83, 0xCB, 0, 0, 0, 1]))
+        // The name (big-endian UTF-16) and the type.
+        let name = Data([1, 0, 33] + "telecom/pb.vcf\0".utf8.flatMap { [0, $0] })
+        #expect(get.dropFirst(8).prefix(51) == name + Data([0x42, 0, 18]) + Data("x-bt/phonebook\0".utf8))
         // Properties, vCard 3.0, everyone, from entry 1 (0 is the owner).
-        #expect(get.suffix(21) == Data([6, 8, 0, 0, 0, 0, 0, 1, 0, 0x87, 7, 1, 1, 4, 2, 0xFF, 0xFF, 5, 2, 0, 1]))
+        #expect(get.suffix(24) == Data([0x4C, 0, 24, 6, 8, 0, 0, 0, 0, 0, 1, 0, 0x87, 7, 1, 1, 4, 2, 0xFF, 0xFF, 5, 2, 0, 1]))
+    }
+
+    @Test func lengthsOverOneByte() {
+        let value = Data(repeating: 7, count: 300)
+        #expect(PhoneBookSession.packet(0x83, PhoneBookSession.header(0x49, value)) == Data([0x83, 0x01, 0x32, 0x49, 0x01, 0x2F]) + value)
     }
 
     @Test(arguments: [1, 7, 4096]) func readsAnAnswerInParts(chunk: Int) {

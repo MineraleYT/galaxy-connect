@@ -30,9 +30,8 @@ public struct BudsPacket: Equatable, Sendable {
     public func encoded() throws -> Data {
         guard payload.count <= 1019, !fragmented else { throw GalaxyError.malformed("Unsupported Buds packet.") }
         let header = UInt16(payload.count + 4) | (response ? 0x1000 : 0)
-        let body: [UInt8] = [1, id] + Array(payload)
-        let crc = Self.crc16(body)
-        return Data([0xFC, UInt8(header & 0xFF), UInt8(header >> 8)] + body + [UInt8(crc & 0xFF), UInt8(crc >> 8), 0xCC])
+        let body = Data([1, id]) + payload
+        return Data([0xFC]) + le16(header) + body + le16(Self.crc16(body)) + Data([0xCC])
     }
 
     // MARK: Messages the Mac sends

@@ -141,9 +141,9 @@ final class CallsController {
         guard !isDemo, !isWanted, !isRunning, recovery == nil, enrollment.hasLeftover else { return }
         recovery = Task {
             defer { recovery = nil }
-            note(String(localized: "Rimuovo una registrazione rimasta da un'esecuzione precedente…"))
+            note("Removing a registration left by an earlier run")
             do {
-                if try await enrollment.recoverLeftover() { note(String(localized: "Registrazione rimossa.")) }
+                if try await enrollment.recoverLeftover() { note("Leftover registration removed") }
             } catch {
                 Log.calls.error("Leftover cleanup failed: \(LoggableError.describe(error), privacy: .public)")
                 // Turned on meanwhile: that run removes the leftover itself and reports its own outcome.
@@ -243,13 +243,12 @@ final class CallsController {
             // CMCEnrollment runs changes in order: a leftover cleanup queued before finishes first,
             // so it cannot remove the enrollment made here.
             do {
-                let ctx = try await enrollment.connect(.calls, pacer: pacer, onRetry: { [weak self] error in
+                let ctx = try await enrollment.connect(.calls, pacer: pacer, onRetry: { error in
                     Log.calls.error("Enrollment failed, trying again: \(LoggableError.describe(error), privacy: .public)")
-                    self?.note(String(localized: "Connessione non riuscita: \(LoggableError.describe(error))"))
                 }) { [weak self] text in
                     Task { @MainActor in self?.note(text) }
                 }
-                note(String(localized: "Autorizzazione Samsung ottenuta. Linea trovata, \(ctx.servers.count) server."))
+                note("Authorized by Samsung, line found (\(ctx.servers.count) servers)")
                 try await register(ctx, pacer: pacer)
             } catch {
                 failure = error
@@ -291,7 +290,6 @@ final class CallsController {
             Task { @MainActor in
                 self?.connectionLost = true
                 self?.lossSignal?.finish()
-                self?.note(String(localized: "Connessione al server chiamate persa."))
                 Log.calls.error("Registration connection lost: \(LoggableError.describe(error), privacy: .public)")
             }
         }
@@ -312,8 +310,7 @@ final class CallsController {
                 try await reconnect(registrar, pacer: pacer, isFirst: true)
             }
             try Task.checkCancellation()
-            note(String(localized: "Registrazione SIP riuscita (scadenza \(registrar.expires) s, GRUU: \(registrar.publicGruu != nil ? "sì" : "no"))."))
-            note(String(localized: "Pronto: le chiamate in arrivo squillano anche su questo Mac."))
+            note("Registered (expires in \(registrar.expires) s, GRUU: \(registrar.publicGruu != nil))")
             readySince = .now
             // Calls stay on until turned off: a lost connection (sleep, a new network, a failed refresh or
             // keepalive) is followed by a new registration, retried with a growing pause until it works.
@@ -331,7 +328,7 @@ final class CallsController {
             report(registrar)
             await Task { @MainActor in
                 let code = await registrar.stop()
-                self.note(String(localized: "Annullamento registrazione SIP: \(code.map(String.init) ?? "nessuna risposta")."))
+                self.note("Unregistered: \(code.map(String.init) ?? "no reply")")
             }.value
         } catch {
             await Task { @MainActor in _ = await registrar.stop() }.value
@@ -368,12 +365,12 @@ final class CallsController {
     /// first registration.
     private func reconnect(_ registrar: SIPRegistrar, pacer: ReconnectPacer, isFirst: Bool = false) async throws {
         while !Task.isCancelled {
-            await pacer.wait { note(String(localized: "Nuovo tentativo di connessione tra \(Int($0)) s…")) }
+            await pacer.wait { note("Trying to connect again in \(Int($0)) s") }
             guard !Task.isCancelled else { return }
             connectionLost = false
             do {
                 try await registrar.reconnect { [weak self] text in self?.note(text) }
-                if !isFirst { note(String(localized: "Di nuovo connesso: le chiamate in arrivo squillano anche su questo Mac.")) }
+                if !isFirst { note("Registered again") }
                 readySince = .now
                 return
             } catch SIPRegistrar.RegistrarError.tokenRejected {
@@ -381,7 +378,6 @@ final class CallsController {
             } catch {
                 if isFirst, ServiceFailure.isPermanentRegistration(error) { throw error }
                 Log.calls.error("Reconnect failed: \(LoggableError.describe(error), privacy: .public)")
-                note(String(localized: "Connessione non riuscita: \(LoggableError.describe(error))"))
             }
         }
     }
@@ -396,7 +392,7 @@ final class CallsController {
         if changed.isOver {
             if call === changed {
                 if case .ended(let reason) = changed.state {
-                    note(Self.describe(reason))
+                    note("Call ended: \(reason)")
                     notifyIfMissed(changed, reason: reason)
                     remember(changed)
                 }
@@ -419,7 +415,7 @@ final class CallsController {
         setCall(call)
         if call.isRinging {
             phoneBook.callRinging()
-            note(String(localized: "Chiamata in arrivo."))
+            note("Incoming call")
             alert(for: call)
         }
     }
@@ -628,36 +624,19 @@ final class CallsController {
         return parts.joined(separator: " · ")
     }
 
-    static func describe(_ reason: IncomingCall.EndReason) -> String {
-        switch reason {
-        case .cancelled: String(localized: "Chiamata terminata prima di una risposta qui (risposta altrove o chiamante che ha riattaccato).")
-        case .declined: String(localized: "Chiamata rifiutata.")
-        case .remoteHangup: String(localized: "L'altra persona ha riattaccato.")
-        case .localHangup: String(localized: "Chiamata terminata.")
-        case .unanswered: String(localized: "Nessuna risposta su questo Mac.")
-        case .transportLost: String(localized: "Chiamata persa insieme alla connessione.")
-        case .failed(let message): String(localized: "Chiamata non riuscita: \(message)")
-        }
-    }
-
     private func report(_ registrar: SIPRegistrar) {
         let subscribed = registrar.subscribeStatus.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
-        note(String(localized: "Sottoscrizioni: \(subscribed.isEmpty ? "nessuna" : subscribed)."))
+        note("Subscriptions: \(subscribed.isEmpty ? "none" : subscribed)")
         let received = Self.describe(registrar)
-        note(String(localized: "Ricevuto dal server: \(received.isEmpty ? "niente" : received)."))
+        note("Received from the server: \(received.isEmpty ? "nothing" : received)")
     }
 
     private func cleanUp() async {
         guard enrollment.services.contains(.calls) else { return }
-        let keepsDevice = enrollment.services.count > 1
-        note(keepsDevice ? String(localized: "Tolgo le chiamate dalla registrazione di questo Mac (resta per i messaggi)…")
-                         : String(localized: "Rimuovo solo questo Mac dai dispositivi per le chiamate…"))
         do {
             try await enrollment.disable(.calls)
-            note(keepsDevice ? String(localized: "Fatto: le chiamate non arrivano più su questo Mac.")
-                             : String(localized: "Fatto: nessun dispositivo è stato lasciato sul tuo account."))
+            note("Calls off")
         } catch {
-            note(String(localized: "Non sono riuscito a confermare la rimozione. Il Mac riprova tra poco e alla prossima apertura."))
             Log.calls.error("Lease release failed: \(LoggableError.describe(error), privacy: .public)")
         }
     }

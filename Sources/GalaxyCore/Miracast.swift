@@ -12,25 +12,23 @@ public enum MICE {
     /// `[size:2][version 1][command 1 = SOURCE_READY]` + TLVs: friendly name
     /// (type 0, UTF-16LE), RTSP port (type 2), source id (type 3, 16 bytes).
     public static func sourceReady(name: String, rtspPort: UInt16, sourceID: UUID = UUID()) -> Data {
-        let friendly = Data(name.utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] })
+        let friendly = Data(name.utf16.flatMap { le16($0) })
         var body = Data([1, 1])
         body += tlv(0, friendly)
-        body += tlv(2, Data([UInt8(rtspPort >> 8), UInt8(rtspPort & 0xFF)]))
+        body += tlv(2, be16(rtspPort))
         body += tlv(3, withUnsafeBytes(of: sourceID.uuid) { Data($0) })
-        let size = UInt16(body.count + 2)
-        return Data([UInt8(size >> 8), UInt8(size & 0xFF)]) + body
+        return be16(UInt16(body.count + 2)) + body
     }
 
     /// STOP_PROJECTION (command 2).
     public static func stopProjection(sourceID: UUID) -> Data {
         var body = Data([1, 2])
         body += tlv(3, withUnsafeBytes(of: sourceID.uuid) { Data($0) })
-        let size = UInt16(body.count + 2)
-        return Data([UInt8(size >> 8), UInt8(size & 0xFF)]) + body
+        return be16(UInt16(body.count + 2)) + body
     }
 
     static func tlv(_ type: UInt8, _ value: Data) -> Data {
-        Data([type, UInt8(value.count >> 8), UInt8(value.count & 0xFF)]) + value
+        Data([type]) + be16(UInt16(value.count)) + value
     }
 }
 
@@ -504,7 +502,7 @@ public struct MPEGTSPacketizer: Sendable {
             crc ^= UInt32(byte) << 24
             for _ in 0..<8 { crc = crc & 0x8000_0000 != 0 ? (crc << 1) ^ 0x04C1_1DB7 : crc << 1 }
         }
-        return [UInt8(crc >> 24), UInt8(crc >> 16 & 0xFF), UInt8(crc >> 8 & 0xFF), UInt8(crc & 0xFF)]
+        return [UInt8](be32(crc))
     }
 }
 

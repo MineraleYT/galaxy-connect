@@ -333,7 +333,7 @@ public struct H264Depacketizer: Sendable {
             damaged = false
             fragment = nil
             if gap { lossBefore = true }
-            if gap || lastSequence == nil, !Self.beginsAccessUnit(packet.payload) { damage("frame head lost") }
+            if gap, !Self.beginsAccessUnit(packet.payload) { damage("frame head lost") }
         } else if gap {
             damaged = true
             fragment = nil
@@ -458,8 +458,7 @@ public struct H264Depacketizer: Sendable {
     public static func avcc(_ nalUnits: [Data]) -> Data {
         var out = Data()
         for nal in nalUnits where ![7, 8, 9].contains(nal.first.map { $0 & 0x1F } ?? 0) {
-            let n = UInt32(nal.count)
-            out += Data([UInt8(n >> 24), UInt8(n >> 16 & 0xFF), UInt8(n >> 8 & 0xFF), UInt8(n & 0xFF)]) + nal
+            out += be32(UInt32(nal.count)) + nal
         }
         return out
     }
@@ -528,12 +527,9 @@ public struct RTPReorderBuffer: Sendable {
     public var heldCount: Int { held.count }
 
     public mutating func push(_ packet: RTPPacket, now: TimeInterval) -> [RTPPacket] {
-        let newSource = ssrc != packet.ssrc
+        let newSource = ssrc != packet.ssrc   // the first packet too
         ssrc = packet.ssrc
-        guard let expected = next else {
-            next = packet.sequence &+ 1
-            return [packet]
-        }
+        let expected = next ?? packet.sequence
         let distance = Int16(bitPattern: packet.sequence &- expected)
         var out: [RTPPacket] = []
         if newSource || distance > 3000 || distance < -3000 {
@@ -585,7 +581,7 @@ public struct RTPReorderBuffer: Sendable {
 /// them it keeps the full bitrate however many packets Wi-Fi drops.
 public struct RTPLossCounter: Sendable {
     public private(set) var sourceSSRC: UInt32?
-    private var base: UInt32?
+    private var base: UInt32 = 0
     private var highest: UInt32 = 0
     private var received: UInt32 = 0
     private var expectedPrior: UInt32 = 0
@@ -597,13 +593,10 @@ public struct RTPLossCounter: Sendable {
         if sourceSSRC != ssrc {
             self = RTPLossCounter()
             sourceSSRC = ssrc
+            base = UInt32(sequence)
+            highest = base
         }
         received &+= 1
-        guard base != nil else {
-            base = UInt32(sequence)
-            highest = UInt32(sequence)
-            return
-        }
         // Extend the 16-bit sequence with wrap-around cycles.
         let cycles = highest & 0xFFFF_0000
         var extended = cycles | UInt32(sequence)
@@ -614,7 +607,7 @@ public struct RTPLossCounter: Sendable {
 
     /// Fraction lost since the last report (0...255) and cumulative loss, per RFC 3550 A.3.
     public mutating func interval() -> (fraction: UInt8, cumulative: Int32, highest: UInt32) {
-        guard let base else { return (0, 0, 0) }
+        guard sourceSSRC != nil else { return (0, 0, 0) }
         let expected = highest &- base &+ 1
         let cumulative = Int32(bitPattern: expected) &- Int32(bitPattern: received)
         let expectedInterval = expected &- expectedPrior
@@ -630,32 +623,19 @@ public struct RTPLossCounter: Sendable {
 public enum RTCPReport {
     /// A receiver report (PT 201) with one report block about `source`.
     public static func receiver(ssrc: UInt32, source: UInt32, fraction: UInt8, cumulative: Int32, highest: UInt32) -> Data {
-        var b: [UInt8] = [0x81, 201, 0, 7]
-        func put(_ v: UInt32) { b += [UInt8(v >> 24), UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)] }
-        put(ssrc)
-        put(source)
-        let lost = UInt32(bitPattern: cumulative) & 0x00FF_FFFF
-        put(UInt32(fraction) << 24 | lost)
-        put(highest)
-        put(0)  // jitter
-        put(0)  // last SR
-        put(0)  // delay since last SR
-        return Data(b)
+        let lost = UInt32(fraction) << 24 | UInt32(bitPattern: cumulative) & 0x00FF_FFFF
+        // The zeros: jitter, last SR, delay since last SR.
+        return Data([0x81, 201, 0, 7]) + be32(ssrc, source, lost, highest, 0, 0, 0)
     }
 
     /// Picture Loss Indication (RFC 4585, PT 206 FMT 1): asks the sender for a keyframe.
     public static func pictureLossIndication(ssrc: UInt32, source: UInt32) -> Data {
-        var b: [UInt8] = [0x81, 206, 0, 2]
-        for v in [ssrc, source] { b += [UInt8(v >> 24), UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)] }
-        return Data(b)
+        Data([0x81, 206, 0, 2]) + be32(ssrc, source)
     }
 
     /// Full Intra Request (RFC 5104, PT 206 FMT 4), for senders that ignore PLI.
     public static func fullIntraRequest(ssrc: UInt32, source: UInt32, sequence: UInt8) -> Data {
-        var b: [UInt8] = [0x84, 206, 0, 4]
-        for v in [ssrc, 0, source] { b += [UInt8(v >> 24), UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)] }
-        b += [sequence, 0, 0, 0]
-        return Data(b)
+        Data([0x84, 206, 0, 4]) + be32(ssrc, 0, source) + Data([sequence, 0, 0, 0])
     }
 }
 

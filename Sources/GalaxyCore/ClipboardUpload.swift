@@ -18,7 +18,7 @@ public enum KeyboardClip {
         let millis = UInt64(max(0, date.timeIntervalSince1970 * 1000))
         object.replaceSubrange(timestampOffset..<timestampOffset + 8, with: withUnsafeBytes(of: millis.bigEndian) { Data($0) })
         let path = Data(("/data/user/0/com.samsung.android.honeyboard/clipboard/remote_send/" + fileName).utf8)
-        object += Data([0x74]) + withUnsafeBytes(of: UInt16(path.count).bigEndian) { Data($0) } + path + objectSuffix
+        object += Data([0x74]) + be16(UInt16(path.count)) + path + objectSuffix
         return object
     }
 

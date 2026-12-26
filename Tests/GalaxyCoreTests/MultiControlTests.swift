@@ -19,7 +19,8 @@ import Testing
         #expect(MultiControlWire.key(scanCode: 0xE04B, down: true) == Data([0x4B, 0, 0xE0, 0x4B]))
         #expect(MultiControlWire.click(button: 2, down: false) == Data([0x43, 1, 2]))
         #expect(MultiControlWire.motion(dx: -1, dy: 300, elapsed: 7) == Data([0x4D, 0xFF, 0xFF, 0x01, 0x2C, 7]))
-        #expect(MultiControlWire.motion(dx: 0, dy: -3, wheel: true)[0] == 0x57)
+        #expect(MultiControlWire.motion(dx: 0, dy: -3, wheel: true) == Data([0x57, 0, 0, 0xFF, 0xFD, 0]))
+        #expect(MultiControlWire.motion(dx: 40_000, dy: -40_000) == Data([0x4D, 0x7F, 0xFF, 0x80, 0x00, 0]))
         #expect(MultiControlWire.moves(dx: -100, dy: -100).count == 2)
         #expect(MultiControlWire.moves(dx: -100, dy: -99).count == 1)
     }

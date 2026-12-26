@@ -26,11 +26,12 @@ import Testing
     }
 
     @Test func frameLayout() throws {
-        let bytes = [UInt8](try BudsPacket.takeAudio.encoded())
-        #expect(bytes.first == 0xFC)
-        #expect(bytes.last == 0xCC)
-        #expect(bytes[1] == 5 && bytes[2] == 0)
-        #expect(bytes[3] == 1 && bytes[4] == 0x71)
+        // The CRCs come from Python's `binascii.crc_hqx`.
+        #expect(try BudsPacket.takeAudio.encoded() == Data([0xFC, 5, 0, 1, 0x71, 1, 0x79, 0x1C, 0xCC]))
+        let long = Data(repeating: 7, count: 300)
+        let answer = try BudsPacket(id: 0x45, payload: long, response: true).encoded()
+        #expect(answer.prefix(5) == Data([0xFC, 0x30, 0x11, 1, 0x45]))
+        #expect(answer.dropFirst(5) == long + Data([0x6E, 0x4F, 0xCC]))
     }
 
     @Test func parsesMultipointStatus() {

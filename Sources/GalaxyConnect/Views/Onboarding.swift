@@ -386,13 +386,12 @@ private struct DemoHub: View {
     @State private var sky: CGRect = .zero
     /// Docked devices and where they sit, as an offset from the orb's centre.
     @State private var spots: [String: CGSize] = [:]
-    @State private var connecting: Set<String> = []
+    /// Docked devices still pretending to connect, each with its latest drop: a pretend
+    /// connection from an earlier drop does not finish a later one.
+    @State private var connecting: [String: UUID] = [:]
     @State private var flare = Date.distantPast
     @State private var bubbleChange = Date.distantPast
     @State private var message = HubMessage()
-    /// Bumped with every drop of a device on the orb, so a pretend connection from an
-    /// earlier drop does not finish a later one.
-    @State private var drops: [String: Int] = [:]
 
     static let geometry = HubGeometry(orbSize: 88, deviceSize: 46, gap: 24)
     static let space = "onboarding.hub"
@@ -471,7 +470,7 @@ private struct DemoHub: View {
         let spot = spots[device.id] ?? .zero
         let held = drag?.id == device.id
         let offset = held ? dragOffset ?? spot : spot
-        let live = !connecting.contains(device.id)
+        let live = connecting[device.id] == nil
         ZStack {
             Tether(offset: offset, from: Self.geometry.orbSize / 2, to: Self.geometry.deviceSize / 2)
                 .stroke(.white.opacity(0.7), lineWidth: 1.2)
@@ -547,7 +546,8 @@ private struct DemoHub: View {
     /// the left of the orb) and pretends to connect it.
     private func land(_ device: Device, at landing: CGSize) {
         spots[device.id] = landing
-        connecting.insert(device.id)
+        let drop = UUID()
+        connecting[device.id] = drop
         message.show(String(localized: "Mi collego a \(device.name)…"))
         DispatchQueue.main.async {
             withAnimation(.spring(duration: 0.6, bounce: 0.22)) {
@@ -555,12 +555,10 @@ private struct DemoHub: View {
             }
         }
         // A pretend connection: a moment of "connecting", then the flare as in the real hub.
-        let drop = (drops[device.id] ?? 0) + 1
-        drops[device.id] = drop
         Task {
             try? await Task.sleep(for: .seconds(1.3))
-            guard drops[device.id] == drop, spots[device.id] != nil, connecting.contains(device.id) else { return }
-            _ = withAnimation(.easeInOut(duration: 0.35)) { connecting.remove(device.id) }
+            guard connecting[device.id] == drop else { return }
+            withAnimation(.easeInOut(duration: 0.35)) { connecting[device.id] = nil }
             flare = .now
             message.show(String(localized: "Multi Control attivato"), for: 3)
             withAnimation { connectedOnce = true }
@@ -579,10 +577,10 @@ private struct DemoHub: View {
     /// Lets a docked device go: dragged out of the bubble, or with VoiceOver's Disconnetti action.
     private func release(_ device: Device) {
         // Let go while still "connecting", it was never connected: no goal ticked.
-        let wasConnected = !connecting.contains(device.id)
+        let wasConnected = connecting[device.id] == nil
         withAnimation(.spring(duration: 0.45, bounce: 0.25)) {
             spots[device.id] = nil
-            connecting.remove(device.id)
+            connecting[device.id] = nil
             // In the same animation, or the device starts back to its place as it goes.
             drag = nil
         }

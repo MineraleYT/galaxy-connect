@@ -9,14 +9,12 @@ import Testing
 @MainActor @Suite struct CMCEnrollmentTests {
     let http = FakeCallServices()
     let journal = MemoryJournal()
-    let store = MemoryStore()
+    let store = MemoryStore.signedIn()
     let account: SamsungAccount
 
     static let calls = ["callforking", "calllogv2"], texts = ["message", "msglogv2"]
 
-    init() throws {
-        try store.save(SamsungCredentials(authServer: "https://eu-auth2.samsungosp.com", masterToken: "MASTER",
-                                          userID: "user1", loginID: "me@example.invalid", deviceID: "install-1"))
+    init() {
         account = SamsungAccount(http: http, store: store)
     }
 
@@ -25,11 +23,6 @@ import Testing
     }
 
     func count(_ method: String) -> Int { http.log.filter { $0.hasPrefix(method) && $0.contains("/devices") }.count }
-
-    func eventually(_ condition: () -> Bool) async throws {
-        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(condition())
-    }
 
     @Test func servicesComeAndGoOnOneDevice() async throws {
         let line = enrollment()
@@ -161,6 +154,28 @@ import Testing
         #expect(journal.current != nil && line.hasLeftover)
         http.lock.withLock { http.failing = nil }
         try await eventually { http.enrolled.isEmpty && journal.current == nil }
+    }
+
+    /// The answer is lost: Samsung may have added texts, which are not on.
+    @Test func failedAdditionIsTakenBackInTheBackground() async throws {
+        let line = enrollment(retries: [.milliseconds(20), .milliseconds(20), .milliseconds(20)])
+        let id = try await line.enable(.calls).deviceID
+        http.failing = ("PUT", nil)
+        await #expect(throws: URLError.self) { try await line.enable(.texts) }
+        #expect(http.services[id] == Self.calls + Self.texts && line.services == [.calls])
+        http.lock.withLock { http.failing = nil }
+        try await eventually { http.services[id] == Self.calls }
+        #expect(line.services == [.calls] && http.enrolled == [id] && count("POST") == 1)
+    }
+
+    @Test func failingRetriesRunOutWithoutStartingNewOnes() async throws {
+        let line = enrollment(retries: [.milliseconds(20), .milliseconds(20)])
+        _ = try await line.enable(.calls)
+        http.failing = ("PUT", 503)
+        await #expect(throws: SamsungHTTPError.self) { try await line.enable(.texts) }
+        try await eventually { count("PUT") == 3 } // the change, then the two retries
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(count("PUT") == 3 && line.services == [.calls])
     }
 
     @Test func crashWithTextsOnIsCleanedAtTheNextStart() async throws {

@@ -11,15 +11,13 @@ import Testing
 
     let http = FakeCallServices()
     let journal = MemoryJournal()
-    let store = MemoryStore()
+    let store = MemoryStore.signedIn()
     let saved = Saved()
     let account: SamsungAccount
 
     static let calls = ["callforking", "calllogv2"], texts = ["message", "msglogv2"]
 
-    init() throws {
-        try store.save(SamsungCredentials(authServer: "https://eu-auth2.samsungosp.com", masterToken: "MASTER",
-                                          userID: "user1", loginID: "me@example.invalid", deviceID: "install-1"))
+    init() {
         account = SamsungAccount(http: http, store: store)
     }
 
@@ -50,11 +48,6 @@ import Testing
     }
 
     func count(_ method: String) -> Int { http.log.filter { $0.hasPrefix(method) && $0.contains("/devices") }.count }
-
-    func eventually(_ condition: () -> Bool) async throws {
-        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(condition())
-    }
 
     @Test func offTheFirstTimeAndRememberedOneByOne() {
         let first = launch().switches

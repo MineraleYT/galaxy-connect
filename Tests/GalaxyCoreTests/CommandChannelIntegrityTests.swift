@@ -8,19 +8,10 @@ import Testing
     let macAddress = "02:00:00:00:00:01"
     let phoneAddress = "02:00:00:00:00:02"
 
-    private func profile(local: String, peer: String) throws -> AccountProfile {
-        AccountProfile(
-            accountKey: Data(repeating: 7, count: 32),
-            localAddress: try BluetoothAddress(local),
-            peers: [.init(address: try BluetoothAddress(peer), name: "Peer")],
-            expiresAt: Int64(Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000)
-        )
-    }
-
     /// A real handshake: both sides get the same fresh session key.
     private func sessions() throws -> (mac: CommandSession, phone: CommandSession) {
-        let mac = try Handshake.Initiator(profile: profile(local: macAddress, peer: phoneAddress))
-        let phone = try Handshake.Responder(profile: profile(local: phoneAddress, peer: macAddress))
+        let mac = try Handshake.Initiator(profile: profile(local: macAddress, peers: [phoneAddress]))
+        let phone = try Handshake.Responder(profile: profile(local: phoneAddress, peers: [macAddress]))
         let (m3, macResult) = try mac.finish(phone.answer(mac.hello()))
         return (CommandSession(result: macResult), CommandSession(result: try phone.confirm(m3)))
     }

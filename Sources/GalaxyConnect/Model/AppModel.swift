@@ -419,11 +419,10 @@ final class AppModel {
     var researchConnections: [PhoneConnection] { Array(connections.values) }
     #endif
 
-    /// The connection to the first connected device of `kind`, else any of that kind.
-    private func connection(kind: Device.Kind) -> (PhoneConnection, Bool)? {
-        let candidates = devices.filter { $0.kind == kind }.compactMap { device in connections[device.id].map { (device.id, $0) } }
-        if let live = candidates.first(where: { links[$0.0] == .connected }) { return (live.1, true) }
-        return candidates.first.map { ($0.1, false) }
+    /// The tablet Second screen uses: the first connected one, else the first.
+    private var tablet: Device? {
+        let tablets = devices.filter { $0.kind == .tablet }
+        return tablets.first(where: \.connected) ?? tablets.first
     }
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private let joiner = HotspotJoiner()
@@ -449,6 +448,21 @@ final class AppModel {
     var usbCableAttached = false
     @ObservationIgnored private let usbWatcher = USBWatcher()
 
+    /// Something that quitting would cut off: a call, files in the Finder, the camera, the second
+    /// screen, Multi Control on the device, or a picture being taken. An update then doesn't restart the app.
+    private var isInUse: Bool {
+        if callsController.call != nil || remoteMedia.deviceID != nil || multiControl == .controlling { return true }
+        if [.connecting, .ready, .starting, .streaming].contains(cameraShare) { return true }
+        switch storage {
+        case .idle, .failed: break
+        default: return true
+        }
+        switch secondScreen {
+        case .off, .failed: return false
+        case .starting, .streaming: return true
+        }
+    }
+
     init() {
         if ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO"] == "1" {
             loadDemo()
@@ -458,6 +472,7 @@ final class AppModel {
         #if DEBUG
         installDebugHooks()
         #endif
+        Updater.shared.isInUse = { [weak self] in self?.isInUse ?? false }
         refreshBuds()
         watchPasteboard()
         buds.onState = { [weak self] state in self?.budsState = state }
@@ -760,23 +775,25 @@ final class AppModel {
     /// Asks the connected tablet to start Second screen over USB, then streams to it.
     /// (Wi-Fi needs Wi-Fi Direct, which macOS does not offer to apps.)
     func requestSecondScreen() {
+        secondScreenRetry?.cancel()
         secondScreenRestarted = false
         askForSecondScreen()
     }
 
     /// Set once a stalled start was retried, so a tablet that never answers fails instead of looping.
     @ObservationIgnored private var secondScreenRestarted = false
+    /// The wait before asking the tablet again; a stop made on this Mac or a new start cancels it.
+    @ObservationIgnored private var secondScreenRetry: Task<Void, Never>?
 
     /// After the app quit mid-session the tablet may still be closing the old
     /// session: it takes our SOURCE_READY, then drops it. Stop and ask again, once.
-    private func restartStalledSecondScreen() -> Bool {
-        guard !secondScreenRestarted, connection(kind: .tablet)?.1 == true else { return false }
+    func restartStalledSecondScreen() -> Bool {
+        guard !secondScreenRestarted, tablet?.connected == true else { return false }
         secondScreenRestarted = true
         Log.link.notice("Second screen: tablet did not follow up, asking it again")
-        stopSecondScreen()
+        endSecondScreenSession()
         secondScreen = .starting(String(localized: "Aspetto il tablet…"))
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+        secondScreenRetry = .after(.seconds(2)) { [weak self] in
             guard let self, case .starting = self.secondScreen else { return }
             self.askForSecondScreen()
         }
@@ -784,7 +801,7 @@ final class AppModel {
     }
 
     private func askForSecondScreen() {
-        guard let (connection, connected) = connection(kind: .tablet), connected else {
+        guard let tablet, let (_, connection) = liveConnection(tablet) else {
             secondScreen = .failed(String(localized: "Il tablet non è collegato."))
             return
         }
@@ -795,13 +812,21 @@ final class AppModel {
         let sent = connection.requestSecondScreen(start: true)
         Log.link.info("Second screen start requested over USB: \(sent, privacy: .public)")
         guard sent else { return }
-        let model = devices.first { connections[$0.id] === connection }?.model
-        secondScreenController.start(tabletIP: connection.peerIP, model: model)
+        secondScreenController.start(tabletIP: connection.peerIP, model: tablet.model)
     }
 
+    /// The user stops it on this Mac.
     func stopSecondScreen() {
+        secondScreenRetry?.cancel()
+        endSecondScreenSession()
+        // While waiting to ask again the controller is already off, and reports nothing.
+        secondScreen = .off
+    }
+
+    /// Ends the session but not the wait before asking the tablet again.
+    func endSecondScreenSession() {
         secondScreenController.stop()
-        connection(kind: .tablet)?.0.requestSecondScreen(start: false)
+        tablet.flatMap { connections[$0.id] }?.requestSecondScreen(start: false)
     }
 
     // MARK: Buds
@@ -1182,12 +1207,14 @@ final class AppModel {
 
     /// "Secondo schermo" tapped under this Mac in a tablet's "My devices" panel.
     private func handleSecondScreenRequest(on: Bool, from connection: PhoneConnection) async -> Bool {
-        guard let (tablet, _) = self.connection(kind: .tablet), tablet === connection else {
+        guard let tablet, connections[tablet.id] === connection else {
             Log.link.info("Second screen request from a device that is not the connected tablet")
             return false
         }
         guard on else {
-            stopSecondScreen()
+            // Not `stopSecondScreen()`: while we wait to ask the tablet again, this may be
+            // its answer to the stop we just sent, and must not cancel the retry.
+            endSecondScreenSession()
             return true
         }
         switch secondScreen {
@@ -1386,9 +1413,8 @@ final class AppModel {
         }
         remoteMedia = .requesting(kind, deviceID: id)
         remoteMediaTimeout?.cancel()
-        remoteMediaTimeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(15))
-            guard let self, !Task.isCancelled, case .requesting = self.remoteMedia else { return }
+        remoteMediaTimeout = .after(.seconds(15)) { [weak self] in
+            guard let self, case .requesting = self.remoteMedia else { return }
             self.connections[id]?.cancelRemoteMedia()
             self.remoteMedia = .failed(String(localized: "Il dispositivo non ha risposto. Sbloccalo e riprova."))
         }

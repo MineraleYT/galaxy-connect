@@ -2,15 +2,6 @@ import Foundation
 import Testing
 @testable import GalaxyCore
 
-private func profile(local: String, peers: [String], key: Data = Data(repeating: 7, count: 32)) throws -> AccountProfile {
-    AccountProfile(
-        accountKey: key,
-        localAddress: try BluetoothAddress(local),
-        peers: try peers.enumerated().map { try .init(address: BluetoothAddress($1), name: "Device \($0)") },
-        expiresAt: Int64(Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000)
-    )
-}
-
 @Suite struct ProtoWireTests {
     @Test func varintRoundTrip() throws {
         for value: UInt64 in [0, 1, 127, 128, 300, 16_383, 16_384, UInt64(UInt32.max), .max] {
@@ -91,11 +82,11 @@ private func profile(local: String, peers: [String], key: Data = Data(repeating:
 
     @Test func cbcKnownVector() throws {
         // NIST SP 800-38A F.2.5 (CBC-AES256), first block, plus one PKCS#7 padding block.
-        let key = Data(hex: "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4")
-        let iv = Data(hex: "000102030405060708090a0b0c0d0e0f")
-        let plain = Data(hex: "6bc1bee22e409f96e93d7e117393172a")
+        let key = hex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4")
+        let iv = hex("000102030405060708090a0b0c0d0e0f")
+        let plain = hex("6bc1bee22e409f96e93d7e117393172a")
         let out = try SessionCrypto.cbcEncrypt(plain, key: key, iv: iv)
-        #expect(out.subdata(in: 16..<32) == Data(hex: "f58c4c04d6e5f1ba779eabfb5f7bfbd6"))
+        #expect(out.subdata(in: 16..<32) == hex("f58c4c04d6e5f1ba779eabfb5f7bfbd6"))
     }
 
     @Test func gcmRejectsTampering() throws {
@@ -166,18 +157,5 @@ private func profile(local: String, peers: [String], key: Data = Data(repeating:
         let packet = try CommandPacket(decoding: #require(try reader.next()))
         #expect(packet.handler == 100)
         #expect(try phoneSession.open(packet) == Command(id: 3, kind: .request, payload: Data([1])))
-    }
-}
-
-extension Data {
-    init(hex: String) {
-        var bytes: [UInt8] = []
-        var i = hex.startIndex
-        while i < hex.endIndex {
-            let j = hex.index(i, offsetBy: 2)
-            bytes.append(UInt8(hex[i..<j], radix: 16)!)
-            i = j
-        }
-        self.init(bytes)
     }
 }

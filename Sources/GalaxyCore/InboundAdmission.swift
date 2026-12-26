@@ -14,14 +14,25 @@ public enum InboundAdmission {
     /// Inbound sockets allowed in the handshake at once, per listener group.
     public static let pendingLimit = 4
 
-    public enum Decision: Equatable, Sendable {
+    enum Decision: Equatable {
         case accept
         /// Accept, after closing the inbound socket that has been in the handshake the longest.
         case acceptClosingOldestPending
         case refuse
     }
 
-    public static func decide(authenticated: Int, pending: Int, limit: Int, pendingLimit: Int = pendingLimit) -> Decision {
+    /// Whether a listener with these open `sockets`, oldest first, takes another one. When the handshakes
+    /// are at their cap, closes the oldest to make room. A socket we opened ourselves (not `isInbound`)
+    /// counts only once authenticated and is never closed.
+    public static func admit<Socket>(limit: Int, among sockets: [Socket], isInbound: (Socket) -> Bool = { _ in true },
+                                     isAuthenticated: (Socket) -> Bool, close: (Socket) -> Void) -> Bool {
+        let pending = sockets.filter { isInbound($0) && !isAuthenticated($0) }
+        let decision = decide(authenticated: sockets.count(where: isAuthenticated), pending: pending.count, limit: limit)
+        if decision == .acceptClosingOldestPending { pending.first.map(close) }
+        return decision != .refuse
+    }
+
+    static func decide(authenticated: Int, pending: Int, limit: Int, pendingLimit: Int = pendingLimit) -> Decision {
         guard authenticated < limit else { return .refuse }
         guard pendingLimit > 0 else { return .refuse }
         return pending < pendingLimit ? .accept : .acceptClosingOldestPending

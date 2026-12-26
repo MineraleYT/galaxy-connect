@@ -3,17 +3,6 @@ import Testing
 @testable import GalaxyCore
 
 @Suite struct USBTunnelTests {
-    private func hex(_ string: String) -> Data {
-        var data = Data()
-        var index = string.startIndex
-        while index < string.endIndex {
-            let next = string.index(index, offsetBy: 2)
-            data.append(UInt8(string[index ..< next], radix: 16)!)
-            index = next
-        }
-        return data
-    }
-
     private func message(_ type: UInt32, kind: UInt32, sequence: UInt32, _ words: [UInt32], tail: Data = Data()) -> Data {
         let body = words.reduce(into: Data()) { $0 += le32($1) } + tail
         return USBTunnel.Message(type: type, kind: kind, sequence: sequence, body: body).encoded
@@ -48,6 +37,11 @@ import Testing
         }
         #expect(outputs == [.ready] && session.isReady)
         return session
+    }
+
+    @Test func byteOrder() {
+        #expect(le16(0x0102, 0xFF00) == Data([2, 1, 0, 0xFF]) && le32(0x0102_0304, 5) == Data([4, 3, 2, 1, 5, 0, 0, 0]))
+        #expect(be16(0x0102, 0xFF00) == Data([1, 2, 0xFF, 0]) && be32(0x0102_0304, 5) == Data([1, 2, 3, 4, 0, 0, 0, 5]))
     }
 
     @Test func framesAndSplitsMessages() throws {
@@ -150,6 +144,36 @@ import Testing
         // Each acknowledgement lets one more chunk go.
         let more = try writes(session.receive(message(5, kind: 2, sequence: sent[0].sequence, [0, UInt32(sent[0].encoded.count), 0])))
         #expect(more.count == 1)
+    }
+
+    @Test(arguments: [false, true]) func closingAStreamWithAFullWindowLetsTheNextOneSend(closedByTheTablet: Bool) throws {
+        var session = try readySession([.init(.toDevice, .tcp, 7250)])
+        session.window = 3 * USBTunnel.maxMessageSize
+        var ids: [USBTunnel.StreamID] = []
+        for remote: UInt32 in [0x3EE, 0x3EF] {
+            let (id, open) = session.openStream(to: 7250)
+            let request = try #require(try writes(open).first)
+            _ = try session.receive(message(3, kind: 2, sequence: request.sequence, [0, 0, 0x100], tail: address + le32(remote)))
+            ids.append(id)
+        }
+        let sent = try writes(session.send(Data(count: 10 * USBTunnel.maxPayload), on: ids[0]))
+        #expect(sent.count == 3)
+        #expect(session.send(Data("next".utf8), on: ids[1]).isEmpty)
+
+        // The first stream closes with most of its data still queued.
+        if closedByTheTablet {
+            let closed = try session.receive(message(4, kind: 1, sequence: 9, [0x100], tail: address + le32(ids[0])))
+            #expect(closed.contains(.streamClosed(ids[0])) && closed.count == 2)
+        } else {
+            #expect(try writes(session.close(ids[0])).map(\.type) == [4])
+        }
+        #expect(session.send(Data([1]), on: ids[0]).isEmpty)
+
+        // The next acknowledgement lets the second one send, and nothing more of the first goes out.
+        let acknowledged = try sent.map { try writes(session.receive(message(5, kind: 2, sequence: $0.sequence, [0, UInt32($0.encoded.count), 0]))) }
+        #expect(acknowledged.map(\.count) == [1, 0, 0])
+        let data = try #require(acknowledged[0].first)
+        #expect(data.body.u32(at: 12) == ids[1] && data.body.u32(at: 16) == 0x3EF && data.body.suffix(4) == Data("next".utf8))
     }
 
     @Test func datagramsToTheTablet() throws {

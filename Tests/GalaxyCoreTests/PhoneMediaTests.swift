@@ -4,11 +4,6 @@ import Testing
 
 /// Frames captured from a Galaxy S26 Ultra (One UI 8) playing Spotify.
 @Suite struct PhoneMediaTests {
-    private func hex(_ text: String) -> Data {
-        let digits = Array(text.filter(\.isHexDigit))
-        return Data(stride(from: 0, to: digits.count, by: 2).map { UInt8(String(digits[$0...$0 + 1]), radix: 16)! })
-    }
-
     private func sent(_ outputs: [PhoneMediaSession.Output]) -> [Data] {
         outputs.compactMap { if case .send(let data) = $0 { data } else { nil } }
     }
@@ -26,6 +21,13 @@ import Testing
             hex("30 11 0e 01 48 00 00 19 58 20 00 00 19 00 00 00 00 00 00 00 00 04 00 00 00 01 00 00 00 02 00 00 00 03 00 00 00 07"),
             hex("40 11 0e 01 48 00 00 19 58 30 00 00 00"),
         ])
+    }
+
+    @Test func lengthOverOneByte() {
+        let parameters = [UInt8](repeating: 7, count: 300)
+        let body = AVRCP.Vendor(pdu: 0x20, parameters: parameters).body(.status)
+        #expect(body == [0x01, 0x48, 0x00, 0x00, 0x19, 0x58, 0x20, 0x00, 0x01, 0x2C] + parameters)
+        #expect(AVRCP.Frame(label: 5, isResponse: true, body: [9, 8]).bytes == hex("52 11 0e 09 08"))
     }
 
     @Test func trackAndStatus() {

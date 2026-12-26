@@ -190,6 +190,12 @@ import Testing
                       tagBytes: 10, outboundKey: out, inboundKey: input, direction: direction)
     }
 
+    /// Waits for packets rather than a fixed time: a slow CI runner sends fewer per second.
+    private func wait(until condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+    }
+
     @Test func audioTravelsEncryptedBetweenTwoSessions() async throws {
         let keyA = SDP.randomKey(), keyB = SDP.randomKey()
         let socketA = try UDPSocket(queue: DispatchQueue(label: "a.socket"), bindAddress: "127.0.0.1")
@@ -206,9 +212,7 @@ import Testing
         // would see sending off and clear the capture buffer, tone and all, on a slow machine.
         _ = a.snapshot()
         for frame in 0..<40 { audioA.capture.write(tone(frame: frame)) } // 800 ms, capacity is 1 s
-        // The tone is 40 packets. Wait for them rather than a fixed time: a slow runner sends fewer per second.
-        let deadline = ContinuousClock.now + .seconds(10)
-        while b.snapshot().received < 60, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        try await wait { b.snapshot().received >= 60 } // the tone is 40 packets
         a.stop()
         b.stop()
 
@@ -231,7 +235,7 @@ import Testing
         try a.start()
         try b.start()
         a.setEarlyKeepalive(true) // silence only
-        try await Task.sleep(for: .milliseconds(400))
+        try await wait { b.snapshot().rejected >= 15 }
         a.stop()
         b.stop()
         let stats = b.snapshot()
@@ -252,7 +256,7 @@ import Testing
         try a.start()
         try b.start()
         a.setSendEnabled(true)
-        try await Task.sleep(for: .milliseconds(800))
+        try await wait { b.snapshot().received >= 35 }
         let before = b.snapshot()
         #expect(before.received > 20 && before.rejected == 0)
 
@@ -260,16 +264,10 @@ import Testing
         var moved = plan(remotePort: socketA.port &+ 1, out: keyB, in: keyA)
         moved.encoderMode = 2
         try b.update(moved)
-        // Wait for the packets rather than a fixed time: a slow CI runner sends fewer per second.
-        var after = b.snapshot()
-        let deadline = ContinuousClock.now + .seconds(5)
-        while after.received - before.received <= 15, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(50))
-            after = b.snapshot()
-        }
+        try await wait { b.snapshot().received - before.received > 15 }
         a.stop()
         b.stop()
-        after = b.snapshot()
+        let after = b.snapshot()
         #expect(after.received - before.received > 15)
         #expect(after.rejected == 0)
     }
@@ -287,7 +285,7 @@ import Testing
         try a.start()
         try b.start()
         a.setSendEnabled(true)
-        try await Task.sleep(for: .milliseconds(300))
+        try await wait { b.snapshot().received > 5 }
         #expect(b.snapshot().received > 5)
 
         // The remote re-keys and moves to C. B keeps its own outbound key, as an UPDATE answer does.
@@ -299,7 +297,7 @@ import Testing
         try c.start()
         c.setSendEnabled(true)
         b.setSendEnabled(true)
-        try await Task.sleep(for: .milliseconds(500))
+        try await wait { b.snapshot().received - before.received > 20 && c.snapshot().received > 20 }
         b.stop()
         c.stop()
         #expect(b.snapshot().received - before.received > 10)
@@ -326,7 +324,7 @@ import Testing
 
         b.setDirection("sendrecv") // re-INVITE resume
         for frame in 0..<20 { audioA.capture.write(tone(frame: frame)) }
-        try await Task.sleep(for: .milliseconds(500))
+        try await wait { a.snapshot().received > 20 && b.snapshot().received > 20 }
         a.stop()
         b.stop()
         #expect(b.snapshot().sent > 10)
@@ -348,7 +346,7 @@ import Testing
         try b.start()
         a.setEarlyKeepalive(true) // sendEnabled stays false
         for frame in 0..<20 { audioA.capture.write(tone(frame: frame)) }
-        try await Task.sleep(for: .milliseconds(600))
+        try await wait { b.snapshot().received >= 30 } // the microphone holds 20 packets of tone
         a.stop()
         b.stop()
         #expect(b.snapshot().received > 10)
