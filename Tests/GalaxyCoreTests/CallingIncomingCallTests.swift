@@ -75,8 +75,9 @@ import Testing
     }
 
     @Test func callerIDCases() throws {
-        func id(_ from: String, pai: String? = nil) throws -> CallerID {
-            var headers: [(String, String)] = [("From", from), ("Call-ID", "x"), ("CSeq", "1 INVITE")]
+        func id(_ from: String?, pai: String? = nil) throws -> CallerID {
+            var headers: [(String, String)] = [("Call-ID", "x"), ("CSeq", "1 INVITE")]
+            if let from { headers.append(("From", from)) }
             if let pai { headers.append(("P-Asserted-Identity", pai)) }
             var stream = SIPStream()
             try stream.append(SIPMessage.encode("INVITE sip:x SIP/2.0", headers: headers))
@@ -86,6 +87,13 @@ import Testing
         #expect(try id("<sip:00000000000000000000000000001@x>;tag=1", pai: "<tel:+3906123456>") == CallerID(number: "+3906123456", name: ""))
         #expect(try id("\"unknown\" <sip:1@x>;tag=1").label.isEmpty)
         #expect(try id("<sip:00000000000000000000000000000000000000000001@x>;tag=1").number.isEmpty) // opaque token is never a number
+        #expect(try id("<sip:1@x>;tag=1", pai: "<TEL:+3906123456>").number == "+3906123456")
+        #expect(try id("<tel:+3906123456>;tag=1", pai: "<tel:anonymous>").number == "+3906123456") // an unusable address is skipped
+        // With a number in both headers, From wins as a display name and P-Asserted-Identity as an address.
+        #expect(try id("\"0612345678\" <sip:1@x>;tag=1", pai: "\"0698765432\" <sip:2@x>") == CallerID(number: "0612345678", name: ""))
+        #expect(try id("<tel:0612345678>;tag=1", pai: "<tel:0698765432>") == CallerID(number: "0698765432", name: ""))
+        #expect(try id("\"0612345678\" <sip:1@x>;tag=1", pai: "<tel:0698765432>").number == "0612345678") // names before addresses
+        #expect(try id(nil) == CallerID(number: "", name: ""))
     }
 
     @Test func answerSendsSDPThenTheACKMakesTheCallActive() async throws {
