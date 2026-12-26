@@ -766,7 +766,7 @@ final class AppModel {
 
     /// Set once a stalled start was retried, so a tablet that never answers fails instead of looping.
     @ObservationIgnored private var secondScreenRestarted = false
-    /// The wait before asking the tablet again; a stop or a new start cancels it.
+    /// The wait before asking the tablet again; a stop made on this Mac or a new start cancels it.
     @ObservationIgnored private var secondScreenRetry: Task<Void, Never>?
 
     /// After the app quit mid-session the tablet may still be closing the old
@@ -775,7 +775,7 @@ final class AppModel {
         guard !secondScreenRestarted, tablet?.connected == true else { return false }
         secondScreenRestarted = true
         Log.link.notice("Second screen: tablet did not follow up, asking it again")
-        stopSecondScreen()
+        endSecondScreenSession()
         secondScreen = .starting(String(localized: "Aspetto il tablet…"))
         secondScreenRetry = .after(.seconds(2)) { [weak self] in
             guard let self, case .starting = self.secondScreen else { return }
@@ -799,11 +799,17 @@ final class AppModel {
         secondScreenController.start(tabletIP: connection.peerIP, model: tablet.model)
     }
 
+    /// The user stops it on this Mac.
     func stopSecondScreen() {
         secondScreenRetry?.cancel()
-        secondScreenController.stop()
+        endSecondScreenSession()
         // While waiting to ask again the controller is already off, and reports nothing.
         secondScreen = .off
+    }
+
+    /// Ends the session but not the wait before asking the tablet again.
+    func endSecondScreenSession() {
+        secondScreenController.stop()
         tablet.flatMap { connections[$0.id] }?.requestSecondScreen(start: false)
     }
 
@@ -1190,7 +1196,9 @@ final class AppModel {
             return false
         }
         guard on else {
-            stopSecondScreen()
+            // Not `stopSecondScreen()`: while we wait to ask the tablet again, this may be
+            // its answer to the stop we just sent, and must not cancel the retry.
+            endSecondScreenSession()
             return true
         }
         switch secondScreen {

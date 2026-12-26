@@ -23,6 +23,21 @@ import Testing
         }
     }
 
+    /// What an "off" from the tablet does: it may only be answering the stop that the restart sent.
+    @Test func offFromTheTabletDoesNotEndTheWait() async throws {
+        let model = try waitingModel()
+        model.endSecondScreenSession()
+        guard case .starting = model.secondScreen else {
+            Issue.record("The wait ended: \(model.secondScreen)")
+            return
+        }
+        try await Task.sleep(for: .seconds(3))
+        guard case .failed = model.secondScreen else {
+            Issue.record("The tablet was not asked again: \(model.secondScreen)")
+            return
+        }
+    }
+
     @Test func stopEndsTheWait() async throws {
         let model = try waitingModel()
         model.stopSecondScreen()
