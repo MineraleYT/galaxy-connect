@@ -86,6 +86,60 @@ import Testing
         #expect(throws: GalaxyError.self) { try other.receive(.chunk(Data(repeating: 0, count: 5))) }
     }
 
+    /// A download that has its list and a file header announcing `size` bytes.
+    private func downloading(size: Int) throws -> ImageDownload {
+        var download = ImageDownload(sequence: 1)
+        let list = try JSONEncoder().encode([ClipboardData.URIEntry(relativePath: "a.png", uri: "u1", size: 99, isFolder: false)])
+        _ = try download.receive(.chunk(list))
+        _ = try download.receive(.command(Command(id: 8, kind: .response, payload: Data([1, 0]))))
+        _ = try download.receive(header(16, size))
+        return download
+    }
+
+    private func header(_ code: UInt8, _ size: Int = 0) -> ClipboardData.Item {
+        .command(Command(id: 5, kind: .response, payload: Data([code]) + ClipboardData.length(size)))
+    }
+
+    @Test func endHeaderBeforeTheWholeImage() throws {
+        var download = try downloading(size: 4)
+        let incomplete = GalaxyError.malformed("L'immagine è arrivata incompleta.")
+        #expect(throws: incomplete) { try download.receive(header(0)) }
+        _ = try download.receive(.chunk(Data([1, 2, 3])))
+        #expect(throws: incomplete) { try download.receive(header(0)) }
+        #expect(!download.done)
+    }
+
+    @Test func endHeaderAfterTheWholeImage() throws {
+        var download = try downloading(size: 4)
+        let end = try download.receive(.chunk(Data([1, 2, 3, 4])))
+        #expect(end.last == .finished(Data([1, 2, 3, 4]), name: "a.png"))
+        #expect(download.done)
+        #expect(try download.receive(header(0)).isEmpty)
+    }
+
+    /// The header's size replaces the list's, but only until data comes.
+    @Test func secondFileHeader() throws {
+        var download = try downloading(size: 4)
+        #expect(try download.receive(header(16, 3)).isEmpty)
+        #expect(try download.receive(.chunk(Data([1, 2]))).isEmpty)
+        #expect(throws: GalaxyError.malformed("Duplicate file header.")) { try download.receive(header(16, 2)) }
+        #expect(try download.receive(.chunk(Data([3]))).last == .finished(Data([1, 2, 3]), name: "a.png"))
+    }
+
+    @Test func unknownFileHeaderCode() throws {
+        var download = try downloading(size: 4)
+        #expect(throws: GalaxyError.rejected("Il telefono non ha potuto inviare l'immagine (codice 7).")) { try download.receive(header(7)) }
+    }
+
+    @Test func fileHeaderBeforeTheListAndSecondList() throws {
+        var download = ImageDownload(sequence: 1)
+        #expect(throws: GalaxyError.malformed("Invalid file header from the phone.")) { try download.receive(header(16, 4)) }
+        download = try downloading(size: 4)
+        #expect(throws: GalaxyError.malformed("Invalid file list from the phone.")) {
+            try download.receive(.command(Command(id: 8, kind: .response, payload: Data([1, 0]))))
+        }
+    }
+
     @Test func channelRequestShape() throws {
         let network = ClipboardData.Network(isWiFi: true, ip: "192.168.1.20", mask: "255.255.255.0", hardwareAddress: "aa:bb:cc:dd:ee:ff", bssid: "11:22:33:44:55:66", ssid: "Casa")
         #expect(network.subnet == "192.168.1.0")
