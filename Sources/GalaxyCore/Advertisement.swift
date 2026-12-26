@@ -111,32 +111,27 @@ public enum Advertisement {
         return Context(raw: raw)
     }
 
+    /// The filter is one 40-bit big-endian number (bytes 4 to 8 of the frame), sent with some bits flipped.
+    /// It matches when all the bits the account's hashes point to are set.
     static func legacyAccountMatches(_ raw: [UInt8], fingerprint: [UInt8], rotation: Int) -> Bool {
         let n = fingerprint.count
-        var flip = [UInt8](repeating: 0, count: 5)
+        var filter: UInt64 = raw[4..<9].reduce(0) { $0 << 8 | UInt64($1) }
         var remaining = 20
         for bit in 0..<40 where Int(fingerprint[bit % n]) % (40 - bit) < remaining {
-            flip[4 - bit / 8] |= UInt8(1 << (bit % 8))
+            filter ^= UInt64(1) << bit
             remaining -= 1
         }
         for r in [rotation, rotation - 1] {
             var account = [UInt8](repeating: 0, count: n)
             for i in 0..<n { account[((i + r) % n + n) % n] = fingerprint[i] }
-            var mask = [UInt8](repeating: 0, count: 5)
+            var mask: UInt64 = 0
             var total = 0
             for _ in 0..<9 {
-                let digest: [UInt8] = Array(SHA256.hash(data: Data(account)))
-                for byte in digest { total += Int(Int8(bitPattern: byte)) }
-                let bit: Int = abs(total) % 40
-                mask[4 - bit / 8] |= UInt8(1 << (bit % 8))
+                for byte in SHA256.hash(data: account) { total += Int(Int8(bitPattern: byte)) }
+                mask |= UInt64(1) << (abs(total) % 40)
                 account[0] &+= 1
             }
-            var matches = true
-            for i in 0..<5 {
-                let observed: UInt8 = raw[4 + i] ^ flip[i]
-                if observed & mask[i] != mask[i] { matches = false }
-            }
-            if matches { return true }
+            if filter & mask == mask { return true }
         }
         return false
     }
