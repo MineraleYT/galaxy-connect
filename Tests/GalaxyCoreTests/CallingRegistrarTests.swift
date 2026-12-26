@@ -539,9 +539,10 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         let callID: String
         var received: [String] = []
         var lost = false
+        var onLost: (() -> Void)?
         init(_ id: String) { callID = id }
         func handle(_ message: SIPMessage) { received.append(message.startLine) }
-        func transportLost() { lost = true }
+        func transportLost() { lost = true; onLost?() }
     }
 
     func message(_ start: String, callID: String, cseq: String = "1 BYE", branch: String = "z9hG4bKx") throws -> SIPMessage {
@@ -552,16 +553,40 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         return try #require(try stream.next())
     }
 
-    @Test func dialogMessagesAreNeverDropped() throws {
-        let dispatcher = SIPDispatcher { _ in }
+    /// A request waits for the same branch and method as the dialog's responses: only a response outside the dialog answers it.
+    @Test func dialogMessagesAreNeverDropped() async throws {
+        let sent = Notified()
+        let dispatcher = SIPDispatcher { _ in sent.record("sent") }
+        let waiting = Task { @MainActor in
+            try await dispatcher.request("INVITE sip:x SIP/2.0", headers: [], branch: "z9hG4bKx", method: "INVITE", timeout: 5)
+        }
+        await CallingRegistrarTests().waitFor { !sent.events.isEmpty }
         let dialog = Dialog("c1")
         dispatcher.register(dialog: dialog)
         dispatcher.handle(try message("BYE sip:a SIP/2.0", callID: "c1"))
         dispatcher.handle(try message("SIP/2.0 200 OK", callID: "c1", cseq: "2 INVITE"))
         #expect(dialog.received == ["BYE sip:a SIP/2.0", "SIP/2.0 200 OK"])
         dispatcher.unregister(dialog: dialog)
-        dispatcher.handle(try message("SIP/2.0 200 OK", callID: "c1", cseq: "2 INVITE"))
-        #expect(dispatcher.stats.unmatched == 1)
+        dispatcher.handle(try message("SIP/2.0 180 Ringing", callID: "c1", cseq: "2 INVITE")) // provisional: still waiting
+        dispatcher.handle(try message("SIP/2.0 486 Busy Here", callID: "c1", cseq: "2 INVITE"))
+        #expect(try await waiting.value.status == 486)
+        dispatcher.handle(try message("SIP/2.0 200 OK", callID: "c1", cseq: "2 INVITE")) // nobody is waiting any more
+        #expect(dialog.received.count == 2)
+        #expect(dispatcher.received == 5)
+    }
+
+    @Test func nothingIsSentDuringOrAfterShutdown() async throws {
+        let sent = Notified()
+        let dispatcher = SIPDispatcher { sent.record(String(decoding: $0, as: UTF8.self)) }
+        dispatcher.send(Data("before".utf8))
+        await CallingRegistrarTests().waitFor { !sent.events.isEmpty }
+        let dialog = Dialog("c3")
+        dialog.onLost = { dispatcher.send(Data("during".utf8)) }
+        dispatcher.register(dialog: dialog)
+        dispatcher.shutdown()
+        dispatcher.send(Data("after".utf8))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(dialog.lost && sent.events == ["before"])
     }
 
     @Test func strayByeGets481() async throws {

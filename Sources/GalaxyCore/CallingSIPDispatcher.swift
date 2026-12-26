@@ -17,17 +17,18 @@ import Foundation
 @MainActor public final class SIPDispatcher {
     private struct Pending {
         var continuation: CheckedContinuation<SIPMessage, Error>
-        var timeout: Task<Void, Never>?
+        var timeout: Task<Void, Never>
     }
 
     private var pending: [String: Pending] = [:]
     private var dialogs: [String: SIPDialogHandling] = [:]
-    private var outbox: AsyncStream<Data>.Continuation?
+    private let outbox: AsyncStream<Data>.Continuation
     private var pump: Task<Void, Never>?
     public private(set) var closed = false
     public var onRequest: ((SIPMessage) -> Void)?
     public var onClosed: ((Error?) -> Void)?
-    public private(set) var stats = (requests: 0, responses: 0, unmatched: 0)
+    /// Messages received so far, of any kind, each counted before it is routed: the keepalive check compares this total.
+    public private(set) var received = 0
 
     /// `transport` sends one datagram's worth of bytes and returns when they are written.
     public init(transport: @escaping @Sendable (Data) async throws -> Void) {
@@ -42,7 +43,7 @@ import Foundation
 
     public func send(_ data: Data) {
         guard !closed else { return }
-        outbox?.yield(data)
+        outbox.yield(data)
     }
 
     public func register(dialog: SIPDialogHandling) { dialogs[dialog.callID] = dialog }
@@ -68,25 +69,19 @@ import Foundation
 
     private func finish(_ key: String, _ result: Result<SIPMessage, Error>) {
         guard let entry = pending.removeValue(forKey: key) else { return }
-        entry.timeout?.cancel()
+        entry.timeout.cancel()
         entry.continuation.resume(with: result)
     }
 
     public func handle(_ message: SIPMessage) {
-        if !message.isRequest {
-            stats.responses += 1
-            if let id = message.callID, let dialog = dialogs[id] { dialog.handle(message); return }
-            guard let branch = message.branch, let method = message.cseq?.method, let code = message.status else {
-                stats.unmatched += 1
-                return
+        received += 1
+        if let id = message.callID, let dialog = dialogs[id] { dialog.handle(message); return }
+        guard message.isRequest else {
+            if let branch = message.branch, let method = message.cseq?.method, let code = message.status, code >= 200 {
+                finish(branch + "|" + method, .success(message))
             }
-            let key = branch + "|" + method
-            guard pending[key] != nil else { stats.unmatched += 1; return }
-            if code >= 200 { finish(key, .success(message)) }
             return
         }
-        stats.requests += 1
-        if let id = message.callID, let dialog = dialogs[id] { dialog.handle(message); return }
         guard let method = message.method else { return }
         switch method {
         case "OPTIONS":
@@ -109,8 +104,7 @@ import Foundation
     public func shutdown(_ error: Error? = nil) {
         guard !closed else { return }
         closed = true
-        outbox?.finish()
-        outbox = nil
+        outbox.finish()
         pump?.cancel()
         for key in Array(pending.keys) { finish(key, .failure(error ?? GalaxyError.rejected("La connessione alle chiamate si è chiusa."))) }
         let active = dialogs.values
