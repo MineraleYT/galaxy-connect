@@ -441,20 +441,13 @@ final class PhoneConnection {
     /// Sends on `route`, or on Wi-Fi when available, else Bluetooth.
     private func send(_ handler: CommandPacket.Handler, _ command: Command, via route: Route? = nil) {
         let context = engine.nextContext()
-        let via: String = switch route {
-        case .some(.wifi(let link)) where link.ready: "wifi"
-        case .some(.bluetooth): "ble"
-        default: readyWifi != nil ? "wifi" : "ble"
+        let link: CommandLink? = switch route {
+        case .some(.wifi(let link)) where link.ready: link
+        case .some(.bluetooth): nil
+        default: readyWifi
         }
-        Log.link.info("TX[\(self.logTag, privacy: .public)/\(via, privacy: .public)] handler \(handler.rawValue, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)")
-        switch route {
-        case .some(.wifi(let link)) where link.ready:
-            link.send(handler, command, context: context)
-        case .some(.bluetooth):
-            sendBluetooth(handler, command, context: context)
-        default:
-            if let link = readyWifi { link.send(handler, command, context: context) } else { sendBluetooth(handler, command, context: context) }
-        }
+        Log.link.info("TX[\(self.logTag, privacy: .public)/\(link == nil ? "ble" : "wifi", privacy: .public)] handler \(handler.rawValue, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)")
+        if let link { link.send(handler, command, context: context) } else { sendBluetooth(handler, command, context: context) }
     }
 
     private func sendBluetooth(_ handler: CommandPacket.Handler, _ command: Command, context: Data) {
@@ -719,11 +712,8 @@ final class PhoneConnection {
         // Keep-alives (command 3) do not refresh it; a ping (command 9) goes
         // through the normal path and updates our context.
         keepAliveTimer = .repeatingInMenus(every: 10) { [weak self] in
-            guard let self, var session = self.session,
-                  let data = try? session.frame(handler: .communication, command: Command(id: 9, kind: .request),
-                                                extendedContext: self.engine.nextContext()) else { return }
-            self.session = session
-            self.transport?.send(data)
+            guard let self, self.session != nil else { return }
+            self.sendBluetooth(.communication, Command(id: 9, kind: .request), context: self.engine.nextContext())
         }
     }
 
