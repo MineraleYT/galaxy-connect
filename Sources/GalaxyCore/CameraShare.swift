@@ -458,8 +458,7 @@ public struct H264Depacketizer: Sendable {
     public static func avcc(_ nalUnits: [Data]) -> Data {
         var out = Data()
         for nal in nalUnits where ![7, 8, 9].contains(nal.first.map { $0 & 0x1F } ?? 0) {
-            let n = UInt32(nal.count)
-            out += Data([UInt8(n >> 24), UInt8(n >> 16 & 0xFF), UInt8(n >> 8 & 0xFF), UInt8(n & 0xFF)]) + nal
+            out += be32(UInt32(nal.count)) + nal
         }
         return out
     }
@@ -624,32 +623,19 @@ public struct RTPLossCounter: Sendable {
 public enum RTCPReport {
     /// A receiver report (PT 201) with one report block about `source`.
     public static func receiver(ssrc: UInt32, source: UInt32, fraction: UInt8, cumulative: Int32, highest: UInt32) -> Data {
-        var b: [UInt8] = [0x81, 201, 0, 7]
-        func put(_ v: UInt32) { b += [UInt8(v >> 24), UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)] }
-        put(ssrc)
-        put(source)
-        let lost = UInt32(bitPattern: cumulative) & 0x00FF_FFFF
-        put(UInt32(fraction) << 24 | lost)
-        put(highest)
-        put(0)  // jitter
-        put(0)  // last SR
-        put(0)  // delay since last SR
-        return Data(b)
+        let lost = UInt32(fraction) << 24 | UInt32(bitPattern: cumulative) & 0x00FF_FFFF
+        // The zeros: jitter, last SR, delay since last SR.
+        return Data([0x81, 201, 0, 7]) + be32(ssrc, source, lost, highest, 0, 0, 0)
     }
 
     /// Picture Loss Indication (RFC 4585, PT 206 FMT 1): asks the sender for a keyframe.
     public static func pictureLossIndication(ssrc: UInt32, source: UInt32) -> Data {
-        var b: [UInt8] = [0x81, 206, 0, 2]
-        for v in [ssrc, source] { b += [UInt8(v >> 24), UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)] }
-        return Data(b)
+        Data([0x81, 206, 0, 2]) + be32(ssrc, source)
     }
 
     /// Full Intra Request (RFC 5104, PT 206 FMT 4), for senders that ignore PLI.
     public static func fullIntraRequest(ssrc: UInt32, source: UInt32, sequence: UInt8) -> Data {
-        var b: [UInt8] = [0x84, 206, 0, 4]
-        for v in [ssrc, 0, source] { b += [UInt8(v >> 24), UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)] }
-        b += [sequence, 0, 0, 0]
-        return Data(b)
+        Data([0x84, 206, 0, 4]) + be32(ssrc, 0, source) + Data([sequence, 0, 0, 0])
     }
 }
 

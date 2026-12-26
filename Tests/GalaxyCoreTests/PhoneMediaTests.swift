@@ -28,6 +28,13 @@ import Testing
         ])
     }
 
+    @Test func lengthOverOneByte() {
+        let parameters = [UInt8](repeating: 7, count: 300)
+        let body = AVRCP.Vendor(pdu: 0x20, parameters: parameters).body(.status)
+        #expect(body == [0x01, 0x48, 0x00, 0x00, 0x19, 0x58, 0x20, 0x00, 0x01, 0x2C] + parameters)
+        #expect(AVRCP.Frame(label: 5, isResponse: true, body: [9, 8]).bytes == hex("52 11 0e 09 08"))
+    }
+
     @Test func trackAndStatus() {
         var session = PhoneMediaSession()
         _ = session.start()

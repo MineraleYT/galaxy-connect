@@ -41,7 +41,7 @@ public struct PhoneBookSession {
     /// The first request.
     public mutating func start() -> Data {
         step = .connecting
-        return Self.packet(0x80, Data([0x10, 0x00]) + Self.bytes(Self.packetSize) + Self.header(0x46, Self.target))
+        return Self.packet(0x80, Data([0x10, 0x00]) + be16(Self.packetSize) + Self.header(0x46, Self.target))
     }
 
     /// Bytes from the phone, however they were split.
@@ -96,7 +96,7 @@ public struct PhoneBookSession {
 
     /// The phone's main contact list as vCard 3.0.
     private static let request: Data = {
-        let name = Data("telecom/pb.vcf\0".utf16.flatMap { [UInt8($0 >> 8), UInt8($0 & 0xFF)] })
+        let name = Data("telecom/pb.vcf\0".utf16.flatMap { be16($0) })
         // Version, FN, N, TEL and ORG (bits 0, 1, 2, 7, 16).
         let properties = Data([0x06, 8, 0, 0, 0, 0, 0, 0x01, 0x00, 0x87])
         let format = Data([0x07, 1, 1])
@@ -107,12 +107,10 @@ public struct PhoneBookSession {
 
     // MARK: OBEX packets
 
-    private static func bytes(_ value: UInt16) -> Data { Data([UInt8(value >> 8), UInt8(value & 0xFF)]) }
-
-    static func packet(_ code: UInt8, _ body: Data) -> Data { Data([code]) + bytes(UInt16(body.count + 3)) + body }
+    static func packet(_ code: UInt8, _ body: Data) -> Data { Data([code]) + be16(UInt16(body.count + 3)) + body }
 
     /// A header with a length (text or bytes).
-    static func header(_ id: UInt8, _ value: Data) -> Data { Data([id]) + bytes(UInt16(value.count + 3)) + value }
+    static func header(_ id: UInt8, _ value: Data) -> Data { Data([id]) + be16(UInt16(value.count + 3)) + value }
 
     /// The two top bits of a header's id tell its size. Nil when they don't add up.
     private static func headers(_ data: Data) -> [(id: UInt8, value: Data)]? {

@@ -6,11 +6,12 @@ import Testing
     @Test func sourceReadyLayout() {
         let id = UUID(uuid: (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))
         let data = [UInt8](MICE.sourceReady(name: "Mac", rtspPort: 7236, sourceID: id))
-        #expect(data.count == 2 + 2 + 3 + 6 + 3 + 2 + 3 + 16)
-        #expect(Int(data[0]) << 8 | Int(data[1]) == data.count)
-        #expect(Array(data[2...3]) == [1, 1])
-        #expect(Array(data[4...6]) == [0, 0, 6] && Array(data[7...12]) == [0x4D, 0, 0x61, 0, 0x63, 0])
-        #expect(Array(data[13...17]) == [2, 0, 2, 0x1C, 0x44])
+        let source: [UInt8] = [3, 0, 16, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        #expect(data == [0, 37, 1, 1, 0, 0, 6, 0x4D, 0, 0x61, 0, 0x63, 0, 2, 0, 2, 0x1C, 0x44] + source)
+        #expect([UInt8](MICE.stopProjection(sourceID: id)) == [0, 23, 1, 2] + source)
+        // Lengths over one byte, and a letter outside ASCII: 200 times U+0142, 400 bytes.
+        let long = [UInt8](MICE.sourceReady(name: String(repeating: "\u{142}", count: 200), rtspPort: 7236, sourceID: id))
+        #expect(long.count == 0x01AF && Array(long.prefix(9)) == [0x01, 0xAF, 1, 1, 0, 0x01, 0x90, 0x42, 0x01])
     }
 
     /// The exchange recorded with a Galaxy Tab S9 (One UI 9).
