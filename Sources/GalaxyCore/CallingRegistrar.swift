@@ -443,7 +443,7 @@ public struct ReconnectBackoff: Sendable {
     /// Everything the server has sent on this connection: messages and pongs.
     private var inboundActivity: Int {
         guard let dispatcher, let transport else { return 0 }
-        return dispatcher.stats.requests + dispatcher.stats.responses + transport.pongsReceived
+        return dispatcher.received + transport.pongsReceived
     }
 
     /// Sends an RFC 5626 keepalive and returns the inbound activity just before it, nil without a connection.
