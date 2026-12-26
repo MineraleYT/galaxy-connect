@@ -91,6 +91,34 @@ public enum RemoteMedia {
         }
     }
 
+    /// The latest requests we cancelled. The device may still answer one of them, and that
+    /// answer must not be taken for an answer to the request made since.
+    public struct CancelledRequests: Sendable {
+        private static let limit = 8
+        /// Oldest first.
+        private var ids: [Int] = []
+
+        public init() {}
+
+        public mutating func add(_ id: Int) {
+            ids = (ids + [id]).suffix(Self.limit)
+        }
+
+        /// Whether `command` names one of these requests. It isn't known whether devices repeat
+        /// our id, so a command without one, or with any other, must keep working: it never matches.
+        public func contains(requestOf command: Command) -> Bool {
+            guard let id = (try? JSONDecoder().decode(Message.self, from: command.payload))?.requestId else { return false }
+            return ids.contains(id)
+        }
+
+        /// A random id for a new request, never one of these.
+        public func newID(in range: ClosedRange<Int> = 1...30_000) -> Int {
+            var id = Int.random(in: range)
+            while ids.contains(id) { id = Int.random(in: range) }
+            return id
+        }
+    }
+
     /// Why the device refused or stopped.
     public static func reason(_ code: Int) -> String {
         switch code {
