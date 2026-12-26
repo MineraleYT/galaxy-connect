@@ -13,8 +13,6 @@ public struct LineCall: Equatable, Sendable, Identifiable {
     public var state: String
     /// When this Mac first saw the call, not when it started.
     public var since: Date
-    /// True when the network also offered the call to this Mac (an INVITE), not only announced it.
-    public var reachedThisMac = false
 
     public var isRinging: Bool { state == "early" || state == "trying" || state == "proceeding" }
     public var isConnected: Bool { state == "confirmed" }

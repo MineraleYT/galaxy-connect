@@ -102,7 +102,6 @@ public struct CallerID: Equatable, Sendable {
     public nonisolated var id: String { callID }
     public nonisolated let callID: String
     public let caller: CallerID
-    public let since: Date
     public private(set) var state: State = .ringing { didSet { if state != oldValue { onChange?(self) } } }
     public private(set) var onHold = false
     /// When the conversation started (the ACK of our answer).
@@ -137,14 +136,13 @@ public struct CallerID: Equatable, Sendable {
     private var byeAwaitsAck = false
     private var mediaStopped = false
 
-    init(invite: SIPMessage, dispatcher: SIPDispatcher, contact: String, viaHost: String, now: Date = Date()) {
+    init(invite: SIPMessage, dispatcher: SIPDispatcher, contact: String, viaHost: String) {
         self.invite = invite
         self.dispatcher = dispatcher
         self.contact = contact
         self.viaHost = viaHost
         callID = invite.callID ?? ""
         caller = CallerID.from(invite: invite)
-        since = now
         remoteTag = invite.tag(of: "from")
         remoteSeq = invite.cseq?.number ?? 0
         remoteTarget = invite.header("contact").flatMap(SIPMessage.uri(of:)) ?? ""

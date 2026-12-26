@@ -152,12 +152,6 @@ public struct ReconnectBackoff: Sendable {
         guard let dispatcher, !dispatcher.closed else { return nil }
         return incomingCalls.first(where: \.isRinging)
     }
-    /// Incoming calls currently ringing on this Mac, as line entries.
-    public var ringingCalls: [LineCall] {
-        incomingCalls.filter(\.isRinging).map {
-            LineCall(id: "invite:" + $0.callID, direction: .incoming, state: "early", since: $0.since, reachedThisMac: true)
-        }
-    }
     /// Server requests seen, by method. Counts only, for diagnostics.
     public private(set) var requestCounts: [String: Int] = [:]
     public var requestedExpires = 3600
