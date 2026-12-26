@@ -461,16 +461,6 @@
         }
       }
     },
-    "Annullamento registrazione SIP: %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SIP unregistration: %@."
-          }
-        }
-      }
-    },
     "Anteprima" : {
       "localizations" : {
         "en" : {
@@ -731,16 +721,6 @@
         }
       }
     },
-    "Autorizzazione Samsung ottenuta. Linea trovata, %lld server." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Samsung authorization obtained. Line found, %lld servers."
-          }
-        }
-      }
-    },
     "Avanzate" : {
       "localizations" : {
         "en" : {
@@ -971,16 +951,6 @@
         }
       }
     },
-    "Chiamata in arrivo." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Incoming call."
-          }
-        }
-      }
-    },
     "Chiamata in corso" : {
       "localizations" : {
         "en" : {
@@ -1017,56 +987,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Missed call"
-          }
-        }
-      }
-    },
-    "Chiamata non riuscita: %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Call failed: %@"
-          }
-        }
-      }
-    },
-    "Chiamata persa insieme alla connessione." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The call dropped along with the connection."
-          }
-        }
-      }
-    },
-    "Chiamata rifiutata." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Call declined."
-          }
-        }
-      }
-    },
-    "Chiamata terminata prima di una risposta qui (risposta altrove o chiamante che ha riattaccato)." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The call ended before it was answered here (answered elsewhere, or the caller hung up)."
-          }
-        }
-      }
-    },
-    "Chiamata terminata." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Call ended."
           }
         }
       }
@@ -1351,16 +1271,6 @@
         }
       }
     },
-    "Connessione al server chiamate persa." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lost the connection to the call server."
-          }
-        }
-      }
-    },
     "Connessione alle chiamate chiusa." : {
       "localizations" : {
         "en" : {
@@ -1397,16 +1307,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Unexpected connection."
-          }
-        }
-      }
-    },
-    "Connessione non riuscita: %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Couldn't connect: %@"
           }
         }
       }
@@ -1781,16 +1681,6 @@
         }
       }
     },
-    "Di nuovo connesso: le chiamate in arrivo squillano anche su questo Mac." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connected again: incoming calls ring on this Mac too."
-          }
-        }
-      }
-    },
     "Disattiva Multi Control" : {
       "localizations" : {
         "en" : {
@@ -2007,26 +1897,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Done"
-          }
-        }
-      }
-    },
-    "Fatto: le chiamate non arrivano più su questo Mac." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Done: calls no longer come to this Mac."
-          }
-        }
-      }
-    },
-    "Fatto: nessun dispositivo è stato lasciato sul tuo account." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Done: no device was left on your account."
           }
         }
       }
@@ -3101,16 +2971,6 @@
         }
       }
     },
-    "L'altra persona ha riattaccato." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The other person hung up."
-          }
-        }
-      }
-    },
     "L'audio della chiamata non è partito: %@" : {
       "localizations" : {
         "en" : {
@@ -3761,16 +3621,6 @@
         }
       }
     },
-    "Nessuna risposta su questo Mac." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not answered on this Mac."
-          }
-        }
-      }
-    },
     "Nessuno" : {
       "localizations" : {
         "en" : {
@@ -3971,16 +3821,6 @@
         }
       }
     },
-    "Non sono riuscito a confermare la rimozione. Il Mac riprova tra poco e alla prossima apertura." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "I couldn't confirm the removal. The Mac tries again shortly and the next time it opens."
-          }
-        }
-      }
-    },
     "Non trovato nelle vicinanze" : {
       "localizations" : {
         "en" : {
@@ -4067,16 +3907,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "New message"
-          }
-        }
-      }
-    },
-    "Nuovo tentativo di connessione tra %lld s…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Trying to connect again in %lld s…"
           }
         }
       }
@@ -4271,16 +4101,6 @@
         }
       }
     },
-    "Pronto: le chiamate in arrivo squillano anche su questo Mac." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ready: incoming calls ring on this Mac too."
-          }
-        }
-      }
-    },
     "Prova come funziona" : {
       "localizations" : {
         "en" : {
@@ -4431,26 +4251,6 @@
         }
       }
     },
-    "Registrazione SIP riuscita (scadenza %lld s, GRUU: %@)." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SIP registration succeeded (expires in %lld s, GRUU: %@)."
-          }
-        }
-      }
-    },
-    "Registrazione rimossa." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Registration removed."
-          }
-        }
-      }
-    },
     "Registro questo Mac…" : {
       "localizations" : {
         "en" : {
@@ -4531,16 +4331,6 @@
         }
       }
     },
-    "Ricevuto dal server: %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Received from the server: %@."
-          }
-        }
-      }
-    },
     "Ricezione TCP: %@" : {
       "localizations" : {
         "en" : {
@@ -4567,26 +4357,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Release to disconnect it."
-          }
-        }
-      }
-    },
-    "Rimuovo solo questo Mac dai dispositivi per le chiamate…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Removing only this Mac from the calling devices…"
-          }
-        }
-      }
-    },
-    "Rimuovo una registrazione rimasta da un'esecuzione precedente…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Removing a registration left over from a previous run…"
           }
         }
       }
@@ -5031,16 +4801,6 @@
         }
       }
     },
-    "Sottoscrizioni: %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Subscriptions: %@."
-          }
-        }
-      }
-    },
     "Spengo i messaggi…" : {
       "localizations" : {
         "en" : {
@@ -5227,16 +4987,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Remove from history"
-          }
-        }
-      }
-    },
-    "Tolgo le chiamate dalla registrazione di questo Mac (resta per i messaggi)…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Taking calls off this Mac's registration (it stays for messages)…"
           }
         }
       }
