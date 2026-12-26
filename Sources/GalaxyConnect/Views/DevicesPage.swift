@@ -40,8 +40,8 @@ private struct DeviceHub: View {
     /// A docked device dragged out of the bubble, waiting for confirmation.
     @State private var releasing: Device?
     @State private var message = HubMessage()
-    /// Bumped with every drop on the orb, so a late timer from an earlier try does nothing.
-    @State private var attempt = 0
+    /// The wait of the latest drop on the orb: a new drop ends the one before.
+    @State private var attempt = LatestTask()
     @State private var flare = Date.distantPast
     /// When the bubble last opened or closed (the particles gather into it).
     @State private var bubbleChange = Date.distantPast
@@ -279,16 +279,14 @@ private struct DeviceHub: View {
 
     /// Dropping a device starts Multi Control with it, as on Galaxy devices.
     private func connect(_ device: Device) {
-        attempt += 1
-        let thisAttempt = attempt
         pendingID = device.id
         message.show(String(localized: "Mi collego a \(device.name)…"))
         model.connectMultiControl(on: device)
         // Never leave a device hanging by the orb if no answer comes. Only for this try:
         // dropping the same device again starts a new 30 s wait.
-        Task {
+        attempt.run { isCurrent in
             try? await Task.sleep(for: .seconds(30))
-            if attempt == thisAttempt, pendingID == device.id, model.session(with: device) == .none {
+            if isCurrent(), pendingID == device.id, model.session(with: device) == .none {
                 withAnimation(.spring(duration: 0.45, bounce: 0.2)) { pendingID = nil }
                 message.show(nil)
             }
@@ -303,13 +301,12 @@ private struct DeviceHub: View {
             pendingID = nil
             flare = .now
             message.show(String(localized: "Multi Control attivato"), for: 3.5)
-            let thisAttempt = attempt
-            Task {
+            attempt.run { isCurrent in
                 try? await Task.sleep(for: .seconds(1.4))
                 // Only if nothing changed meanwhile: still on the hub, still connected to
                 // this device, no other try started and no panel opened by hand.
                 let live = model.multiControl == .ready || model.multiControl == .controlling
-                guard attempt == thisAttempt, live, model.multiControlDeviceID == id,
+                guard isCurrent(), live, model.multiControlDeviceID == id,
                       model.page == .devices, model.presentedDeviceID == nil else { return }
                 model.presentedDeviceID = id
             }
