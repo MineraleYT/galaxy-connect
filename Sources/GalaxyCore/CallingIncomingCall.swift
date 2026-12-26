@@ -97,7 +97,8 @@ public struct CallerID: Equatable, Sendable {
     public nonisolated let callID: String
     public let caller: CallerID
     public private(set) var state: State = .ringing { didSet { if state != oldValue { onChange?(self) } } }
-    public private(set) var onHold = false
+    /// The network holds the call: our side of the current plan doesn't send. A call can be answered already on hold.
+    public var onHold: Bool { plan.map { !$0.sendsAudio } ?? false }
     /// When the conversation started (the ACK of our answer).
     public private(set) var connectedAt: Date?
     public var onChange: ((IncomingCall) -> Void)?
@@ -185,7 +186,6 @@ public struct CallerID: Equatable, Sendable {
             self.localIP = localIP
             localPort = port
             plan = result.plan
-            onHold = !result.plan.sendsAudio // offered sendonly or inactive: answered on hold until a re-INVITE resumes
             respond(200, "OK", body: result.sdp)
             state = .connecting
             onMedia?(.start(result.plan))
@@ -346,12 +346,9 @@ public struct CallerID: Equatable, Sendable {
                                                 version: sdpVersion, id: sdpSessionID)
             reply(request, 200, "OK", extra: [("Contact", "<\(contact)>"), ("Content-Type", "application/sdp")], body: answer.sdp)
             // The plan keeps the negotiated direction, so a later UPDATE compares against the current one.
+            let wasOnHold = onHold
             self.plan?.direction = answer.direction
-            let held = !(self.plan?.sendsAudio ?? false)
-            if held != onHold {
-                onHold = held
-                onChange?(self)
-            }
+            if onHold != wasOnHold { onChange?(self) }
             onMedia?(.direction(answer.direction))
         } catch {
             reply(request, 488, "Not Acceptable Here")
@@ -374,8 +371,10 @@ public struct CallerID: Equatable, Sendable {
                                               version: sdpVersion, id: sdpSessionID)
             reply(request, 200, "OK", extra: [("Contact", "<\(contact)>"), ("Content-Type", "application/sdp")], body: answer.sdp)
             if answer.plan != plan {
+                let wasOnHold = onHold
                 self.plan = answer.plan
                 guard !mediaStopped else { return } // hung up, BYE awaiting the ACK: no audio to change
+                if onHold != wasOnHold { onChange?(self) } // hold or resume, as in a re-INVITE
                 onMedia?(.replace(answer.plan))
             }
         } catch {
