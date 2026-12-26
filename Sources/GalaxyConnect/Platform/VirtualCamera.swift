@@ -97,9 +97,7 @@ final class VirtualCamera: NSObject {
         self.target = target
         // Our own sink makes the camera "running" for CoreMediaIO, so OBS gives no usable signal.
         guard target == .galaxy else { return true }
-        poll = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkInUse() }
-        }
+        poll = .repeatingInMenus(every: 0.5) { [weak self] in self?.checkInUse() }
         checkInUse()
         return true
     }
@@ -156,9 +154,7 @@ final class VirtualCamera: NSObject {
         self.device = device
         self.sink = sink
         self.queue = queue
-        repeater = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.repeatLastFrame() }
-        }
+        repeater = .repeatingInMenus(every: 1.0 / 30) { [weak self] in self?.repeatLastFrame() }
         return true
     }
 
