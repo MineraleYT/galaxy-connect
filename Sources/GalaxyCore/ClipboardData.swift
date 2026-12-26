@@ -161,9 +161,8 @@ public struct ImageDownload: Sendable {
 
     let sequence: UInt8
     private var buffer = Data()
-    private var readingList = true
-    private var expected: Int?
-    private var name = "image"
+    /// The image to receive, once its list has come: until then the chunks are the list's.
+    private var file: (name: String, size: Int)?
     public private(set) var done = false
 
     public init(sequence: UInt8) { self.sequence = sequence }
@@ -176,17 +175,18 @@ public struct ImageDownload: Sendable {
         guard !done else { return [] }
         switch item {
         case .chunk(let data):
-            let limit = readingList ? 1 << 20 : (expected ?? 0)
-            guard data.count <= limit - buffer.count else { throw GalaxyError.malformed("The phone sent more data than announced.") }
+            guard data.count <= (file?.size ?? 1 << 20) - buffer.count else { throw GalaxyError.malformed("The phone sent more data than announced.") }
             buffer += data
-            if !readingList, let expected, buffer.count == expected { return finish() }
-            return []
+            guard let file, buffer.count == file.size else { return [] }
+            done = true
+            return [.send(Command(id: ClipboardData.Op.finish, kind: .request, payload: Data([sequence, 1]))),
+                    .finished(buffer, name: file.name)]
 
         case .command(let command):
             switch (command.id, command.kind) {
             case (ClipboardData.Op.uriList, Command.Kind.response.rawValue):
                 let payload = [UInt8](command.payload)
-                guard readingList, payload.count >= 2, payload[0] == sequence, payload[1] == 0 || payload[1] == 16 else {
+                guard file == nil, payload.count >= 2, payload[0] == sequence, payload[1] == 0 || payload[1] == 16 else {
                     throw GalaxyError.malformed("Invalid file list from the phone.")
                 }
                 let entries = try JSONDecoder().decode([ClipboardData.URIEntry].self, from: buffer)
@@ -195,23 +195,20 @@ public struct ImageDownload: Sendable {
                     throw GalaxyError.rejected("Il telefono ha copiato qualcosa che non è una singola immagine.")
                 }
                 buffer = Data()
-                readingList = false
-                expected = entry.size
-                name = RemoteMediaDownload.safeName(entry.relativePath, fallback: "image")
+                file = (RemoteMediaDownload.safeName(entry.relativePath, fallback: "image"), entry.size)
                 return [.send(Command(id: ClipboardData.Op.fileRequest, kind: .request, payload: Data(entry.uri.utf8)))]
 
             case (ClipboardData.Op.fileRequest, Command.Kind.response.rawValue):
-                guard !readingList, command.payload.count == 9, let code = command.payload.first else {
+                guard file != nil, command.payload.count == 9, let code = command.payload.first else {
                     throw GalaxyError.malformed("Invalid file header from the phone.")
                 }
                 switch code {
                 case 16:
                     guard buffer.isEmpty else { throw GalaxyError.malformed("Duplicate file header.") }
-                    expected = try ClipboardData.length(command.payload.dropFirst())
+                    file?.size = try ClipboardData.length(command.payload.dropFirst())
                     return []
-                case 0:
-                    guard let expected, buffer.count == expected else { throw GalaxyError.malformed("L'immagine è arrivata incompleta.") }
-                    return finish()
+                case 0: // a whole image is `done` already
+                    throw GalaxyError.malformed("L'immagine è arrivata incompleta.")
                 default:
                     throw GalaxyError.rejected("Il telefono non ha potuto inviare l'immagine (codice \(code)).")
                 }
@@ -220,13 +217,6 @@ public struct ImageDownload: Sendable {
                 return []
             }
         }
-    }
-
-    private mutating func finish() -> [Output] {
-        guard let expected, buffer.count == expected else { return [] }
-        done = true
-        return [.send(Command(id: ClipboardData.Op.finish, kind: .request, payload: Data([sequence, 1]))),
-                .finished(buffer, name: name)]
     }
 }
 
