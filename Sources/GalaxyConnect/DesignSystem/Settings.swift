@@ -3,31 +3,29 @@ import SwiftUI
 /// Port of T3 Code's SettingsSection / SettingsGroup / SettingsRow.
 
 struct SettingsSection<Content: View, Accessory: View>: View {
-    var title: LocalizedStringKey?
+    let title: LocalizedStringKey
     @ViewBuilder var content: Content
     /// Shown at the right of the title, e.g. a button acting on the whole section.
     @ViewBuilder var accessory: Accessory
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let title {
-                HStack {
-                    Text(title)
-                        .font(.sectionTitle)
-                        .foregroundStyle(Theme.foreground)
-                    Spacer(minLength: 12)
-                    accessory
-                }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 28)
+            HStack {
+                Text(title)
+                    .font(.sectionTitle)
+                    .foregroundStyle(Theme.foreground)
+                Spacer(minLength: 12)
+                accessory
             }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 28)
             content
         }
     }
 }
 
 extension SettingsSection where Accessory == EmptyView {
-    init(title: LocalizedStringKey? = nil, @ViewBuilder content: () -> Content) {
+    init(title: LocalizedStringKey, @ViewBuilder content: () -> Content) {
         self.init(title: title, content: content, accessory: { EmptyView() })
     }
 }
@@ -56,28 +54,14 @@ struct SettingsGroup<Content: View>: View {
 /// otherwise become a link, and one that matched a key would get "translated".
 ///
 /// A row whose detail or accessory changes with a state goes in a `Steady`, or what is below it jumps.
-struct SettingsRow<Leading: View, Accessory: View>: View {
+struct SettingsRow<Accessory: View>: View {
     let title: Text
     var detail: Text?
-    var leading: Leading
-    var accessory: Accessory
+    @ViewBuilder var accessory: Accessory
     @Environment(\.isSteady) private var isSteady
-
-    init(title: Text, detail: Text? = nil, @ViewBuilder leading: () -> Leading, @ViewBuilder accessory: () -> Accessory) {
-        self.title = title
-        self.detail = detail
-        self.leading = leading()
-        self.accessory = accessory()
-    }
-
-    init(title: LocalizedStringKey, detail: LocalizedStringKey? = nil,
-         @ViewBuilder leading: () -> Leading, @ViewBuilder accessory: () -> Accessory) {
-        self.init(title: Text(title), detail: detail.map { Text($0) }, leading: leading, accessory: accessory)
-    }
 
     var body: some View {
         HStack(spacing: 14) {
-            leading
             RowText(title: title) {
                 if let detail {
                     if isSteady { FittedText(detail) } else { detail.fixedSize(horizontal: false, vertical: true) }
@@ -90,13 +74,9 @@ struct SettingsRow<Leading: View, Accessory: View>: View {
     }
 }
 
-extension SettingsRow where Leading == EmptyView {
+extension SettingsRow {
     init(_ title: LocalizedStringKey, detail: LocalizedStringKey? = nil, @ViewBuilder accessory: () -> Accessory) {
-        self.init(title: title, detail: detail, leading: { EmptyView() }, accessory: accessory)
-    }
-
-    init(title: Text, detail: Text? = nil, @ViewBuilder accessory: () -> Accessory) {
-        self.init(title: title, detail: detail, leading: { EmptyView() }, accessory: accessory)
+        self.init(title: Text(title), detail: detail.map { Text($0) }, accessory: accessory)
     }
 }
 
