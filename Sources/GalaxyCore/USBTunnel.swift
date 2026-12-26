@@ -168,6 +168,8 @@ public struct USBTunnelSession: Sendable {
         /// The tablet's id for this stream (0 until it answers our open).
         var remote: UInt32
         var queue: [Data] = []
+        /// The tablet's request to open it, until `acceptIncoming` answers.
+        var openRequest: UInt32?
     }
 
     public private(set) var ports: [Port]
@@ -192,7 +194,7 @@ public struct USBTunnelSession: Sendable {
     /// Handles the tablet has confirmed.
     private var confirmed: Set<UInt32> = []
     private var streams: [StreamID: Stream] = [:]
-    /// Streams with queued data, in the order they asked to send.
+    /// Streams with queued data, in the order they asked to send. `flush` drops the closed ones.
     private var waiting: [StreamID] = []
     /// Bytes sent and not acknowledged yet.
     public private(set) var inFlight = 0
@@ -234,7 +236,6 @@ public struct USBTunnelSession: Sendable {
         let outputs = handles.keys.sorted().map { request(.closePort, body: uuid + le32($0), as: .closePort) }
         ended = true
         streams.removeAll()
-        waiting.removeAll()
         return outputs
     }
 
@@ -250,13 +251,11 @@ public struct USBTunnelSession: Sendable {
 
     /// Answers an `.incomingStream` once the local side is connected (or not).
     public mutating func acceptIncoming(_ id: StreamID, connected: Bool) -> [Output] {
-        guard let stream = streams[id], let sequence = incoming.removeValue(forKey: id) else { return [] }
-        if !connected { streams[id] = nil }
+        guard let stream = streams[id], let sequence = stream.openRequest else { return [] }
+        if connected { streams[id]!.openRequest = nil } else { streams[id] = nil }
         let status: Data = connected ? le32(0, 0) : le32(4, 111)   // ECONNREFUSED
         return [response(.openStream, sequence: sequence, body: status + le32(stream.handle) + Self.address + le32(id))]
     }
-
-    private var incoming: [StreamID: UInt32] = [:]
 
     /// Queues bytes for a stream; they go out as the window allows.
     public mutating func send(_ data: Data, on id: StreamID) -> [Output] {
@@ -272,10 +271,7 @@ public struct USBTunnelSession: Sendable {
     }
 
     public mutating func close(_ id: StreamID) -> [Output] {
-        guard let stream = streams.removeValue(forKey: id) else { return [] }
-        waiting.removeAll { $0 == id }
-        incoming[id] = nil
-        guard stream.remote != 0 else { return [] }
+        guard let stream = streams.removeValue(forKey: id), stream.remote != 0 else { return [] }
         return [request(.closeStream, body: le32(stream.handle) + Self.address + le32(stream.remote), as: .closeStream)]
     }
 
@@ -351,6 +347,7 @@ public struct USBTunnelSession: Sendable {
                 return [.streamFailed(id)]
             }
             streams[id]!.remote = remote
+            if !streams[id]!.queue.isEmpty { waiting.append(id) }
             return [.streamOpened(id)] + flush()
         case .data(let bytes):
             inFlight -= bytes
@@ -370,8 +367,7 @@ public struct USBTunnelSession: Sendable {
                 return [response(.openStream, sequence: message.sequence, body: Self.failure)]
             }
             let id = allocateStream()
-            streams[id] = Stream(handle: handle, port: port.port, remote: remote)
-            incoming[id] = message.sequence
+            streams[id] = Stream(handle: handle, port: port.port, remote: remote, openRequest: message.sequence)
             return [.incomingStream(id, port: port.port)]
         case .data:
             // proto, handle, family, sender id, receiver id, port, port, header size, length
@@ -390,8 +386,6 @@ public struct USBTunnelSession: Sendable {
             // handle, address (16), our stream id
             var outputs = [response(.closeStream, sequence: message.sequence, body: Data(count: 4))]
             if let id = body.u32(at: 20), streams.removeValue(forKey: id) != nil {
-                waiting.removeAll { $0 == id }
-                incoming[id] = nil
                 outputs.append(.streamClosed(id))
             }
             return outputs
@@ -456,20 +450,14 @@ public struct USBTunnelSession: Sendable {
     private mutating func flush() -> [Output] {
         var outputs: [Output] = []
         while let id = waiting.first {
-            guard let stream = streams[id], stream.remote != 0 else {
-                waiting.removeFirst()
-                if streams[id] != nil { waiting.append(id) }   // still opening: keep its turn for later
-                if waiting.allSatisfy({ streams[$0]?.remote == 0 }) { break }
-                continue
-            }
-            guard let chunk = stream.queue.first else {
+            // Closed, still opening (it is put back once open) or nothing left.
+            guard let stream = streams[id], stream.remote != 0, let chunk = stream.queue.first else {
                 waiting.removeFirst()
                 continue
             }
             guard inFlight == 0 || inFlight + chunk.count + USBTunnel.dataHeaderSize <= window else { break }
             streams[id]!.queue.removeFirst()
             outputs.append(dataMessage(.tcp, handle: stream.handle, sender: id, receiver: stream.remote, port: stream.port, payload: chunk))
-            if streams[id]!.queue.isEmpty { waiting.removeFirst() }
         }
         return outputs
     }
@@ -503,8 +491,6 @@ public struct USBTunnelSession: Sendable {
         ended = true
         isReady = false
         streams.removeAll()
-        waiting.removeAll()
-        incoming.removeAll()
         return [.sessionEnded(reason)]
     }
 }

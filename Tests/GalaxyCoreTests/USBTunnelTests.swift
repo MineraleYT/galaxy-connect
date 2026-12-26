@@ -152,6 +152,36 @@ import Testing
         #expect(more.count == 1)
     }
 
+    @Test(arguments: [false, true]) func closingAStreamWithAFullWindowLetsTheNextOneSend(closedByTheTablet: Bool) throws {
+        var session = try readySession([.init(.toDevice, .tcp, 7250)])
+        session.window = 3 * USBTunnel.maxMessageSize
+        var ids: [USBTunnel.StreamID] = []
+        for remote: UInt32 in [0x3EE, 0x3EF] {
+            let (id, open) = session.openStream(to: 7250)
+            let request = try #require(try writes(open).first)
+            _ = try session.receive(message(3, kind: 2, sequence: request.sequence, [0, 0, 0x100], tail: address + le32(remote)))
+            ids.append(id)
+        }
+        let sent = try writes(session.send(Data(count: 10 * USBTunnel.maxPayload), on: ids[0]))
+        #expect(sent.count == 3)
+        #expect(session.send(Data("next".utf8), on: ids[1]).isEmpty)
+
+        // The first stream closes with most of its data still queued.
+        if closedByTheTablet {
+            let closed = try session.receive(message(4, kind: 1, sequence: 9, [0x100], tail: address + le32(ids[0])))
+            #expect(closed.contains(.streamClosed(ids[0])) && closed.count == 2)
+        } else {
+            #expect(try writes(session.close(ids[0])).map(\.type) == [4])
+        }
+        #expect(session.send(Data([1]), on: ids[0]).isEmpty)
+
+        // The next acknowledgement lets the second one send, and nothing more of the first goes out.
+        let acknowledged = try sent.map { try writes(session.receive(message(5, kind: 2, sequence: $0.sequence, [0, UInt32($0.encoded.count), 0]))) }
+        #expect(acknowledged.map(\.count) == [1, 0, 0])
+        let data = try #require(acknowledged[0].first)
+        #expect(data.body.u32(at: 12) == ids[1] && data.body.u32(at: 16) == 0x3EF && data.body.suffix(4) == Data("next".utf8))
+    }
+
     @Test func datagramsToTheTablet() throws {
         var session = try readySession([.init(.toDevice, .udp, 19000)])
         let datagram = try #require(try writes(session.sendDatagram(Data(count: 1316), to: 19000, from: 40000)).first)
