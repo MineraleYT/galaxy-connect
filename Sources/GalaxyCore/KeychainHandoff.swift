@@ -59,13 +59,8 @@ public enum KeychainHandoff {
     @discardableResult
     public static func takeBack(_ store: HandoffStore, file: URL) -> Int {
         guard let waiting = read(file) else { return 0 }
-        guard !waiting.isEmpty else {
-            if FileManager.default.fileExists(atPath: file.path) { remove(file) }
-            return 0
-        }
         var remaining: [String: Data] = [:]
-        var stored: [String]? // listed once, at the first failed write
-        var listed = false
+        lazy var stored = store.keys() // listed once, at the first failed write
         var written = 0
         for (key, data) in waiting.sorted(by: { $0.key < $1.key }) {
             // An item this build already owns (stored again by the user since) is newer: it wins.
@@ -74,14 +69,13 @@ public enum KeychainHandoff {
                 written += 1
                 continue
             }
-            if !listed { stored = store.keys(); listed = true }
             // The previous build could not delete its item, so this one cannot replace it: the data
             // is still in the Keychain and macOS asks for it as before.
             if stored?.contains(key) == true { continue }
             remaining[key] = data // the only copy: tried again at the next start
         }
         if remaining.isEmpty {
-            remove(file)
+            remove(file) // does nothing when there is no file, as at most starts
         } else if remaining.count != waiting.count {
             _ = write(remaining, to: file)
         }
