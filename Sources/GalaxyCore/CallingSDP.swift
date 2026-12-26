@@ -109,6 +109,7 @@ public enum SDP {
         guard sdp.utf8.count <= 16_384 else { throw GalaxyError.malformed("SDP is too large.") }
         var media = SDPMedia()
         var inAudio = false, haveAudio = false
+        var sessionIP: String? // known from the first `m=` on, empty when the session has no address
         var maps: [Int: SDPCodec] = [:], fmtps: [Int: String] = [:]
         // Split on Characters that are newlines: "\r\n" is a single Character, so a "\n" separator
         // does not match it on Linux Foundation.
@@ -124,8 +125,10 @@ public enum SDP {
                 guard parts[0] == "IN", parts[1] == "IP4", isIPv4(address) else {
                     throw GalaxyError.malformed("Only IPv4 call media is supported.")
                 }
-                if inAudio || !haveAudio { media.ip = address } // the audio's own address follows the session's and wins
+                // The audio's own address follows the session's and wins. Another section's only stands in for a missing one.
+                if inAudio || (!haveAudio && (sessionIP ?? "").isEmpty) { media.ip = address }
             case "m":
+                sessionIP = sessionIP ?? media.ip
                 let parts = value.split(separator: " ").map(String.init)
                 if haveAudio { inAudio = false; continue }
                 if parts.first == "audio" {
