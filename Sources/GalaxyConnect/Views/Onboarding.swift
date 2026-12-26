@@ -93,25 +93,15 @@ struct OnboardingView: View {
                         .buttonStyle(OnboardingButtonStyle(prominent: false))
                 }
                 Spacer()
-                switch step {
-                case .welcome:
-                    Button("Inizia") { go(to: .account) }
-                        .buttonStyle(OnboardingButtonStyle())
-                        .keyboardShortcut(.defaultAction)
-                case .account:
-                    Button("Continua") { go(to: .demo) }
-                        .buttonStyle(OnboardingButtonStyle())
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(!model.isSignedIn)
-                case .demo:
-                    Button("Continua") { go(to: .github) }
-                        .buttonStyle(OnboardingButtonStyle())
-                        .keyboardShortcut(.defaultAction)
-                case .github:
-                    Button("Fine") { finish() }
-                        .buttonStyle(OnboardingButtonStyle())
-                        .keyboardShortcut(.defaultAction)
+                let next = Step(rawValue: step.rawValue + 1)
+                Button(step == .welcome ? "Inizia" : next == nil ? "Fine" : "Continua") {
+                    if let next { go(to: next) } else { finish() }
                 }
+                .buttonStyle(OnboardingButtonStyle())
+                .keyboardShortcut(.defaultAction)
+                .disabled(step == .account && !model.isSignedIn)
+                // A new button at each step, so they cross-fade instead of one resizing.
+                .id(step)
             }
         }
         .padding(.horizontal, 28)
