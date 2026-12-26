@@ -27,8 +27,9 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
     private var channel: IOBluetoothRFCOMMChannel?
     /// Address of the Buds `channel` is open to; it must match before the channel is reused.
     private var channelBuds: String?
-    private var opening: CheckedContinuation<Void, Error>?
-    private var querying: CheckedContinuation<Void, Error>?
+    /// Two waits, not one: a late reply to a service search that timed out must not complete a channel opening.
+    private let opening = PendingAnswer()
+    private let querying = PendingAnswer()
     private var decoder = BudsDecoder()
     private var pollTimer: Timer?
     private var wasPlaying = false
@@ -126,15 +127,13 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
         defer { timeout.cancel() }
 
         if controlChannel(device) == nil {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                querying = continuation
+            try await querying.wait {
                 let result = device.performSDPQuery(self, uuids: Self.services.compactMap(Self.uuid))
                 if result != kIOReturnSuccess { fail(GalaxyError.rejected(String(localized: "Ricerca dei servizi delle Buds non riuscita."))) }
             }
         }
         guard let number = controlChannel(device) else { throw GalaxyError.rejected(String(localized: "Queste cuffie non hanno il controllo Galaxy Buds.")) }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            opening = continuation
+        try await opening.wait {
             var newChannel: IOBluetoothRFCOMMChannel?
             let result = device.openRFCOMMChannelAsync(&newChannel, withChannelID: number, delegate: self)
             channel = newChannel
@@ -162,8 +161,8 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
     }
 
     private func fail(_ error: Error) {
-        let q = querying; querying = nil; q?.resume(throwing: error)
-        let o = opening; opening = nil; o?.resume(throwing: error)
+        querying.answer(.failure(error))
+        opening.answer(.failure(error))
         closeChannel()
     }
 
@@ -176,20 +175,16 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
 
     @objc nonisolated func sdpQueryComplete(_ device: IOBluetoothDevice!, status: IOReturn) {
         MainActor.assumeIsolated {
-            let pending = querying
-            querying = nil
-            if status == kIOReturnSuccess { pending?.resume() } else { pending?.resume(throwing: GalaxyError.rejected(String(localized: "Ricerca dei servizi delle Buds non riuscita."))) }
+            querying.answer(status == kIOReturnSuccess ? .success(())
+                : .failure(GalaxyError.rejected(String(localized: "Ricerca dei servizi delle Buds non riuscita."))))
         }
     }
 
     nonisolated func rfcommChannelOpenComplete(_ rfcommChannel: IOBluetoothRFCOMMChannel!, status error: IOReturn) {
         MainActor.assumeIsolated {
-            let pending = opening
-            opening = nil
-            if error == kIOReturnSuccess { pending?.resume() } else {
-                if rfcommChannel === channel { channel = nil; channelBuds = nil }
-                pending?.resume(throwing: GalaxyError.rejected(String(localized: "Le Buds hanno rifiutato il collegamento.")))
-            }
+            guard error != kIOReturnSuccess else { return opening.answer(.success(())) }
+            if rfcommChannel === channel { channel = nil; channelBuds = nil }
+            opening.answer(.failure(GalaxyError.rejected(String(localized: "Le Buds hanno rifiutato il collegamento."))))
         }
     }
 
