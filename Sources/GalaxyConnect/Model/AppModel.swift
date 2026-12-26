@@ -419,11 +419,10 @@ final class AppModel {
     var researchConnections: [PhoneConnection] { Array(connections.values) }
     #endif
 
-    /// The connection to the first connected device of `kind`, else any of that kind.
-    private func connection(kind: Device.Kind) -> (PhoneConnection, Bool)? {
-        let candidates = devices.filter { $0.kind == kind }.compactMap { device in connections[device.id].map { (device.id, $0) } }
-        if let live = candidates.first(where: { links[$0.0] == .connected }) { return (live.1, true) }
-        return candidates.first.map { ($0.1, false) }
+    /// The tablet Second screen uses: the first connected one, else the first.
+    private var tablet: Device? {
+        let tablets = devices.filter { $0.kind == .tablet }
+        return tablets.first(where: \.connected) ?? tablets.first
     }
     @ObservationIgnored private var signInTask: Task<Void, Never>?
     @ObservationIgnored private let joiner = HotspotJoiner()
@@ -770,7 +769,7 @@ final class AppModel {
     /// After the app quit mid-session the tablet may still be closing the old
     /// session: it takes our SOURCE_READY, then drops it. Stop and ask again, once.
     private func restartStalledSecondScreen() -> Bool {
-        guard !secondScreenRestarted, connection(kind: .tablet)?.1 == true else { return false }
+        guard !secondScreenRestarted, tablet?.connected == true else { return false }
         secondScreenRestarted = true
         Log.link.notice("Second screen: tablet did not follow up, asking it again")
         stopSecondScreen()
@@ -784,7 +783,7 @@ final class AppModel {
     }
 
     private func askForSecondScreen() {
-        guard let (connection, connected) = connection(kind: .tablet), connected else {
+        guard let tablet, let (_, connection) = liveConnection(tablet) else {
             secondScreen = .failed(String(localized: "Il tablet non è collegato."))
             return
         }
@@ -795,13 +794,12 @@ final class AppModel {
         let sent = connection.requestSecondScreen(start: true)
         Log.link.info("Second screen start requested over USB: \(sent, privacy: .public)")
         guard sent else { return }
-        let model = devices.first { connections[$0.id] === connection }?.model
-        secondScreenController.start(tabletIP: connection.peerIP, model: model)
+        secondScreenController.start(tabletIP: connection.peerIP, model: tablet.model)
     }
 
     func stopSecondScreen() {
         secondScreenController.stop()
-        connection(kind: .tablet)?.0.requestSecondScreen(start: false)
+        tablet.flatMap { connections[$0.id] }?.requestSecondScreen(start: false)
     }
 
     // MARK: Buds
@@ -1182,7 +1180,7 @@ final class AppModel {
 
     /// "Secondo schermo" tapped under this Mac in a tablet's "My devices" panel.
     private func handleSecondScreenRequest(on: Bool, from connection: PhoneConnection) async -> Bool {
-        guard let (tablet, _) = self.connection(kind: .tablet), tablet === connection else {
+        guard let tablet, connections[tablet.id] === connection else {
             Log.link.info("Second screen request from a device that is not the connected tablet")
             return false
         }
