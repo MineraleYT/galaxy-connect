@@ -192,11 +192,7 @@ struct CopyButton: View {
             copy()
             copied = true
             reset?.cancel()
-            reset = Task {
-                try? await Task.sleep(for: .seconds(1.5))
-                guard !Task.isCancelled else { return }
-                copied = false
-            }
+            reset = .after(.seconds(1.5)) { copied = false }
         } label: {
             Label(copied ? "Copiato" : "Copia", systemImage: copied ? "checkmark" : "doc.on.doc")
         }

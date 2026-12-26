@@ -96,3 +96,14 @@ extension Timer {
         return timer
     }
 }
+
+extension Task where Success == Void, Failure == Never {
+    /// Runs `body` on the main actor after `delay`, unless the task is cancelled before.
+    @MainActor
+    static func after(_ delay: Duration, _ body: @escaping @MainActor () -> Void) -> Task {
+        Task {
+            try? await Task<Never, Never>.sleep(for: delay)
+            if !Task<Never, Never>.isCancelled { body() }
+        }
+    }
+}
