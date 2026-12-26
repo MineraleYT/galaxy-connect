@@ -109,9 +109,9 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
                      connector: { _ in server }, timing: Self.fast, contextProvider: { Self.context(servers: servers) })
     }
 
+    /// The shared `waitFor`, for tests that call it on this suite.
     func waitFor(_ condition: @MainActor () -> Bool, seconds: Double = 2) async {
-        let end = Date().addingTimeInterval(seconds)
-        while !condition(), Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
+        await GalaxyCoreTests.waitFor(condition, seconds: seconds)
     }
 
     @Test func unregistersThenRegistersThenSubscribes() async throws {
@@ -707,11 +707,6 @@ final class PongingSIP: SIPTransport, @unchecked Sendable {
     func registrar(_ server: PongingSIP) -> SIPRegistrar {
         SIPRegistrar(context: CallingRegistrarTests.context(), wlanNodeID: "", connector: { _ in server },
                      timing: Self.timing, contextProvider: { CallingRegistrarTests.context() })
-    }
-
-    func waitFor(_ condition: @MainActor () -> Bool, seconds: Double) async {
-        let end = Date().addingTimeInterval(seconds)
-        while !condition(), Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
     }
 
     @Test func answeredKeepalivesKeepTheRegistration() async throws {

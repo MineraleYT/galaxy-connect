@@ -3,17 +3,6 @@ import Testing
 @testable import GalaxyCore
 
 @Suite struct USBTunnelTests {
-    private func hex(_ string: String) -> Data {
-        var data = Data()
-        var index = string.startIndex
-        while index < string.endIndex {
-            let next = string.index(index, offsetBy: 2)
-            data.append(UInt8(string[index ..< next], radix: 16)!)
-            index = next
-        }
-        return data
-    }
-
     private func message(_ type: UInt32, kind: UInt32, sequence: UInt32, _ words: [UInt32], tail: Data = Data()) -> Data {
         let body = words.reduce(into: Data()) { $0 += le32($1) } + tail
         return USBTunnel.Message(type: type, kind: kind, sequence: sequence, body: body).encoded
