@@ -163,6 +163,28 @@ import Testing
         try await eventually { http.enrolled.isEmpty && journal.current == nil }
     }
 
+    /// The answer is lost: Samsung may have added texts, which are not on.
+    @Test func failedAdditionIsTakenBackInTheBackground() async throws {
+        let line = enrollment(retries: [.milliseconds(20), .milliseconds(20), .milliseconds(20)])
+        let id = try await line.enable(.calls).deviceID
+        http.failing = ("PUT", nil)
+        await #expect(throws: URLError.self) { try await line.enable(.texts) }
+        #expect(http.services[id] == Self.calls + Self.texts && line.services == [.calls])
+        http.lock.withLock { http.failing = nil }
+        try await eventually { http.services[id] == Self.calls }
+        #expect(line.services == [.calls] && http.enrolled == [id] && count("POST") == 1)
+    }
+
+    @Test func failingRetriesRunOutWithoutStartingNewOnes() async throws {
+        let line = enrollment(retries: [.milliseconds(20), .milliseconds(20)])
+        _ = try await line.enable(.calls)
+        http.failing = ("PUT", 503)
+        await #expect(throws: SamsungHTTPError.self) { try await line.enable(.texts) }
+        try await eventually { count("PUT") == 3 } // the change, then the two retries
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(count("PUT") == 3 && line.services == [.calls])
+    }
+
     @Test func crashWithTextsOnIsCleanedAtTheNextStart() async throws {
         _ = try await enrollment().enable(.texts) // and the app dies
         let next = enrollment()
