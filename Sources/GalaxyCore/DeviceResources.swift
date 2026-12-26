@@ -115,12 +115,6 @@ public struct DeviceResources: Equatable, Sendable {
         return level.sorted()
     }
 
-    private func exists(_ id: UInt32) -> Bool {
-        id == 0 || attributes[id] != nil || attributes.keys.contains { key in
-            id & 0x00FF_FFFF == 0 ? key & 0xFF00_0000 == id : id & 0x0000_FFFF == 0 && key & 0xFFFF_0000 == id
-        }
-    }
-
     func json(_ id: UInt32) -> [String: Any] {
         if let value = attributes[id] { return ["ID": Int32(bitPattern: id), "VALUE": value.json] }
         return ["ID": Int32(bitPattern: id), "SEQ": Int(sequence), "CHILD": children(of: id).map { json($0) }]
@@ -139,16 +133,17 @@ public struct DeviceResources: Equatable, Sendable {
         case 4: id = payload.reduce(0) { $0 << 8 | UInt32($1) }
         default: return nil
         }
-        var out = Data([0]) + Self.bigEndian(id)
-        guard exists(id), attributes[id] == nil else {
-            out[0] = 1
-            return Command(id: command.id, kind: .response, payload: out)
+        let children = children(of: id)
+        // Attributes can't be asked for on their own, and only the root can be empty.
+        guard attributes[id] == nil, id == 0 || !children.isEmpty else {
+            return Command(id: command.id, kind: .response, payload: Data([1]) + Self.bigEndian(id))
         }
+        var out = Data([0]) + Self.bigEndian(id)
         if command.id == CommandID.get {
             guard let data = try? JSONSerialization.data(withJSONObject: json(id), options: [.sortedKeys]) else { return nil }
             out += data
         } else {
-            for child in children(of: id) {
+            for child in children {
                 out += Self.bigEndian(child) + Data([attributes[child] == nil ? sequence : 0])
             }
         }
