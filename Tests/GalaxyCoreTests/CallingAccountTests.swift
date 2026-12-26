@@ -120,10 +120,7 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
 
 @Suite struct CallingAccountTests {
     func makeAccount(_ http: FakeCallServices) throws -> SamsungAccount {
-        let store = MemoryStore()
-        try store.save(SamsungCredentials(authServer: "https://eu-auth2.samsungosp.com", masterToken: "MASTER",
-                                          userID: "user1", loginID: "me@example.invalid", deviceID: "install-1"))
-        return SamsungAccount(http: http, store: store)
+        SamsungAccount(http: http, store: MemoryStore.signedIn())
     }
 
     @Test func discoversLineServersAndPrimaryPhone() async throws {

@@ -4,11 +4,6 @@ import Testing
 
 /// Frames captured from a Galaxy S26 Ultra (One UI 8) playing Spotify.
 @Suite struct PhoneMediaTests {
-    private func hex(_ text: String) -> Data {
-        let digits = Array(text.filter(\.isHexDigit))
-        return Data(stride(from: 0, to: digits.count, by: 2).map { UInt8(String(digits[$0...$0 + 1]), radix: 16)! })
-    }
-
     private func sent(_ outputs: [PhoneMediaSession.Output]) -> [Data] {
         outputs.compactMap { if case .send(let data) = $0 { data } else { nil } }
     }

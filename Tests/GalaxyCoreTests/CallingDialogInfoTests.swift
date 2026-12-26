@@ -103,13 +103,12 @@ import Testing
 
         let ring = "<dialog-info state=\"full\"><dialog id=\"k\" direction=\"recipient\"><state>early</state></dialog></dialog-info>"
         server.inject(try notify(ring, id: "1"))
-        let deadline = Date().addingTimeInterval(2)
-        while registrar.lineCalls.isEmpty, Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+        await waitFor { !registrar.lineCalls.isEmpty }
         #expect(registrar.lineCalls.map(\.state) == ["early"])
 
         let hangup = "<dialog-info state=\"partial\"><dialog id=\"k\"><state>terminated</state></dialog></dialog-info>"
         server.inject(try notify(hangup, id: "22"))
-        while !registrar.lineCalls.isEmpty, Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+        await waitFor { registrar.lineCalls.isEmpty }
         #expect(registrar.lineCalls.isEmpty)
         await registrar.stop()
         #expect(registrar.lineCalls.isEmpty)

@@ -100,11 +100,6 @@ final class TokenBox: @unchecked Sendable {
                                      entitlement: base.entitlement, deviceIDs: base.deviceIDs)
     }
 
-    func waitFor(_ condition: @MainActor () -> Bool) async {
-        let end = Date().addingTimeInterval(2)
-        while !condition(), Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
-    }
-
     func registrar(_ pool: ServerPool, servers: [String], tokens: TokenBox) -> SIPRegistrar {
         SIPRegistrar(context: Self.context(servers: servers, token: tokens.token), wlanNodeID: "",
                      connector: { host in try await pool.connect(host) }, timing: CallingRegistrarTests.fast,

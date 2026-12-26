@@ -21,7 +21,7 @@ import Crypto
         return Data([0x75, 0] + raw)
     }
 
-    let legacy = Data(hex: "7500021861b1701bfdd35f29e6ce34639126554cbe")
+    let legacy = hex("7500021861b1701bfdd35f29e6ce34639126554cbe")
 
     @Test func decodesExtendedFrame() throws {
         let context = try #require(Advertisement.decode(extended(), fingerprint: fingerprint, now: now))

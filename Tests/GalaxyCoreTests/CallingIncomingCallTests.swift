@@ -49,11 +49,6 @@ import Testing
         return (server, registrar, recorder)
     }
 
-    func waitFor(_ condition: @MainActor () -> Bool) async {
-        let end = Date().addingTimeInterval(2)
-        while !condition(), Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
-    }
-
     func responses(_ server: ScriptedSIP, _ method: String) -> [SIPMessage] {
         server.sent.filter { $0.status != nil && $0.cseq?.method == method }
     }
