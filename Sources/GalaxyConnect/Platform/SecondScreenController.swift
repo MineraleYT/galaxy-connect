@@ -155,15 +155,14 @@ final class SecondScreenController {
         keepAlive?.invalidate()
         keepAlive = nil
         if let rtsp, case .streaming = state {
-            for case .send(let data) in source.stop() { rtsp.send(content: data, completion: .idempotent) }
+            for case .send(let data) in source.stop() { Self.close(rtsp, after: data) }
+        } else {
+            rtsp?.cancel()
         }
+        rtsp = nil
         streamer?.stop()
         streamer = nil
-        rtsp?.cancel()
-        rtsp = nil
-        if let mice {
-            mice.send(content: MICE.stopProjection(sourceID: sourceID), completion: .contentProcessed { _ in mice.cancel() })
-        }
+        if let mice { Self.close(mice, after: MICE.stopProjection(sourceID: sourceID)) }
         mice = nil
         listener?.cancel()
         listener = nil
@@ -181,6 +180,11 @@ final class SecondScreenController {
         session = nil
         display = nil
         if state != .off { state = .off }
+    }
+
+    /// Closes the connection once `message` is out: a `cancel()` right after `send` drops it.
+    static func close(_ connection: NWConnection, after message: Data) {
+        connection.send(content: message, completion: .contentProcessed { _ in connection.cancel() })
     }
 
     // MARK: Samsung USB channel
