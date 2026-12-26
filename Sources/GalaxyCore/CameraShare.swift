@@ -129,8 +129,6 @@ public enum CameraShare {
 
     public struct StreamInfo: Equatable, Sendable {
         public let port: UInt16
-        public let videoCodec: String
-        public let videoResolution: String
         /// 1 = SRTP (AES_CM_128_HMAC_SHA1_80, key in the SDP), 0 = plain RTP.
         public let secure: Int
     }
@@ -140,8 +138,6 @@ public enum CameraShare {
         case streamInfo(StreamInfo)
         /// TYPE 3: the server stopped (status 3000).
         case serverStopped(Int)
-        /// TYPE 5: answer to a server info request.
-        case serverInfo(port: UInt16)
         /// TYPE 6: the phone asks what we support; answer with `clientInfo`.
         case clientInfoRequest
         case other(Int)
@@ -149,17 +145,11 @@ public enum CameraShare {
 
     public static func streamCommand(_ data: Data) -> StreamCommand? {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let type = object["TYPE"] as? Int else { return nil }
-        let port = (object["PORT"] as? Int).flatMap { UInt16(exactly: $0) }
         switch type {
         case 1:
-            guard let port, port > 0 else { return nil }
-            let configure = object["CONFIGURE_OPTION"] as? [String: Any] ?? [:]
-            return .streamInfo(StreamInfo(port: port, videoCodec: configure["VC"] as? String ?? "",
-                                          videoResolution: configure["VR"] as? String ?? "", secure: object["SECURE_OPTION"] as? Int ?? 0))
+            guard let port = (object["PORT"] as? Int).flatMap({ UInt16(exactly: $0) }), port > 0 else { return nil }
+            return .streamInfo(StreamInfo(port: port, secure: object["SECURE_OPTION"] as? Int ?? 0))
         case 3: return .serverStopped(object["SC"] as? Int ?? 0)
-        case 5:
-            guard let port, port > 0 else { return nil }
-            return .serverInfo(port: port)
         case 6: return .clientInfoRequest
         default: return .other(type)
         }
@@ -195,7 +185,6 @@ public struct RTSPResponse: Equatable, Sendable {
     public let headers: [String: String]
     public let body: String
 
-    public var cseq: Int? { headers["cseq"].flatMap { Int($0.trimmingCharacters(in: .whitespaces)) } }
     public var session: String? { headers["session"]?.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces) } }
 
     /// Takes one complete response off the front of `buffer`; nil until one is there.
@@ -230,14 +219,12 @@ public struct RTSPResponse: Equatable, Sendable {
 /// What we need from the phone's SDP: the video payload type and its parameter sets.
 public struct H264SDP: Equatable, Sendable {
     public let payloadType: UInt8
-    public let control: String?
     public let parameterSets: [Data]
     public let secure: Bool
 
     public init?(_ sdp: String) {
         var inVideo = false
         var payload: UInt8?
-        var control: String?
         var sets: [Data] = []
         var secure = false
         // Split on newline characters: on Linux "\r\n" is one Character, so splitting on "\n" misses it.
@@ -250,8 +237,6 @@ public struct H264SDP: Equatable, Sendable {
                     payload = fields.count > 3 ? UInt8(fields[3]) : nil
                     secure = fields.count > 2 && fields[2] == "RTP/SAVP"
                 }
-            } else if inVideo, line.hasPrefix("a=control:") {
-                control = String(line.dropFirst("a=control:".count))
             } else if inVideo, line.hasPrefix("a=fmtp:"), let range = line.range(of: "sprop-parameter-sets=") {
                 let value = line[range.upperBound...].prefix { $0 != ";" }
                 sets = value.split(separator: ",").compactMap { Data(base64Encoded: String($0)) }
@@ -259,7 +244,6 @@ public struct H264SDP: Equatable, Sendable {
         }
         guard let payload else { return nil }
         payloadType = payload
-        self.control = control
         parameterSets = sets
         self.secure = secure
     }

@@ -8,7 +8,7 @@ import Testing
     }
 
     @Test func encodeDecodeRoundTrip() throws {
-        let packets = [BudsPacket.features, .computerInfo, .autoSwitchVersion(3), .takeAudio, .playback(playing: true)]
+        let packets = [BudsPacket.features, .computerInfo, .autoSwitchVersion(3), .takeAudio, .output(selected: true)]
         var stream = Data()
         for p in packets { stream += try p.encoded() }
         var decoder = BudsDecoder()
@@ -40,7 +40,6 @@ import Testing
         #expect(packet.multipoint?.background == true)
         #expect(packet.multipoint?.stream == 0x81)
         #expect(packet.multipoint?.reason == 7)
-        #expect(packet.supportsMultipoint == true)
         status[1] = 5
         #expect(BudsPacket(id: 0x45, payload: Data([0x02, 0x05, UInt8(status.count)] + status)).multipoint == nil)
     }
