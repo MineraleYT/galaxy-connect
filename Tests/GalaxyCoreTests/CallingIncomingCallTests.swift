@@ -192,7 +192,7 @@ import Testing
         await waitFor { call.onHold && self.responses(server, "INVITE").contains { $0.status == 200 && $0.cseq?.number == 11 } }
         let held = try #require(responses(server, "INVITE").last { $0.status == 200 && $0.cseq?.number == 11 })
         let heldSDP = try SDP.parse(try #require(held.bodyText))
-        #expect(heldSDP.direction == "recvonly" && heldSDP.cryptos.first?.key == plan.outboundKey && heldSDP.sessionVersion == 2)
+        #expect(heldSDP.direction == "recvonly" && heldSDP.cryptos.first?.key == plan.outboundKey && held.bodyText?.contains(" 2 IN IP4 ") == true)
         #expect(recorder.media.last == .direction("recvonly"))
 
         server.inject(try request("INVITE", cseq: 12, toTag: tag, branch: "resume", body: offer()))
