@@ -448,6 +448,21 @@ final class AppModel {
     var usbCableAttached = false
     @ObservationIgnored private let usbWatcher = USBWatcher()
 
+    /// Something that quitting would cut off: a call, files in the Finder, the camera, the second
+    /// screen, Multi Control on the device, or a picture being taken. An update then doesn't restart the app.
+    private var isInUse: Bool {
+        if callsController.call != nil || remoteMedia.deviceID != nil || multiControl == .controlling { return true }
+        if [.connecting, .ready, .starting, .streaming].contains(cameraShare) { return true }
+        switch storage {
+        case .idle, .failed: break
+        default: return true
+        }
+        switch secondScreen {
+        case .off, .failed: return false
+        case .starting, .streaming: return true
+        }
+    }
+
     init() {
         if ProcessInfo.processInfo.environment["GALAXY_CONNECT_DEMO"] == "1" {
             loadDemo()
@@ -457,6 +472,7 @@ final class AppModel {
         #if DEBUG
         installDebugHooks()
         #endif
+        Updater.shared.isInUse = { [weak self] in self?.isInUse ?? false }
         refreshBuds()
         watchPasteboard()
         buds.onState = { [weak self] state in self?.budsState = state }
