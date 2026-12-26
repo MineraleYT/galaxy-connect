@@ -51,7 +51,8 @@ final class PhoneConnection {
     private let target: BluetoothAddress?
     private var transport: BLETransport?
     private var initiator: Handshake.Initiator?
-    private var session: CommandSession?
+    /// The Bluetooth session. Set elsewhere only by tests, which have no Bluetooth.
+    var session: CommandSession?
     private var engine: ClipboardEngine
     private let resources = PhoneConnection.makeResources()
     private var keepAliveTimer: Timer?
@@ -72,7 +73,7 @@ final class PhoneConnection {
     /// connects never time out, so a phone gone mid-connect would block the link forever.
     private var linkWatchdog: Task<Void, Never>?
     private static let linkTimeout: Duration = .seconds(25)
-    private var imageChannel: ImageChannel?
+    private(set) var imageChannel: ImageChannel?
     private var wifiLinks: [CommandLink] = []
     private var commandListener: NWListener?
     /// The `id` of a waiter is its request's: a timeout acts only if its request is still the current one.
@@ -105,10 +106,13 @@ final class PhoneConnection {
         return ClipboardData.Network(isWiFi: true, ip: ip, mask: mask, hardwareAddress: "", bssid: saved["bssid"] ?? "", ssid: saved["ssid"] ?? "")
     }
 
+    /// The networks this Mac is on; tests put their own here.
+    var localNetworks: () -> [ClipboardData.Network] = LocalNetworks.current
+
     /// Networks we tell the phone about. With the routed-LAN experiment on, and no
     /// shared subnet, a bridge entry with the phone's identity and our address is added.
     private func advertisedNetworks() -> [ClipboardData.Network] {
-        let local = LocalNetworks.current()
+        let local = localNetworks()
         guard allowRouted else { return local }
         var phone = phoneNetwork
         if phone == nil, let text = UserDefaults.standard.string(forKey: "experimental.phoneSubnet") {
@@ -517,7 +521,7 @@ final class PhoneConnection {
         switch event {
         case .answer(code: RemoteMedia.Code.accepted):
             onRemoteMedia?(.cameraOpen)
-            openMediaChannel()
+            openMediaChannel(for: request.id)
         case .answer(let code):
             failRemoteMedia(RemoteMedia.reason(code))
         case .media(code: RemoteMedia.Code.mediaReady, let files) where !files.isEmpty:
@@ -529,6 +533,8 @@ final class PhoneConnection {
         }
     }
 
+    /// The device refused or gave up, or the link or the transfer broke. It isn't told: either it
+    /// ended the request itself, or it isn't known whether it still has it open.
     private func failRemoteMedia(_ reason: String) {
         guard mediaRequest != nil else { return }
         mediaRequest = nil
@@ -536,16 +542,24 @@ final class PhoneConnection {
         onRemoteMedia?(.failed(reason))
     }
 
+    /// This Mac can't receive the picture. The device doesn't know, and would keep its camera open.
+    private func abandonRemoteMedia(_ reason: String) {
+        cancelRemoteMedia()
+        onRemoteMedia?(.failed(reason))
+    }
+
     /// The channel the device sends its photo or scan on (handler 10 data channel).
-    private func openMediaChannel() {
+    private func openMediaChannel(for id: Int) {
         let channel = dataChannel()
         Task { [weak self] in
             guard let self else { return }
             do {
                 let port = try await channel.port()
+                // Cancelled or replaced meanwhile: whoever did it already told the device.
+                guard self.mediaRequest?.id == id else { return }
                 let networks = self.advertisedNetworks()
                 guard !networks.isEmpty else {
-                    self.failRemoteMedia(String(localized: "Il Mac non è collegato a una rete: la foto arriva via Wi-Fi."))
+                    self.abandonRemoteMedia(String(localized: "Il Mac non è collegato a una rete: la foto arriva via Wi-Fi."))
                     return
                 }
                 let name = ClipboardData.channelName()
@@ -553,7 +567,8 @@ final class PhoneConnection {
                 self.send(.communication, try ClipboardData.channelRequest(local: self.profile.localAddress, name: name, networks: networks,
                                                                            port: port, handler: RemoteMedia.handler))
             } catch {
-                self.failRemoteMedia(String(localized: "Impossibile ricevere la foto: \(error.localizedDescription)"))
+                guard self.mediaRequest?.id == id else { return }
+                self.abandonRemoteMedia(String(localized: "Impossibile ricevere la foto: \(error.localizedDescription)"))
             }
         }
     }
