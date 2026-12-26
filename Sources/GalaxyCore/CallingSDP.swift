@@ -141,6 +141,9 @@ public enum SDP {
                     inAudio = true
                     haveAudio = true
                 }
+            case "a" where ["sendrecv", "sendonly", "recvonly", "inactive"].contains(value):
+                // The audio's own direction follows the session's and wins. Another section's never counts.
+                if inAudio || sessionIP == nil { media.direction = value }
             case "a" where inAudio:
                 if value.hasPrefix("rtpmap:") {
                     let parts = value.dropFirst(7).split(separator: " ", maxSplits: 1).map(String.init)
@@ -154,8 +157,6 @@ public enum SDP {
                     if parts.count == 2, let pt = Int(parts[0]) { fmtps[pt] = parts[1] }
                 } else if value.hasPrefix("ptime:"), let v = Int(value.dropFirst(6)), (10...200).contains(v) {
                     media.ptime = v
-                } else if ["sendrecv", "sendonly", "recvonly", "inactive"].contains(value) {
-                    media.direction = value
                 } else if value.hasPrefix("crypto:"), let crypto = try SDPCrypto.parse(String(value.dropFirst(7))) {
                     media.cryptos.append(crypto)
                 }
