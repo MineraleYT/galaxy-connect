@@ -117,7 +117,8 @@ import Testing
 
     @Test func transportStream() {
         var packetizer = MPEGTSPacketizer()
-        for size in [10, 165, 166, 167, 176, 183, 184, 1000, 50_000] {
+        // 334 leaves exactly one spare byte in the second video packet: an adaptation field of length 0.
+        for size in [10, 165, 166, 167, 176, 183, 184, 334, 1000, 50_000] {
             let au = Data([0, 0, 0, 1, 0x65]) + Data(repeating: 0xAB, count: size)
             let datagrams = packetizer.packetize(accessUnit: au, pts90k: 90_000, keyFrame: size == 10)
             var payload = Data()

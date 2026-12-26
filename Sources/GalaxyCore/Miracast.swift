@@ -414,33 +414,14 @@ public struct MPEGTSPacketizer: Sendable {
         let pts = pts90k + presentationDelay
         ts += pes(accessUnit, pts: pts, pcr: pcr)
 
-        var datagrams: [Data] = []
-        var index = 0
-        while index < ts.count {
+        return stride(from: 0, to: ts.count, by: Self.tsPerRTP).map { index in
+            defer { rtpSequence &+= 1 }
             let end = min(index + Self.tsPerRTP, ts.count)
-            let chunk = ts[index..<end]
             // The marker bit on the last datagram tells the sink the access
             // unit is complete (RFC 2250 / Miracast).
-            datagrams.append(rtpHeader(timestamp: UInt32(truncatingIfNeeded: pts), marker: end == ts.count) + chunk.reduce(Data(), +))
-            index = end
-        }
-        return datagrams
-    }
-
-    private mutating func rtpHeader(timestamp: UInt32, marker: Bool) -> Data {
-        defer { rtpSequence &+= 1 }
-        let payloadType: UInt8 = (marker ? 0x80 : 0) | 33
-        var header = Data([0x80, payloadType])
-        Self.appendBigEndian(UInt32(rtpSequence), bytes: 2, to: &header)
-        Self.appendBigEndian(timestamp, bytes: 4, to: &header)
-        Self.appendBigEndian(ssrc, bytes: 4, to: &header)
-        return header
-    }
-
-    /// The low `bytes` bytes of `value`, most significant first.
-    private static func appendBigEndian(_ value: UInt32, bytes: Int, to data: inout Data) {
-        for shift in stride(from: (bytes - 1) * 8, through: 0, by: -8) {
-            data.append(UInt8(truncatingIfNeeded: value >> UInt32(shift)))
+            // `reduce`, not `joined()`: that copies byte by byte, five times slower on a large frame.
+            return RTPPacket(payloadType: 33, marker: end == ts.count, sequence: rtpSequence, timestamp: UInt32(truncatingIfNeeded: pts),
+                             ssrc: ssrc, payload: ts[index..<end].reduce(Data(), +)).encoded()
         }
     }
 
@@ -491,36 +472,24 @@ public struct MPEGTSPacketizer: Sendable {
         var first = true
         while !data.isEmpty {
             var packet: [UInt8] = [0x47, (first ? 0x40 : 0) | UInt8(Self.videoPID >> 8), UInt8(Self.videoPID & 0xFF)]
-            var adaptation: [UInt8] = []
+            var adaptation: [UInt8]?   // nil: no field; empty: only its length byte
             if first {
                 let base = pcr & 0x1_FFFF_FFFF
                 adaptation = [0x10, UInt8((base >> 25) & 0xFF), UInt8((base >> 17) & 0xFF), UInt8((base >> 9) & 0xFF),
                               UInt8((base >> 1) & 0xFF), UInt8(((base & 1) << 7) | 0x7E), 0x00]
             }
-            var room = 184 - (adaptation.isEmpty ? 0 : adaptation.count + 1)
-            if data.count < room {
+            let spare = 184 - (adaptation.map { $0.count + 1 } ?? 0) - data.count
+            if spare > 0 {
                 // Stuff the last packet through the adaptation field.
-                if adaptation.isEmpty {
-                    let needed = room - data.count
-                    adaptation = needed == 1 ? [] : [0x00] + [UInt8](repeating: 0xFF, count: needed - 2)
-                    packet.append(0x30 | counter(Self.videoPID))
-                    packet.append(UInt8(adaptation.count))
-                    packet += adaptation
-                    room = data.count
+                if let field = adaptation {
+                    adaptation = field + [UInt8](repeating: 0xFF, count: spare)
                 } else {
-                    adaptation += [UInt8](repeating: 0xFF, count: room - data.count)
-                    packet.append(0x30 | counter(Self.videoPID))
-                    packet.append(UInt8(adaptation.count))
-                    packet += adaptation
-                    room = data.count
+                    adaptation = spare == 1 ? [] : [0x00] + [UInt8](repeating: 0xFF, count: spare - 2)
                 }
-            } else if adaptation.isEmpty {
-                packet.append(0x10 | counter(Self.videoPID))
-            } else {
-                packet.append(0x30 | counter(Self.videoPID))
-                packet.append(UInt8(adaptation.count))
-                packet += adaptation
             }
+            packet.append((adaptation == nil ? 0x10 : 0x30) | counter(Self.videoPID))
+            if let adaptation { packet += [UInt8(adaptation.count)] + adaptation }
+            let room = 188 - packet.count
             packet += data.prefix(room)
             data = data.dropFirst(room)
             packets.append(Data(packet))
