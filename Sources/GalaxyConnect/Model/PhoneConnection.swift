@@ -237,9 +237,8 @@ final class PhoneConnection {
     private func show(reason: String) {
         hideReason()
         onState?(.waiting(reason))
-        reasonTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.reasonShown)
-            guard !Task.isCancelled, let self else { return }
+        reasonTask = .after(Self.reasonShown) { [weak self] in
+            guard let self else { return }
             self.reasonTask = nil
             self.showSearching()
         }
@@ -256,9 +255,8 @@ final class PhoneConnection {
             hideReason()
             onState?(.searching(String(localized: "Telefono trovato, mi collego…")))
             linkWatchdog?.cancel()
-            linkWatchdog = Task { [weak self, weak transport = self.transport] in
-                try? await Task.sleep(for: Self.linkTimeout)
-                guard !Task.isCancelled, let self, let transport, transport === self.transport else { return }
+            linkWatchdog = .after(Self.linkTimeout) { [weak self, weak transport = self.transport] in
+                guard let self, let transport, transport === self.transport else { return }
                 Log.link.error("Link not ready in time, starting over")
                 transport.close(String(localized: "Il telefono non ha completato il collegamento in tempo."))
             }
@@ -646,11 +644,8 @@ final class PhoneConnection {
         heardSinceStatusRequest = false
         send(.sdkClient, AutoHotspot.statusRequest())
         statusCheck?.cancel()
-        statusCheck = Task { [weak self] in
-            try? await Task.sleep(for: Self.statusTimeout)
-            guard let self, !Task.isCancelled, self.session != nil else { return }
-            self.statusCheck = nil
-            guard self.heardSinceStatusRequest else { return }
+        statusCheck = .after(Self.statusTimeout) { [weak self] in
+            guard let self, self.session != nil, self.heardSinceStatusRequest else { return }
             Log.link.info("No status reply from \(self.logTag, privacy: .public): Auto Hotspot is probably off")
             self.onBattery?(nil)
         }

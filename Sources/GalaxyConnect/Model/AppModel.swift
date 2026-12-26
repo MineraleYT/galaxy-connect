@@ -1386,9 +1386,8 @@ final class AppModel {
         }
         remoteMedia = .requesting(kind, deviceID: id)
         remoteMediaTimeout?.cancel()
-        remoteMediaTimeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(15))
-            guard let self, !Task.isCancelled, case .requesting = self.remoteMedia else { return }
+        remoteMediaTimeout = .after(.seconds(15)) { [weak self] in
+            guard let self, case .requesting = self.remoteMedia else { return }
             self.connections[id]?.cancelRemoteMedia()
             self.remoteMedia = .failed(String(localized: "Il dispositivo non ha risposto. Sbloccalo e riprova."))
         }

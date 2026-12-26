@@ -191,11 +191,7 @@ private final class ImageConnection {
 
     private func setDeadline(_ duration: Duration, _ reason: String) {
         deadline?.cancel()
-        deadline = Task { [weak self] in
-            try? await Task.sleep(for: duration)
-            guard !Task.isCancelled else { return }
-            self?.fail(GalaxyError.rejected(reason))
-        }
+        deadline = .after(duration) { [weak self] in self?.fail(GalaxyError.rejected(reason)) }
     }
 
     func cancel() {

@@ -79,10 +79,7 @@ final class PhoneBookReader: NSObject, IOBluetoothL2CAPChannelDelegate, IOBlueto
     /// Gives up when the phone stays silent.
     private func waitForPhone() {
         timeout?.cancel()
-        timeout = Task { [weak self] in
-            try? await Task.sleep(for: Self.patience)
-            if !Task.isCancelled { self?.end(.failure(Failure.noAnswer)) }
-        }
+        timeout = .after(Self.patience) { [weak self] in self?.end(.failure(Failure.noAnswer)) }
     }
 
     private func send(_ data: Data) {
