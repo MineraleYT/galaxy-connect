@@ -26,9 +26,8 @@ final class USBTunnelLink: @unchecked Sendable {
     private var outPipe: IOUSBHostPipe?
     private var outbox: [Data] = []
     private var outboxHead = 0
-    private var transfersInFlight = 0
     private var skipEvents = 0
-    /// OUT transfers queued / completed so far, for `whenSent`.
+    /// OUT transfers queued / completed so far; the difference is still in flight.
     private var transfersQueued = 0
     private var transfersDone = 0
     private var sentWaiters: [(Int, () -> Void)] = []
@@ -199,8 +198,8 @@ final class USBTunnelLink: @unchecked Sendable {
     /// Calls `done` (on the link's queue) once everything queued so far has left over USB.
     func whenSent(_ done: @escaping () -> Void) {
         queue.async { [self] in
-            if transfersDone >= transfersQueued + (outbox.count - outboxHead) { return done() }
-            sentWaiters.append((transfersQueued + (outbox.count - outboxHead), done))
+            let target = transfersQueued + outbox.count - outboxHead
+            if transfersDone >= target { done() } else { sentWaiters.append((target, done)) }
         }
     }
 
@@ -270,14 +269,17 @@ final class USBTunnelLink: @unchecked Sendable {
             guard let self, self.connections[id] === connection else { return }
             if let data, !data.isEmpty { self.perform(self.session.send(data, on: id)) }
             if complete || error != nil {
-                self.connections[id] = nil
-                self.localPorts.withLock { $0[id] = nil }
-                connection.cancel()
+                self.drop(id)
                 self.perform(self.session.close(id))
                 return
             }
             self.pump(id, connection)
         }
+    }
+
+    private func drop(_ id: USBTunnel.StreamID) {
+        connections.removeValue(forKey: id)?.cancel()
+        localPorts.withLock { $0[id] = nil }
     }
 
     // MARK: Session outputs
@@ -293,16 +295,12 @@ final class USBTunnelLink: @unchecked Sendable {
                 DispatchQueue.main.async { self.onReady?() }
             case .streamOpened(let id):
                 if let connection = connections[id] { pump(id, connection) }
-            case .streamFailed(let id):
-                connections.removeValue(forKey: id)?.cancel()
-                localPorts.withLock { $0[id] = nil }
+            case .streamFailed(let id), .streamClosed(let id):
+                drop(id)
             case .incomingStream(let id, let port):
                 connectLocal(id, port: port)
             case .received(let id, let data):
                 connections[id]?.send(content: data, completion: .idempotent)
-            case .streamClosed(let id):
-                connections.removeValue(forKey: id)?.cancel()
-                localPorts.withLock { $0[id] = nil }
             case .portOpened(let port), .portFailed(let port):
                 let ok = if case .portOpened = output { true } else { false }
                 portWaiters.removeValue(forKey: port)?.forEach { $0(ok) }
@@ -350,10 +348,9 @@ final class USBTunnelLink: @unchecked Sendable {
     /// packet: otherwise the gadget holds it until more bytes arrive.
     private func write() {
         guard let outPipe, !finished else { return }
-        while transfersInFlight < Self.maxTransfersInFlight, outboxHead < outbox.count {
+        while transfersQueued - transfersDone < Self.maxTransfersInFlight, outboxHead < outbox.count {
             let message = outbox[outboxHead]
             outboxHead += 1
-            transfersInFlight += 1
             transfersQueued += 1
             do {
                 try outPipe.enqueueIORequest(with: NSMutableData(data: message), completionTimeout: 2) { [weak self] status, _ in
@@ -361,13 +358,9 @@ final class USBTunnelLink: @unchecked Sendable {
                     guard status == kIOReturnSuccess else {
                         return self.finish(String(localized: "scrittura USB non riuscita (\(String(format: "0x%08x", status)))"))
                     }
-                    self.transfersInFlight -= 1
                     self.transfersDone += 1
-                    if !self.sentWaiters.isEmpty {
-                        let due = self.sentWaiters.filter { $0.0 <= self.transfersDone }
-                        self.sentWaiters.removeAll { $0.0 <= self.transfersDone }
-                        due.forEach { $0.1() }
-                    }
+                    // Targets never decrease, so the waiters that are due come first.
+                    while let first = self.sentWaiters.first, first.0 <= self.transfersDone { self.sentWaiters.removeFirst().1() }
                     self.write()
                 }
                 if message.count % 512 == 0 { try outPipe.enqueueIORequest(with: nil, completionTimeout: 2, completionHandler: nil) }
