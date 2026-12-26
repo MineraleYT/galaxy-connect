@@ -76,15 +76,7 @@ private struct DeviceHub: View {
 
                 Orb(size: Self.geometry.orbSize, kind: .pc, glow: overBubble ? 1 : (bubbleOpen ? 0.8 : 0.55), flare: flare)
 
-                DockedLayer(devices: docked, spots: spots, landingID: pendingID, heldID: drag?.id, heldOffset: dragOffset) { device in
-                    model.presentedDeviceID = device.id
-                } moved: { device, location in
-                    pickUp(device, at: location)
-                } ended: { device in
-                    dockedDropped(device)
-                } release: { device in
-                    releasing = device
-                }
+                dockedDevices
 
                 Text(macName)
                     .font(.system(size: 14, weight: .semibold))
@@ -100,17 +92,9 @@ private struct DeviceHub: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, 14)
 
-            Tray(devices: waiting, all: model.devices, dragging: drag?.id) { device in
-                model.presentedDeviceID = device.id
-            } moved: { device, location in
-                pickUp(device, at: location)
-            } dropped: { device in
-                trayDropped(device)
-            } connect: { device in
-                connectFromTray(device)
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 12)
+            tray
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
         }
         // A device from the tray follows the pointer while it is dragged.
         .overlay(alignment: .topLeading) {
@@ -159,6 +143,70 @@ private struct DeviceHub: View {
         }
         if let text = message.text { return text }
         return String(localized: "Trascina un dispositivo sul cerchio per connetterlo.")
+    }
+
+    /// Devices in use by this Mac, each resting by the orb on the side it was
+    /// dropped on. While connecting, a coloured arc spins around the device; once
+    /// connected it becomes a small orb tied to the Mac by a thin line. Drag one
+    /// within the bubble to move it, or out of it to disconnect.
+    private var dockedDevices: some View {
+        ZStack {
+            ForEach(docked) { device in
+                let spot = spots[device.id] ?? CGSize(width: -80, height: 80)
+                let held = drag?.id == device.id
+                let offset = held ? dragOffset ?? spot : spot
+                let session = model.session(with: device)
+                Tether(offset: offset, from: Self.geometry.orbSize / 2, to: Self.geometry.deviceSize / 2)
+                    .stroke(.white.opacity(0.7), lineWidth: 1.2)
+                    .opacity(session == .active && !held ? 1 : 0)
+                    .allowsHitTesting(false)
+                // The empty place it was picked up from, as on the phone.
+                Circle()
+                    .strokeBorder(.white.opacity(0.22), lineWidth: 1)
+                    .frame(width: Self.geometry.deviceSize, height: Self.geometry.deviceSize)
+                    .offset(spot)
+                    .opacity(held ? 1 : 0)
+                    .allowsHitTesting(false)
+                DockedDevice(device: device, connecting: session != .active, size: Self.geometry.deviceSize, glyphSize: 20)
+                    .animation(.easeInOut(duration: 0.35), value: session == .active)
+                    .accessibilityHint(Text("Apre il pannello del dispositivo"))
+                    .offset(offset)
+                    .dragOrTap(in: Self.space) { model.presentedDeviceID = device.id } moved: { pickUp(device, at: $0) } ended: { dockedDropped(device) }
+                    // Asks before disconnecting, as dragging it out of the bubble does.
+                    .accessibilityAction(named: Text("Disconnetti")) { releasing = device }
+                    // The device just dropped appears right where it was let go.
+                    .transition(.asymmetric(insertion: device.id == pendingID ? .identity : .scale(scale: 0.3).combined(with: .opacity),
+                                            removal: .scale(scale: 0.3).combined(with: .opacity)))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Devices not in use yet. Drag one onto the orb to connect, or click it for its panel.
+    private var tray: some View {
+        // Room for those in use too: it stays as tall when they leave it.
+        Steady(waiting, among: model.devices.map { [$0] }) { devices in
+            HStack(alignment: .top, spacing: 22) {
+                ForEach(devices) { device in
+                    TrayItem(device: device, lifted: drag?.id == device.id)
+                        .dragOrTap(in: Self.space) { model.presentedDeviceID = device.id } moved: { pickUp(device, at: $0) } ended: { trayDropped(device) }
+                        .accessibilityAction(named: Text("Connetti")) { connectFromTray(device) }
+                        .transition(.scale(scale: 0.5).combined(with: .opacity))
+                }
+                if devices.isEmpty {
+                    Text("Tutti i dispositivi sono collegati.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.06)))
     }
 
     // MARK: Dragging
@@ -516,65 +564,6 @@ struct Bubble: View {
     }
 }
 
-/// Devices in use by this Mac, each resting by the orb on the side it was
-/// dropped on. While connecting, a coloured arc spins around the device; once
-/// connected it becomes a small orb tied to the Mac by a thin line. Drag one
-/// within the bubble to move it, or out of it to disconnect.
-private struct DockedLayer: View {
-    @Environment(AppModel.self) private var model
-    let devices: [Device]
-    let spots: [String: CGSize]
-    /// The device just dropped: it appears right where it was let go.
-    let landingID: String?
-    /// The device being dragged, if any, and where it is.
-    let heldID: String?
-    let heldOffset: CGSize?
-    let open: (Device) -> Void
-    let moved: (Device, CGPoint) -> Void
-    let ended: (Device) -> Void
-    /// Asks before disconnecting, as dragging it out of the bubble does.
-    let release: (Device) -> Void
-
-    private static let geometry = DeviceHub.geometry
-
-    var body: some View {
-        ZStack {
-            ForEach(devices) { device in
-                let spot = spots[device.id] ?? CGSize(width: -80, height: 80)
-                let held = heldID == device.id
-                let offset = held ? heldOffset ?? spot : spot
-                let session = model.session(with: device)
-                Tether(offset: offset, from: Self.geometry.orbSize / 2, to: Self.geometry.deviceSize / 2)
-                    .stroke(.white.opacity(0.7), lineWidth: 1.2)
-                    .opacity(session == .active && !held ? 1 : 0)
-                    .allowsHitTesting(false)
-                // The empty place it was picked up from, as on the phone.
-                Circle()
-                    .strokeBorder(.white.opacity(0.22), lineWidth: 1)
-                    .frame(width: Self.geometry.deviceSize, height: Self.geometry.deviceSize)
-                    .offset(spot)
-                    .opacity(held ? 1 : 0)
-                    .allowsHitTesting(false)
-                DockedDevice(device: device, connecting: session != .active, size: Self.geometry.deviceSize, glyphSize: 20)
-                    .animation(.easeInOut(duration: 0.35), value: session == .active)
-                    .accessibilityHint(Text("Apre il pannello del dispositivo"))
-                    .offset(offset)
-                    .dragOrTap(in: DeviceHub.space) {
-                        open(device)
-                    } moved: { location in
-                        moved(device, location)
-                    } ended: {
-                        ended(device)
-                    }
-                    .accessibilityAction(named: Text("Disconnetti")) { release(device) }
-                    .transition(.asymmetric(insertion: device.id == landingID ? .identity : .scale(scale: 0.3).combined(with: .opacity),
-                                            removal: .scale(scale: 0.3).combined(with: .opacity)))
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
 /// A device by the orb: an arc spins around it while it connects, then it is a small orb.
 struct DockedDevice: View {
     let device: Device
@@ -823,44 +812,6 @@ struct WallpaperBackground: View {
 }
 
 // MARK: Tray
-
-/// Devices not in use yet. Drag one onto the orb to connect, or click it for its panel.
-private struct Tray: View {
-    let devices: [Device]
-    /// Those in use too: the tray has room for them, so it stays as tall when they leave it.
-    let all: [Device]
-    let dragging: String?
-    let tap: (Device) -> Void
-    let moved: (Device, CGPoint) -> Void
-    let dropped: (Device) -> Void
-    /// Connects without dragging: what dropping it on the orb does.
-    let connect: (Device) -> Void
-
-    var body: some View {
-        Steady(devices, among: all.map { [$0] }) { devices in
-            HStack(alignment: .top, spacing: 22) {
-                ForEach(devices) { device in
-                    TrayItem(device: device, lifted: dragging == device.id)
-                        .dragOrTap(in: DeviceHub.space) { tap(device) } moved: { moved(device, $0) } ended: { dropped(device) }
-                        .accessibilityAction(named: Text("Connetti")) { connect(device) }
-                        .transition(.scale(scale: 0.5).combined(with: .opacity))
-                }
-                if devices.isEmpty {
-                    Text("Tutti i dispositivi sono collegati.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.5))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                Spacer(minLength: 0)
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.06)))
-    }
-}
 
 private struct TrayItem: View {
     let device: Device
