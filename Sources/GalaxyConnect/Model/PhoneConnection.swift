@@ -388,7 +388,7 @@ final class PhoneConnection {
             handoffWaiters.removeValue(forKey: reply.app)?.waiters.forEach { $0.resume(returning: reply.result) }
         }
         if packet.handler == RemoteMedia.handler {
-            if let event = RemoteMedia.parse(handler: packet.handler, command: command) { handleRemoteMedia(event, via: route) }
+            if let event = RemoteMedia.parse(handler: packet.handler, command: command) { handleRemoteMedia(event, from: command, via: route) }
             return
         }
         if packet.handler == DeviceResources.handler {
@@ -480,14 +480,18 @@ final class PhoneConnection {
 
     var onRemoteMedia: ((RemoteMediaUpdate) -> Void)?
     private var mediaRequest: (id: Int, kind: RemoteMedia.Kind)?
+    private var cancelledMedia = RemoteMedia.CancelledRequests()
     private var mediaFilesReceived = 0
 
     /// Asks the device to take a photo or scan a document. Progress arrives through `onRemoteMedia`.
     @discardableResult
     func requestRemoteMedia(_ kind: RemoteMedia.Kind) -> Bool {
         guard session != nil else { return false }
-        if let previous = mediaRequest { send(.remoteMedia, RemoteMedia.cancel(id: previous.id)) }
-        let id = Int.random(in: 1...30_000)
+        if let previous = mediaRequest {
+            send(.remoteMedia, RemoteMedia.cancel(id: previous.id))
+            cancelledMedia.add(previous.id)
+        }
+        let id = cancelledMedia.newID()
         mediaRequest = (id, kind)
         mediaFilesReceived = 0
         Log.link.info("Remote media: asking for kind \(kind.rawValue, privacy: .public)")
@@ -498,12 +502,17 @@ final class PhoneConnection {
     func cancelRemoteMedia() {
         guard let request = mediaRequest else { return }
         send(.remoteMedia, RemoteMedia.cancel(id: request.id))
+        cancelledMedia.add(request.id)
         imageChannel?.stopMedia()
         mediaRequest = nil
     }
 
-    private func handleRemoteMedia(_ event: RemoteMedia.Event, via route: Route) {
+    private func handleRemoteMedia(_ event: RemoteMedia.Event, from command: Command, via route: Route) {
         Log.link.info("Remote media: \(String(describing: event), privacy: .public)")
+        guard !cancelledMedia.contains(requestOf: command) else {
+            Log.link.info("Remote media: that was about a cancelled request, ignored")
+            return
+        }
         guard let request = mediaRequest else { return }
         switch event {
         case .answer(code: RemoteMedia.Code.accepted):
