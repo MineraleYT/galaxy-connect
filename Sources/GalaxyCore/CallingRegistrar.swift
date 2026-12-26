@@ -163,8 +163,6 @@ public struct ReconnectBackoff: Sendable {
     public var requestedExpires = 3600
 
     public var onClosed: ((Error?) -> Void)?
-    /// Server requests that are not for the registrar (an INVITE, MESSAGE...).
-    public var onRequest: ((SIPMessage) -> Void)?
     public var onNotify: ((String) -> Void)?
 
     public var viaHost: String { contactToken + ".invalid" }
@@ -381,37 +379,31 @@ public struct ReconnectBackoff: Sendable {
         return Int(response.header("expires") ?? "") ?? min(expires, 3600)
     }
 
-    /// NOTIFYs for our subscriptions are acknowledged here; everything else goes to the controller.
+    /// Server requests outside any live call. The dispatcher has already answered OPTIONS, CANCEL and BYE and
+    /// dropped ACK, so none of them gets here.
     private func routeRequest(_ request: SIPMessage) {
-        if let method = request.method, requestCounts.count < 32 || requestCounts[method] != nil {
-            requestCounts[method, default: 0] += 1
-        }
-        // The dispatcher hands requests of a live call to that call by Call-ID, so a request with a To-tag
-        // that gets here belongs to a dialog that is over (or never was ours): a re-INVITE must not ring as a
-        // new call, nor an UPDATE get 200. NOTIFYs are left alone: our subscriptions' carry a To-tag too.
-        if onRequest == nil, let method = request.method, method != "ACK", method != "NOTIFY", request.tag(of: "to") != nil {
-            dispatcher?.reply(request, 481, "Call/Transaction Does Not Exist")
-            return
-        }
-        if request.method == "INVITE", onRequest == nil, ringsIncoming {
-            ring(request)
-            return
-        }
-        guard request.method == "NOTIFY",
-              let event = request.header("event")?.split(separator: ";").first.map({ String($0).trimmingCharacters(in: .whitespaces).lowercased() }) else {
-            if let onRequest {
-                onRequest(request)
-            } else if request.method == "INVITE" {
+        guard let method = request.method else { return }
+        if requestCounts.count < 32 || requestCounts[method] != nil { requestCounts[method, default: 0] += 1 }
+        guard method == "NOTIFY" else {
+            // The dispatcher hands requests of a live call to that call by Call-ID, so a request with a To-tag
+            // that gets here belongs to a dialog that is over (or never was ours): a re-INVITE must not ring as a
+            // new call, nor an UPDATE get 200. NOTIFYs are left alone: our subscriptions' carry a To-tag too.
+            if request.tag(of: "to") != nil {
+                dispatcher?.reply(request, 481, "Call/Transaction Does Not Exist")
+            } else if method != "INVITE" {
+                dispatcher?.reply(request, 200, "OK")
+            } else if ringsIncoming {
+                ring(request)
+            } else {
                 // Nobody handles calls yet: decline this leg only. 480 does not end the call on the other
                 // devices of the line, unlike a 6xx answer.
                 dispatcher?.reply(request, 480, "Temporarily Unavailable", toTag: SIPBuild.token(8))
-            } else if request.method != "ACK" {
-                dispatcher?.reply(request, 200, "OK")
             }
             return
         }
-        notifyCounts[event, default: 0] += 1
         dispatcher?.reply(request, 200, "OK")
+        guard let event = request.header("event")?.split(separator: ";").first.map({ String($0).trimmingCharacters(in: .whitespaces).lowercased() }) else { return }
+        notifyCounts[event, default: 0] += 1
         if event == "dialog", let body = request.bodyText, let info = DialogInfo.parse(body) { tracker.apply(info) }
         // Only the end of the subscription we hold now counts: a late NOTIFY of an older one is ignored.
         if let state = request.header("subscription-state"), state.lowercased().hasPrefix("terminated"),
