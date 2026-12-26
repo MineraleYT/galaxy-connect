@@ -246,6 +246,74 @@ import Testing
         await registrar.stop()
     }
 
+    /// The network may hold with a re-INVITE or an UPDATE, and resume with an UPDATE either way.
+    @Test(arguments: ["UPDATE", "INVITE"]) func updateHoldsAndResumesLikeAReinvite(holdMethod: String) async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        var held = try call.accept(localIP: "192.0.2.10", port: 50000)
+        let plan = held
+        held.direction = "recvonly"
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { call.state == .active }
+        recorder.follow(call)
+
+        server.inject(try request(holdMethod, cseq: 11, toTag: tag, branch: "hold", body: offer(direction: "sendonly")))
+        await waitFor { self.responses(server, holdMethod).contains { $0.cseq?.number == 11 } }
+        #expect(call.onHold)
+        #expect(recorder.steps == [.changed(onHold: true), .media(holdMethod == "UPDATE" ? .replace(held) : .direction("recvonly"))])
+        let answer = try #require(responses(server, holdMethod).last { $0.cseq?.number == 11 })
+        #expect(try answer.status == 200 && SDP.parse(#require(answer.bodyText)).direction == "recvonly")
+
+        recorder.steps = []
+        server.inject(try request("UPDATE", cseq: 12, toTag: tag, branch: "resume", body: offer()))
+        await waitFor { self.responses(server, "UPDATE").contains { $0.cseq?.number == 12 } }
+        #expect(!call.onHold)
+        #expect(recorder.steps == [.changed(onHold: false), .media(.replace(plan))])
+        await registrar.stop()
+    }
+
+    @Test func updateHoldsBeforeTheAck() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        var held = try call.accept(localIP: "192.0.2.10", port: 50000)
+        held.direction = "inactive"
+        recorder.follow(call)
+        server.inject(try request("UPDATE", cseq: 11, toTag: tag, branch: "hold", body: offer(direction: "inactive")))
+        await waitFor { !self.responses(server, "UPDATE").isEmpty }
+        #expect(call.state == .connecting && call.onHold)
+        #expect(recorder.steps == [.changed(onHold: true), .media(.replace(held))])
+        await registrar.stop()
+    }
+
+    @Test func updateThatLeavesTheDirectionAloneNotifiesNobody() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        var moved = try call.accept(localIP: "192.0.2.10", port: 50000)
+        moved.remoteIP = "203.0.113.9"
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { call.state == .active }
+        recorder.follow(call)
+        let other = offer().replacingOccurrences(of: "203.0.113.5", with: "203.0.113.9")
+        server.inject(try request("UPDATE", cseq: 11, toTag: tag, branch: "same", body: offer()))
+        server.inject(try request("UPDATE", cseq: 12, toTag: tag, branch: "moved", body: other))
+        await waitFor { self.responses(server, "UPDATE").count == 2 }
+        #expect(!call.onHold && recorder.steps == [.media(.replace(moved))])
+        await registrar.stop()
+    }
+
+    @Test func updateAfterHangingUpBeforeTheAckNotifiesNobody() async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        _ = try call.accept(localIP: "192.0.2.10", port: 50000)
+        call.hangUp()
+        recorder.follow(call)
+        server.inject(try request("UPDATE", cseq: 11, toTag: tag, branch: "hold", body: offer(direction: "sendonly")))
+        await waitFor { !self.responses(server, "UPDATE").isEmpty }
+        #expect(responses(server, "UPDATE").map(\.status) == [200])
+        #expect(call.state == .ending && recorder.steps.isEmpty)
+        await registrar.stop()
+    }
+
     @Test func cancelWhileRingingIsAMissedCall() async throws {
         let (server, registrar, recorder) = try await setUp()
         let (call, tag) = try await ringing(server, registrar)
@@ -356,4 +424,17 @@ import Testing
 @MainActor final class Recorder {
     var media: [IncomingCall.MediaEvent] = []
     var states: [IncomingCall.State] = []
+    var steps: [Step] = []
+
+    enum Step: Equatable {
+        case changed(onHold: Bool)
+        case media(IncomingCall.MediaEvent)
+    }
+
+    /// Records in `steps`, in order, what `call` reports from now on.
+    func follow(_ call: IncomingCall) {
+        let (onChange, onMedia) = (call.onChange, call.onMedia)
+        call.onChange = { [unowned self] in steps.append(.changed(onHold: $0.onHold)); onChange?($0) }
+        call.onMedia = { [unowned self] in steps.append(.media($0)); onMedia?($0) }
+    }
 }
