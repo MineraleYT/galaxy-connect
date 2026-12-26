@@ -201,7 +201,8 @@ import Testing
         }
     }
 
-    /// The audio section's own address wins over the session's; without one, the last `c=` before the audio counts.
+    /// The audio section's own address wins over the session's, and without one the session's counts, not another section's (RFC 8866 5.7).
+    /// With no session address either the SDP is invalid: another section's `c=` before the audio still counts, so the call goes ahead.
     @Test func mediaAddressPrecedence() throws {
         let session = "c=IN IP4 192.0.2.1\r\n", audio = "m=audio 4000 RTP/SAVP 116\r\n", own = "c=IN IP4 192.0.2.2\r\n"
         let video = "m=video 5000 RTP/SAVP 99\r\n", other = "c=IN IP4 192.0.2.3\r\n"
@@ -211,9 +212,21 @@ import Testing
         #expect(try SDP.parse(session + audio + own + video + other).ip == "192.0.2.2")
         #expect(try SDP.parse(session + audio + video + other).ip == "192.0.2.1")
         #expect(try SDP.parse(session + video + other + audio + own).ip == "192.0.2.2")
-        #expect(try SDP.parse(session + video + other + audio).ip == "192.0.2.3")
+        #expect(try SDP.parse(session + video + other + audio).ip == "192.0.2.1")
+        #expect(try SDP.parse(video + other + audio).ip == "192.0.2.3")
+        #expect(try SDP.parse(video + other + audio + own).ip == "192.0.2.2")
         #expect(throws: GalaxyError.malformed("SDP has no media address.")) { try SDP.parse(audio) }
         #expect(throws: GalaxyError.malformed("SDP has no media address.")) { try SDP.parse(audio + video + other) }
+        // An address we can't read is refused in any section.
+        #expect(throws: GalaxyError.self) { try SDP.parse(session + video + "c=IN IP6 2001:db8::1\r\n" + audio) }
+        #expect(throws: GalaxyError.self) { try SDP.parse(session + video + "c=IN IP4\r\n" + audio) }
+    }
+
+    /// An incoming call that also offers video, with its own address, before the audio.
+    @Test func videoAddressDoesNotTakeTheAudio() throws {
+        let offer = answerSDP().replacingOccurrences(of: "m=audio", with: "m=video 5000 RTP/SAVP 99\r\nc=IN IP4 192.0.2.3\r\nm=audio")
+        let plan = try SDP.answer(offer: offer, localIP: "192.0.2.10", port: 51000).plan
+        #expect(plan.remoteIP == "198.51.100.7" && plan.remotePort == 40000)
     }
 
     @Test func malformedInputFailsClosed() {
