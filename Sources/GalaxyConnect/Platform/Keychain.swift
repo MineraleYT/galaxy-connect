@@ -8,13 +8,9 @@ struct KeychainItem<Value: Codable> {
 
     func load() throws -> Value? {
         KeychainHandoffSupport.takeBackOnce()
-        var request = Keychain.query(account)
-        request[kSecReturnData as String] = true
-        request[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        let (status, data) = Keychain.read(account)
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data else {
+        guard status == errSecSuccess, let data else {
             throw GalaxyError.rejected(String(localized: "Sblocca il Portachiavi per usare Galaxy Connect (errore \(status))."))
         }
         do {
@@ -34,9 +30,7 @@ struct KeychainItem<Value: Codable> {
     func delete() throws {
         KeychainHandoffSupport.takeBackOnce()
         let status = Keychain.delete(account)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw GalaxyError.rejected(String(localized: "Non riesco a rimuovere i dati dal Portachiavi (errore \(status))."))
-        }
+        guard status == errSecSuccess else { throw GalaxyError.rejected(String(localized: "Non riesco a rimuovere i dati dal Portachiavi (errore \(status)).")) }
     }
 }
 
@@ -50,6 +44,16 @@ enum Keychain {
          kSecAttrAccount as String: account]
     }
 
+    /// The item's data. macOS may ask the user for it, except inside `LegacyKeychain.withoutUserInteraction`.
+    static func read(_ account: String) -> (status: OSStatus, data: Data?) {
+        var request = query(account)
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        return (status, result as? Data)
+    }
+
     /// Stores `data` as an item of this build. Replaced, not updated: an item's access list trusts
     /// the build that created it, and SecItemUpdate on another build's item succeeds but leaves one
     /// that no build reads without asking (tried on macOS 27). Deleting another build's item fails
@@ -57,7 +61,7 @@ enum Keychain {
     /// the save fails and the old item stays as it was, still readable after asking. If the new
     /// data can't be added, the old data is added back (KeychainReplace).
     static func store(_ data: Data, account: String) -> OSStatus {
-        switch KeychainReplace.replace(account, with: data, in: SecItemStore()) {
+        switch KeychainReplace.replace(account, with: data, in: KeychainHandoffStore()) {
         case .stored:
             return errSecSuccess
         case .notRemoved(let status):
@@ -75,28 +79,16 @@ enum Keychain {
         return SecItemAdd(add as CFDictionary, nil)
     }
 
+    /// Success also when there was no item.
     static func delete(_ account: String) -> OSStatus {
-        SecItemDelete(query(account) as CFDictionary)
+        let status = SecItemDelete(query(account) as CFDictionary)
+        return status == errSecItemNotFound ? errSecSuccess : status
     }
 }
 
-/// The Keychain as KeychainReplace sees it.
-private struct SecItemStore: ReplaceableStore {
-    func readWithoutAsking(_ key: String) -> Data? { KeychainHandoffStore().readWithoutAsking(key) }
-
-    func remove(_ key: String) -> Int32? {
-        let status = Keychain.delete(key)
-        return status == errSecSuccess || status == errSecItemNotFound ? nil : status
-    }
-
-    func add(_ key: String, _ data: Data) -> Int32? {
-        let status = Keychain.add(data, account: key)
-        return status == errSecSuccess ? nil : status
-    }
-}
-
-/// The Keychain as KeychainHandoff sees it: calls that never make macOS ask the user.
-struct KeychainHandoffStore: HandoffStore {
+/// The Keychain as KeychainHandoff and KeychainReplace see it. KeychainHandoff's calls never make
+/// macOS ask the user; `remove` and `add`, only for KeychainReplace, don't see to that themselves.
+struct KeychainHandoffStore: HandoffStore, ReplaceableStore {
     func keys() -> [String]? {
         // Attributes only: listing another build's items never asks.
         let request: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
@@ -111,21 +103,26 @@ struct KeychainHandoffStore: HandoffStore {
     }
 
     func readWithoutAsking(_ key: String) -> Data? {
-        var request = Keychain.query(key)
-        request[kSecReturnData as String] = true
-        request[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?
         // Process-wide, so put back at once: an item that would make macOS ask fails instead.
-        let status = LegacyKeychain.withoutUserInteraction { SecItemCopyMatching(request as CFDictionary, &result) }
-        guard status == errSecSuccess else { return nil }
-        return result as? Data
+        let (status, data) = LegacyKeychain.withoutUserInteraction { Keychain.read(key) }
+        return status == errSecSuccess ? data : nil
     }
 
     func write(_ key: String, _ data: Data?) -> Bool {
         let status = LegacyKeychain.withoutUserInteraction {
             data.map { Keychain.store($0, account: key) } ?? Keychain.delete(key)
         }
-        return status == errSecSuccess || (data == nil && status == errSecItemNotFound)
+        return status == errSecSuccess
+    }
+
+    func remove(_ key: String) -> Int32? {
+        let status = Keychain.delete(key)
+        return status == errSecSuccess ? nil : status
+    }
+
+    func add(_ key: String, _ data: Data) -> Int32? {
+        let status = Keychain.add(data, account: key)
+        return status == errSecSuccess ? nil : status
     }
 }
 
