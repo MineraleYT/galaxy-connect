@@ -103,7 +103,7 @@ import Testing
         let reply = try SDP.reinviteAnswer(offer: answerSDP(direction: "sendonly"), plan: plan, localIP: "192.0.2.10", port: 50000, version: 3)
         #expect(reply.direction == "recvonly")
         let parsed = try SDP.parse(reply.sdp)
-        #expect(parsed.sessionVersion == 3 && parsed.cryptos[0].key == keyA)
+        #expect(reply.sdp.contains("o=- 1 3 IN IP4 ") && parsed.cryptos[0].key == keyA)
         #expect(try SDP.reinviteAnswer(offer: answerSDP(), plan: plan, localIP: "192.0.2.10", port: 50000, version: 4).direction == "sendrecv")
         #expect(throws: GalaxyError.self) {
             try SDP.reinviteAnswer(offer: answerSDP(key: keyA), plan: plan, localIP: "192.0.2.10", port: 50000, version: 5)
@@ -119,7 +119,7 @@ import Testing
             .replacingOccurrences(of: "mode-set=0,1,2;", with: "mode-set=1; octet-align=1;")
         let reply = try SDP.updateAnswer(offer: changed, plan: initial, localIP: "192.0.2.10", port: 51000, version: 3, id: "42")
         let parsed = try SDP.parse(reply.sdp)
-        #expect(parsed.port == 51000 && parsed.sessionVersion == 3 && parsed.sessionID == "42")
+        #expect(parsed.port == 51000 && reply.sdp.contains("o=- 42 3 IN IP4 "))
         #expect(parsed.cryptos.first?.key == initial.outboundKey)
         #expect(reply.plan.inboundKey == keyA && reply.plan.remotePort == 41000 && reply.plan.remoteIP == "198.51.100.9")
         #expect(reply.plan.direction == "recvonly" && reply.plan.encoderMode == 1 && reply.plan.octetAligned)
@@ -199,6 +199,21 @@ import Testing
             let media = try SDP.parse(text)
             #expect(media.port == 40000 && media.codecs.map(\.payloadType) == [116, 120] && media.cryptos.count == 1)
         }
+    }
+
+    /// The audio section's own address wins over the session's; without one, the last `c=` before the audio counts.
+    @Test func mediaAddressPrecedence() throws {
+        let session = "c=IN IP4 192.0.2.1\r\n", audio = "m=audio 4000 RTP/SAVP 116\r\n", own = "c=IN IP4 192.0.2.2\r\n"
+        let video = "m=video 5000 RTP/SAVP 99\r\n", other = "c=IN IP4 192.0.2.3\r\n"
+        #expect(try SDP.parse(session + audio).ip == "192.0.2.1")
+        #expect(try SDP.parse(audio + own).ip == "192.0.2.2")
+        #expect(try SDP.parse(session + audio + own).ip == "192.0.2.2")
+        #expect(try SDP.parse(session + audio + own + video + other).ip == "192.0.2.2")
+        #expect(try SDP.parse(session + audio + video + other).ip == "192.0.2.1")
+        #expect(try SDP.parse(session + video + other + audio + own).ip == "192.0.2.2")
+        #expect(try SDP.parse(session + video + other + audio).ip == "192.0.2.3")
+        #expect(throws: GalaxyError.malformed("SDP has no media address.")) { try SDP.parse(audio) }
+        #expect(throws: GalaxyError.malformed("SDP has no media address.")) { try SDP.parse(audio + video + other) }
     }
 
     @Test func malformedInputFailsClosed() {

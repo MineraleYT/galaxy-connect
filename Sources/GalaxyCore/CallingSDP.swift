@@ -72,11 +72,8 @@ public struct SDPMedia: Equatable, Sendable {
     public var payloads: [Int] = []
     public var codecs: [SDPCodec] = []
     public var ptime = 20
-    public var maxptime = 240
     public var direction = "sendrecv"
     public var cryptos: [SDPCrypto] = []
-    public var sessionID = "0"
-    public var sessionVersion = 0
     public var rejected: Bool { port == 0 }
 }
 
@@ -111,8 +108,7 @@ public enum SDP {
     public static func parse(_ sdp: String) throws -> SDPMedia {
         guard sdp.utf8.count <= 16_384 else { throw GalaxyError.malformed("SDP is too large.") }
         var media = SDPMedia()
-        var sessionIP: String?, mediaIP: String?
-        var sawOrigin = false, inAudio = false, haveAudio = false
+        var inAudio = false, haveAudio = false
         var maps: [Int: SDPCodec] = [:], fmtps: [Int: String] = [:]
         // Split on Characters that are newlines: "\r\n" is a single Character, so a "\n" separator
         // does not match it on Linux Foundation.
@@ -121,13 +117,6 @@ public enum SDP {
             guard line.count >= 2, line.dropFirst().first == "=" else { continue }
             let kind = line.first!, value = String(line.dropFirst(2))
             switch kind {
-            case "o":
-                let parts = value.split(separator: " ").map(String.init)
-                if !sawOrigin, parts.count >= 3 {
-                    sawOrigin = true
-                    media.sessionID = parts[1]
-                    media.sessionVersion = Int(parts[2]) ?? 0
-                }
             case "c":
                 let parts = value.split(separator: " ").map(String.init)
                 guard parts.count >= 3 else { throw GalaxyError.malformed("Invalid SDP connection line.") }
@@ -135,7 +124,7 @@ public enum SDP {
                 guard parts[0] == "IN", parts[1] == "IP4", isIPv4(address) else {
                     throw GalaxyError.malformed("Only IPv4 call media is supported.")
                 }
-                if inAudio { mediaIP = address } else if !haveAudio { sessionIP = address }
+                if inAudio || !haveAudio { media.ip = address } // the audio's own address follows the session's and wins
             case "m":
                 let parts = value.split(separator: " ").map(String.init)
                 if haveAudio { inAudio = false; continue }
@@ -162,8 +151,6 @@ public enum SDP {
                     if parts.count == 2, let pt = Int(parts[0]) { fmtps[pt] = parts[1] }
                 } else if value.hasPrefix("ptime:"), let v = Int(value.dropFirst(6)), (10...200).contains(v) {
                     media.ptime = v
-                } else if value.hasPrefix("maxptime:"), let v = Int(value.dropFirst(9)), (10...1000).contains(v) {
-                    media.maxptime = v
                 } else if ["sendrecv", "sendonly", "recvonly", "inactive"].contains(value) {
                     media.direction = value
                 } else if value.hasPrefix("crypto:"), let crypto = try SDPCrypto.parse(String(value.dropFirst(7))) {
@@ -173,8 +160,7 @@ public enum SDP {
             }
         }
         guard haveAudio else { throw GalaxyError.malformed("SDP has no audio media.") }
-        guard let ip = mediaIP ?? sessionIP else { throw GalaxyError.malformed("SDP has no media address.") }
-        media.ip = ip
+        guard !media.ip.isEmpty else { throw GalaxyError.malformed("SDP has no media address.") }
         for pt in media.payloads {
             if var codec = maps[pt] {
                 codec.fmtp = fmtps[pt] ?? ""
