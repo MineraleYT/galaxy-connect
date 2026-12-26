@@ -28,22 +28,18 @@ public enum KeyboardClip {
 
     /// Minimal stored (uncompressed) ZIP, readable by Android's ZipInputStream.
     static func zip(_ entries: [(String, Data)]) -> Data {
-        func le16(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)] }
-        func le32(_ v: UInt32) -> [UInt8] { (0..<4).map { UInt8((v >> (8 * UInt32($0))) & 0xFF) } }
-        var body: [UInt8] = [], directory: [UInt8] = []
+        var body = Data(), directory = Data()
         for (name, data) in entries {
-            let nameBytes = Array(name.utf8)
-            let bytes = [UInt8](data)
-            let crc = UInt32(bytes.withUnsafeBufferPointer { crc32(0, $0.baseAddress, uInt($0.count)) })
+            let name = Data(name.utf8)
+            let crc = UInt32([UInt8](data).withUnsafeBufferPointer { crc32(0, $0.baseAddress, uInt($0.count)) })
             // version 20, flags 0, method 0 (stored), time 0, date 0x21 (1980-01-01)
-            let common = le16(20) + le16(0) + le16(0) + le16(0) + le16(0x21) + le32(crc)
-                + le32(UInt32(bytes.count)) + le32(UInt32(bytes.count)) + le16(nameBytes.count) + le16(0)
-            directory += le32(0x0201_4B50) + le16(20) + common + le16(0) + le16(0) + le16(0) + le32(0) + le32(UInt32(body.count)) + nameBytes
-            body += le32(0x0403_4B50) + common + nameBytes + bytes
+            let common = le16(20, 0, 0, 0, 0x21) + le32(crc, UInt32(data.count), UInt32(data.count)) + le16(UInt16(name.count), 0)
+            directory += le32(0x0201_4B50) + le16(20) + common + le16(0, 0, 0) + le32(0, UInt32(body.count)) + name
+            body += le32(0x0403_4B50) + common + name + data
         }
-        let footer = le32(0x0605_4B50) + le16(0) + le16(0) + le16(entries.count) + le16(entries.count)
-            + le32(UInt32(directory.count)) + le32(UInt32(body.count)) + le16(0)
-        return Data(body + directory + footer)
+        let count = UInt16(entries.count)
+        return body + directory + le32(0x0605_4B50) + le16(0, 0, count, count)
+            + le32(UInt32(directory.count), UInt32(body.count)) + le16(0)
     }
 }
 
