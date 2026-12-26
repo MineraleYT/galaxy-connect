@@ -229,6 +229,24 @@ import Testing
         #expect(plan.remoteIP == "198.51.100.7" && plan.remotePort == 40000)
     }
 
+    /// The audio section's own direction wins over the session's, which is its default. Another section's never counts (RFC 8866 6.7).
+    @Test(arguments: ["sendrecv", "sendonly", "recvonly", "inactive"]) func mediaDirectionPrecedence(own: String) throws {
+        let start = "v=0\r\nc=IN IP4 192.0.2.1\r\nt=0 0\r\n", audio = "m=audio 4000 RTP/SAVP 116\r\n", direction = "a=\(own)\r\n"
+        for other in ["sendrecv", "sendonly", "recvonly", "inactive"] {
+            let session = "a=\(other)\r\n", video = "m=video 5000 RTP/SAVP 99\r\na=\(other)\r\n"
+            #expect(try SDP.parse(start + direction + audio).direction == own)
+            #expect(try SDP.parse(start + session + audio + direction).direction == own)
+            #expect(try SDP.parse(start + direction + video + audio).direction == own)
+            #expect(try SDP.parse(start + direction + audio + video).direction == own)
+            #expect(try SDP.parse(start + session + video + audio + direction).direction == own)
+            #expect(try SDP.parse(start + session + audio + direction + video).direction == own)
+            #expect(try SDP.parse(start + video + audio + direction).direction == own)
+            // Nothing for the audio: `sendrecv`, whatever the video says.
+            #expect(try SDP.parse(start + video + audio).direction == "sendrecv")
+            #expect(try SDP.parse(start + audio + video).direction == "sendrecv")
+        }
+    }
+
     @Test func malformedInputFailsClosed() {
         #expect(throws: GalaxyError.self) { try SDP.parse(String(repeating: "a=x\r\n", count: 5000)) }
         #expect(throws: GalaxyError.self) { try SDP.parse("v=0\r\nm=audio abc RTP/SAVP 116\r\nc=IN IP4 192.0.2.1\r\n") }

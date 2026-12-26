@@ -13,6 +13,12 @@ import Testing
             + "a=\(direction)\r\na=ptime:20\r\n"
     }
 
+    /// The same offer with the direction before the first `m=`, as the default of every section, and none in the audio's.
+    func sessionOffer(direction: String) -> String {
+        offer().replacingOccurrences(of: "a=sendrecv\r\n", with: "")
+            .replacingOccurrences(of: "m=audio", with: "a=\(direction)\r\nm=audio")
+    }
+
     func invite(_ id: String = "a", from: String = "\"+39 333 000 0000\" <sip:00000000000000000000000000000000000000000000000001@samsungims.com>",
                 body: String? = nil) throws -> Data {
         try SIPMessage.encode("INVITE sip:gruu@samsungims.com SIP/2.0", headers: [
@@ -333,6 +339,41 @@ import Testing
         await waitFor { self.responses(server, "UPDATE").contains { $0.cseq?.number == 12 } }
         #expect(!call.onHold)
         #expect(recorder.steps == [.changed(onHold: false), .media(.replace(plan))])
+        await registrar.stop()
+    }
+
+    /// The direction may also be given once for the whole session, before the audio (RFC 8866 6.7).
+    @Test(arguments: ["UPDATE", "INVITE"], ["sendonly", "inactive"])
+    func sessionDirectionHoldsAndResumes(method: String, direction: String) async throws {
+        let (server, registrar, recorder) = try await setUp()
+        let (call, tag) = try await ringing(server, registrar)
+        let plan = try call.accept(localIP: "192.0.2.10", port: 50000)
+        server.inject(try request("ACK", cseq: 10, toTag: tag, branch: "ack"))
+        await waitFor { call.state == .active }
+        recorder.follow(call)
+
+        // Held, then resumed: what the network offers and what our side does.
+        for (cseq, offered, ours) in [(11, direction, direction == "sendonly" ? "recvonly" : "inactive"), (12, "sendrecv", "sendrecv")] {
+            recorder.steps = []
+            server.inject(try request(method, cseq: cseq, toTag: tag, branch: "b\(cseq)", body: sessionOffer(direction: offered)))
+            await waitFor { self.responses(server, method).contains { $0.cseq?.number == cseq } }
+            let answer = try #require(responses(server, method).last { $0.cseq?.number == cseq })
+            #expect(answer.status == 200 && answer.bodyText?.contains("a=\(ours)\r\n") == true)
+            var changed = plan
+            changed.direction = ours
+            #expect(call.onHold == (cseq == 11))
+            #expect(recorder.steps == [.changed(onHold: cseq == 11), .media(method == "UPDATE" ? .replace(changed) : .direction(ours))])
+        }
+        await registrar.stop()
+    }
+
+    @Test func callOfferedOnHoldForTheWholeSessionIsAnsweredOnHold() async throws {
+        let (server, registrar, _) = try await setUp()
+        let (call, _) = try await ringing(server, registrar, body: sessionOffer(direction: "sendonly"))
+        let plan = try call.accept(localIP: "192.0.2.10", port: 50000)
+        #expect(plan.direction == "recvonly" && !plan.sendsAudio && plan.receivesAudio && call.onHold)
+        await waitFor { self.responses(server, "INVITE").contains { $0.status == 200 } }
+        #expect(responses(server, "INVITE").last { $0.status == 200 }?.bodyText?.contains("a=recvonly\r\n") == true)
         await registrar.stop()
     }
 
