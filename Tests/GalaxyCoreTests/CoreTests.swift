@@ -104,6 +104,21 @@ private func profile(local: String, peers: [String], key: Data = Data(repeating:
         sealed[0] ^= 1
         #expect(throws: GalaxyError.self) { try SessionCrypto.gcmOpen(sealed, key: key, nonce: nonce) }
     }
+
+    @Test func hexStringKeepsLeadingZeros() throws {
+        let bytes = Data([0x00, 0x0F, 0x7F, 0x80, 0xAB, 0xFF])
+        #expect(bytes.hexString == "000f7f80abff")
+        #expect(bytes.dropFirst(2).hexString == "7f80abff")
+        #expect(Data().hexString == "")
+        #expect(try SignInCrypto.hexBytes(bytes.hexString) == [UInt8](bytes))
+    }
+
+    /// Our parser takes both cases, so only this notices if what the phone reads changes case.
+    @Test func nonceIsSentInUpperCase() throws {
+        let key = Data(repeating: 6, count: 32)
+        let hello = try FeatureProtocol.AcceptorHandshake(appKey: key, nonce: Data(repeating: 0xAB, count: 16)).hello()
+        #expect(try SessionCrypto.cbcDecrypt(hello.body, key: key) == Data(#"{"NE":"\#(String(repeating: "AB", count: 16))"}"#.utf8))
+    }
 }
 
 @Suite struct HandshakeTests {

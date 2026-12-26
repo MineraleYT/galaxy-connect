@@ -161,11 +161,6 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
         guard result == kIOReturnSuccess else { throw GalaxyError.rejected(String(localized: "Invio alle Buds non riuscito.")) }
     }
 
-    func disconnect() {
-        setAutoSwitch(nil)
-        fail(GalaxyError.rejected("Disconnesso."))
-    }
-
     private func fail(_ error: Error) {
         let q = querying; querying = nil; q?.resume(throwing: error)
         let o = opening; opening = nil; o?.resume(throwing: error)
@@ -203,7 +198,7 @@ final class BudsController: NSObject, IOBluetoothRFCOMMChannelDelegate {
         let data = Data(bytes: dataPointer, count: dataLength)
         MainActor.assumeIsolated {
             for packet in decoder.append(data) {
-                if let status = packet.multipoint, DebugLog.verbose {
+                if let status = packet.multipoint {
                     Log.link.info("Buds status: background \(status.background, privacy: .public) stream \(status.stream, privacy: .public)")
                 }
             }

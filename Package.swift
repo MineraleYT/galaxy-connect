@@ -67,6 +67,8 @@ targets.append(
     )
 )
 products.append(.executable(name: "GalaxyConnect", targets: ["GalaxyConnect"]))
+// The app's views, laid out without a window.
+targets.append(.testTarget(name: "GalaxyConnectTests", dependencies: ["GalaxyConnect", "GalaxyCore"], swiftSettings: [.swiftLanguageMode(.v5)]))
 // Camera extension (CoreMediaIO system extension) for Camera share.
 targets.append(.executableTarget(name: "GalaxyCamera", swiftSettings: [.swiftLanguageMode(.v5)]))
 products.append(.executable(name: "GalaxyCamera", targets: ["GalaxyCamera"]))

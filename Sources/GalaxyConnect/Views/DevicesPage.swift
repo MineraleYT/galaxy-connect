@@ -44,51 +44,44 @@ private struct DeviceHub: View {
     @State private var spots: [String: CGSize] = [:]
     /// A docked device dragged out of the bubble, waiting for confirmation.
     @State private var releasing: Device?
-    @State private var message: String?
-    /// Bumped with every new message, so a timer only clears the one it was started for.
-    @State private var messageVersion = 0
+    @State private var message = HubMessage()
     /// Bumped with every drop on the orb, so a late timer from an earlier try does nothing.
     @State private var attempt = 0
     @State private var flare = Date.distantPast
     /// When the bubble last opened or closed (the particles gather into it).
     @State private var bubbleChange = Date.distantPast
 
-    static let orbSize: CGFloat = 124
-    static let bubbleSize: CGFloat = orbSize * 2.8
-    static let dockDistance: CGFloat = orbSize / 2 + DockedLayer.size / 2 + 26
+    static let geometry = HubGeometry(orbSize: 124, deviceSize: 50, gap: 26)
     static let space = "hub"
 
     @AppStorage(Prefs.deviceName) private var customName = ""
     private var macName: String { customName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? MacName.system : customName }
     private var docked: [Device] { model.devices.filter { model.session(with: $0) != .none || $0.id == pendingID } }
     private var waiting: [Device] { model.devices.filter { model.session(with: $0) == .none && $0.id != pendingID } }
-    private var orbCenter: CGPoint { CGPoint(x: sky.midX, y: sky.midY) }
     private var bubbleOpen: Bool { drag != nil }
-
+    /// Where the dragged device is, as an offset from the orb's centre.
+    private var dragOffset: CGSize? { drag.map { HubGeometry.offset(of: $0.location, in: sky) } }
     /// Whether the dragged device is over the bubble: letting go there connects
     /// it (or keeps it docked); outside, a docked device is let go.
-    private var overBubble: Bool {
-        guard let drag else { return false }
-        return hypot(drag.location.x - orbCenter.x, drag.location.y - orbCenter.y) < Self.bubbleSize / 2
-    }
+    private var overBubble: Bool { dragOffset.map(Self.geometry.isOverBubble) ?? false }
 
     private var draggingWaiting: Bool { drag.map { id in waiting.contains { $0.id == id.id } } ?? false }
 
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                ParticleField(orbRadius: Self.orbSize / 2, gatherRadius: Self.bubbleSize / 2,
+                ParticleField(orbRadius: Self.geometry.orbSize / 2, gatherRadius: Self.geometry.bubbleSize / 2,
                               gathered: bubbleOpen, since: bubbleChange, flare: flare)
 
                 // Opens out of the orb as a device is picked up, like on the phone.
-                Bubble(size: Self.bubbleSize, lit: overBubble)
-                    .frame(width: Self.bubbleSize, height: Self.bubbleSize)
+                Bubble(size: Self.geometry.bubbleSize, lit: overBubble)
+                    .frame(width: Self.geometry.bubbleSize, height: Self.geometry.bubbleSize)
                     .opacity(bubbleOpen ? 1 : 0)
-                    .scaleEffect(bubbleOpen ? (overBubble && draggingWaiting ? 1.03 : 1) : Self.orbSize / Self.bubbleSize)
+                    .scaleEffect(bubbleOpen ? (overBubble && draggingWaiting ? 1.03 : 1) : Self.geometry.orbSize / Self.geometry.bubbleSize)
 
-                Orb(size: Self.orbSize, kind: .pc, glow: overBubble ? 1 : (bubbleOpen ? 0.8 : 0.55), flare: flare)
+                Orb(size: Self.geometry.orbSize, kind: .pc, glow: overBubble ? 1 : (bubbleOpen ? 0.8 : 0.55), flare: flare)
 
-                DockedLayer(devices: docked, spots: spots, landingID: pendingID, dragging: drag) { device in
+                DockedLayer(devices: docked, spots: spots, landingID: pendingID, heldID: drag?.id, heldOffset: dragOffset) { device in
                     model.presentedDeviceID = device.id
                 } moved: { device, location in
                     pickUp(device, at: location)
@@ -102,22 +95,17 @@ private struct DeviceHub: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.4), radius: 4)
-                    .offset(y: Self.orbSize / 2 + 22)
+                    .offset(y: Self.geometry.orbSize / 2 + 22)
                     .opacity(docked.isEmpty ? 1 : 0)
             }
             .frame(maxWidth: .infinity, minHeight: 360, maxHeight: .infinity)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { sky = $0 }
 
-            Text(hint)
-                .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.85))
-                .multilineTextAlignment(.center)
-                .contentTransition(.opacity)
-                .animation(.easeInOut(duration: 0.25), value: hint)
+            HubHint(text: hint)
                 .padding(.horizontal, 24)
                 .padding(.bottom, 14)
 
-            Tray(devices: waiting, dragging: drag?.id) { device in
+            Tray(devices: waiting, all: model.devices, dragging: drag?.id) { device in
                 model.presentedDeviceID = device.id
             } moved: { device, location in
                 pickUp(device, at: location)
@@ -162,7 +150,7 @@ private struct DeviceHub: View {
             Button("Annulla", role: .cancel) {}
             Button("Disconnetti", role: .destructive) {
                 model.disconnectAll(from: device)
-                show(String(localized: "\(device.name) scollegato"), for: 3)
+                message.show(String(localized: "\(device.name) scollegato"), for: 3)
             }
         } message: { _ in
             Text("Multi Control e le altre funzioni in uso con questo dispositivo non saranno più disponibili.")
@@ -174,7 +162,7 @@ private struct DeviceHub: View {
         if drag != nil {
             return overBubble ? String(localized: "Trascinalo fuori dal cerchio per scollegarlo.") : String(localized: "Rilascia per scollegarlo.")
         }
-        if let message { return message }
+        if let text = message.text { return text }
         return String(localized: "Trascina un dispositivo sul cerchio per connetterlo.")
     }
 
@@ -190,20 +178,19 @@ private struct DeviceHub: View {
     /// Dropped on the bubble, a device lands right where it was let go (already
     /// showing that it is connecting) and glides to its place by the orb.
     private func trayDropped(_ device: Device) {
-        guard let drag, drag.id == device.id else { return }
+        guard drag?.id == device.id, let landing = dragOffset else { return }
         let inside = overBubble
         guard inside, device.connected else {
-            withAnimation(.spring(duration: 0.35, bounce: 0.2)) { self.drag = nil }
-            if inside { show(String(localized: "\(device.name) non è raggiungibile."), for: 3) }
+            withAnimation(.spring(duration: 0.35, bounce: 0.2)) { drag = nil }
+            if inside { message.show(String(localized: "\(device.name) non è raggiungibile."), for: 3) }
             return
         }
-        let landing = offset(of: drag.location)
         spots[device.id] = landing
-        self.drag = nil
+        drag = nil
         connect(device)
         DispatchQueue.main.async {
             withAnimation(.spring(duration: 0.6, bounce: 0.22)) {
-                spots[device.id] = dock(freeAngle(near: angle(of: landing), excluding: device.id))
+                spots[device.id] = place(device.id, near: landing.angle)
             }
         }
     }
@@ -212,7 +199,7 @@ private struct DeviceHub: View {
     /// down and to the left of the orb (`placeNewcomers`), as a device connected from its panel.
     private func connectFromTray(_ device: Device) {
         guard device.connected else {
-            show(String(localized: "\(device.name) non è raggiungibile."), for: 3)
+            message.show(String(localized: "\(device.name) non è raggiungibile."), for: 3)
             return
         }
         connect(device)
@@ -221,33 +208,20 @@ private struct DeviceHub: View {
     /// Let go inside the bubble, a docked device moves to that side of the orb;
     /// outside, it springs back and asks before disconnecting.
     private func dockedDropped(_ device: Device) {
-        guard let drag, drag.id == device.id else { return }
+        guard drag?.id == device.id, let at = dragOffset else { return }
         let inside = overBubble
-        let at = offset(of: drag.location)
         withAnimation(.spring(duration: 0.45, bounce: 0.25)) {
-            if inside { spots[device.id] = dock(freeAngle(near: angle(of: at), excluding: device.id)) }
-            self.drag = nil
+            if inside { spots[device.id] = place(device.id, near: at.angle) }
+            drag = nil
         }
         if !inside { releasing = device }
     }
 
     // MARK: Docking places
 
-    private func offset(of point: CGPoint) -> CGSize { CGSize(width: point.x - orbCenter.x, height: point.y - orbCenter.y) }
-    private func angle(of offset: CGSize) -> Double { atan2(offset.height, offset.width) }
-    private func dock(_ angle: Double) -> CGSize { CGSize(width: cos(angle) * Self.dockDistance, height: sin(angle) * Self.dockDistance) }
-
-    /// The direction closest to `wanted` that keeps clear of the other docked devices.
-    private func freeAngle(near wanted: Double, excluding id: String) -> Double {
-        let others = docked.filter { $0.id != id }.compactMap { spots[$0.id] }.map(angle(of:))
-        let gap = 0.8   // ≈ 46°, enough for two devices side by side
-        func free(_ a: Double) -> Bool { others.allSatisfy { abs(remainder(a - $0, 2 * .pi)) >= gap } }
-        for step in 0..<13 {
-            for sign in [1.0, -1.0] where free(wanted + sign * Double(step) * 0.25) {
-                return wanted + sign * Double(step) * 0.25
-            }
-        }
-        return wanted
+    /// The place by the orb closest to `angle` that keeps clear of the other docked devices.
+    private func place(_ id: String, near angle: Double) -> CGSize {
+        Self.geometry.dock(near: angle, clearOf: docked.filter { $0.id != id }.compactMap { spots[$0.id] })
     }
 
     /// Devices docked from elsewhere (their panel, the menu) go down and to the
@@ -255,7 +229,7 @@ private struct DeviceHub: View {
     /// left are forgotten.
     private func placeNewcomers(_ ids: [String]) {
         for id in spots.keys where !ids.contains(id) { spots[id] = nil }
-        for id in ids where spots[id] == nil { spots[id] = dock(freeAngle(near: .pi * 0.75, excluding: id)) }
+        for id in ids where spots[id] == nil { spots[id] = place(id, near: .pi * 0.75) }
     }
 
     // MARK: Connecting
@@ -265,7 +239,7 @@ private struct DeviceHub: View {
         attempt += 1
         let thisAttempt = attempt
         pendingID = device.id
-        show(String(localized: "Mi collego a \(device.name)…"))
+        message.show(String(localized: "Mi collego a \(device.name)…"))
         model.connectMultiControl(on: device)
         // Never leave a device hanging by the orb if no answer comes. Only for this try:
         // dropping the same device again starts a new 30 s wait.
@@ -273,21 +247,8 @@ private struct DeviceHub: View {
             try? await Task.sleep(for: .seconds(30))
             if attempt == thisAttempt, pendingID == device.id, model.session(with: device) == .none {
                 withAnimation(.spring(duration: 0.45, bounce: 0.2)) { pendingID = nil }
-                show(nil)
+                message.show(nil)
             }
-        }
-    }
-
-    /// Shows a message under the orb, cleared after `seconds` unless another one replaced
-    /// it meanwhile (even with the same text, like a second "Multi Control attivato").
-    private func show(_ text: String?, for seconds: Double? = nil) {
-        messageVersion += 1
-        message = text
-        guard let seconds else { return }
-        let version = messageVersion
-        Task {
-            try? await Task.sleep(for: .seconds(seconds))
-            if messageVersion == version { message = nil }
         }
     }
 
@@ -298,7 +259,7 @@ private struct DeviceHub: View {
             guard model.multiControlDeviceID == id else { return }
             pendingID = nil
             flare = .now
-            show(String(localized: "Multi Control attivato"), for: 3.5)
+            message.show(String(localized: "Multi Control attivato"), for: 3.5)
             let thisAttempt = attempt
             Task {
                 try? await Task.sleep(for: .seconds(1.4))
@@ -312,10 +273,78 @@ private struct DeviceHub: View {
         case .failed(let reason):
             // Back to the tray.
             withAnimation(.spring(duration: 0.45, bounce: 0.2)) { pendingID = nil }
-            show(reason, for: 4)
+            message.show(reason, for: 4)
         default:
             break
         }
+    }
+}
+
+/// A hub's sizes, and where its docked devices go. Places are offsets from the orb's centre.
+struct HubGeometry {
+    let orbSize: CGFloat
+    let deviceSize: CGFloat
+    /// Between the orb's rim and a docked device's.
+    let gap: CGFloat
+    var bubbleSize: CGFloat { orbSize * 2.8 }
+
+    /// The orb is in the middle of the sky.
+    static func offset(of point: CGPoint, in sky: CGRect) -> CGSize { CGSize(width: point.x - sky.midX, height: point.y - sky.midY) }
+
+    func isOverBubble(_ offset: CGSize) -> Bool { hypot(offset.width, offset.height) < bubbleSize / 2 }
+
+    /// The place by the orb closest to the direction `wanted` that keeps clear of the `others`.
+    func dock(near wanted: Double, clearOf others: [CGSize]) -> CGSize {
+        let clearance = 0.8   // ≈ 46°, enough for two devices side by side
+        let tries = (0..<13).flatMap { [wanted + Double($0) * 0.25, wanted - Double($0) * 0.25] }
+        let angle = tries.first { angle in
+            others.allSatisfy { abs(remainder(angle - $0.angle, 2 * .pi)) >= clearance }
+        } ?? wanted
+        let distance = orbSize / 2 + deviceSize / 2 + gap
+        return CGSize(width: cos(angle) * distance, height: sin(angle) * distance)
+    }
+}
+
+extension CGSize {
+    /// The direction this offset points in.
+    var angle: Double { atan2(height, width) }
+}
+
+/// What a hub says under the orb instead of its hint.
+@MainActor @Observable final class HubMessage {
+    private(set) var text: String?
+    @ObservationIgnored private let clearing = LatestTask()
+
+    /// Clears the text after `seconds`, unless another message replaced it meanwhile
+    /// (even with the same text, like a second "Multi Control attivato").
+    func show(_ text: String?, for seconds: Double? = nil) {
+        self.text = text
+        clearing.cancel()
+        guard let seconds else { return }
+        clearing.run { isCurrent in
+            try? await Task.sleep(for: .seconds(seconds))
+            if isCurrent() { self.text = nil }
+        }
+    }
+}
+
+/// The line under the orb. A longer one grows upwards over the sky: the orb and the tray stay where they are.
+struct HubHint: View {
+    let text: String
+
+    var body: some View {
+        Text(verbatim: " ")
+            .accessibilityHidden(true)
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .bottom) {
+                Text(verbatim: text)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
+                    .animation(.easeInOut(duration: 0.25), value: text)
+            }
+            .font(.system(size: 13))
     }
 }
 
@@ -502,34 +531,38 @@ private struct DockedLayer: View {
     let spots: [String: CGSize]
     /// The device just dropped: it appears right where it was let go.
     let landingID: String?
-    let dragging: (id: String, location: CGPoint)?
+    /// The device being dragged, if any, and where it is.
+    let heldID: String?
+    let heldOffset: CGSize?
     let open: (Device) -> Void
     let moved: (Device, CGPoint) -> Void
     let ended: (Device) -> Void
     /// Asks before disconnecting, as dragging it out of the bubble does.
     let release: (Device) -> Void
 
-    static let size: CGFloat = 50
+    private static let geometry = DeviceHub.geometry
 
     var body: some View {
         ZStack {
             ForEach(devices) { device in
                 let spot = spots[device.id] ?? CGSize(width: -80, height: 80)
-                let held = dragging?.id == device.id
-                let offset = held ? dragging.map { CGSize(width: $0.location.x - center.x, height: $0.location.y - center.y) } ?? spot : spot
+                let held = heldID == device.id
+                let offset = held ? heldOffset ?? spot : spot
                 let session = model.session(with: device)
-                Tether(offset: offset, from: DeviceHub.orbSize / 2, to: Self.size / 2)
+                Tether(offset: offset, from: Self.geometry.orbSize / 2, to: Self.geometry.deviceSize / 2)
                     .stroke(.white.opacity(0.7), lineWidth: 1.2)
                     .opacity(session == .active && !held ? 1 : 0)
                     .allowsHitTesting(false)
                 // The empty place it was picked up from, as on the phone.
                 Circle()
                     .strokeBorder(.white.opacity(0.22), lineWidth: 1)
-                    .frame(width: Self.size, height: Self.size)
+                    .frame(width: Self.geometry.deviceSize, height: Self.geometry.deviceSize)
                     .offset(spot)
                     .opacity(held ? 1 : 0)
                     .allowsHitTesting(false)
-                DockedDevice(device: device, session: session == .none ? .connecting : session)
+                DockedDevice(device: device, connecting: session != .active, size: Self.geometry.deviceSize, glyphSize: 20)
+                    .animation(.easeInOut(duration: 0.35), value: session == .active)
+                    .accessibilityHint(Text("Apre il pannello del dispositivo"))
                     .offset(offset)
                     .dragOrTap(in: DeviceHub.space) {
                         open(device)
@@ -544,41 +577,34 @@ private struct DockedLayer: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onGeometryChange(for: CGPoint.self) { proxy in
-            let frame = proxy.frame(in: .named(DeviceHub.space))
-            return CGPoint(x: frame.midX, y: frame.midY)
-        } action: { center = $0 }
     }
-
-    /// This layer's centre (the orb's) in hub coordinates.
-    @State private var center: CGPoint = .zero
 }
 
-private struct DockedDevice: View {
+/// A device by the orb: an arc spins around it while it connects, then it is a small orb.
+struct DockedDevice: View {
     let device: Device
-    let session: AppModel.Session
-    private static let size = DockedLayer.size
+    let connecting: Bool
+    let size: CGFloat
+    let glyphSize: CGFloat
 
     var body: some View {
         ZStack {
-            if session == .active {
-                Orb(size: Self.size, kind: device.kind, glow: 0.4)
-                    .frame(width: Self.size, height: Self.size)
-                    .transition(.opacity)
+            if connecting {
+                Circle().fill(Color(white: 0.2)).frame(width: size, height: size)
+                DeviceGlyph(kind: device.kind, size: glyphSize).foregroundStyle(.white)
+                ConnectingArc().frame(width: size + 6, height: size + 6)
             } else {
-                Circle().fill(Color(white: 0.2)).frame(width: Self.size, height: Self.size)
-                DeviceGlyph(kind: device.kind, size: 20).foregroundStyle(.white)
-                ConnectingArc().frame(width: Self.size + 6, height: Self.size + 6)
+                Orb(size: size, kind: device.kind, glow: 0.4)
+                    .frame(width: size, height: size)
+                    .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.35), value: session)
-        .frame(width: Self.size + 10, height: Self.size + 10)
+        .frame(width: size + 10, height: size + 10)
         .contentShape(Circle())
         .help(device.name)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: device.name))
-        .accessibilityValue(session == .active ? Text("Connesso") : Text("Connessione in corso"))
-        .accessibilityHint(Text("Apre il pannello del dispositivo"))
+        .accessibilityValue(connecting ? Text("Connessione in corso") : Text("Connesso"))
     }
 }
 
@@ -806,6 +832,8 @@ struct WallpaperBackground: View {
 /// Devices not in use yet. Drag one onto the orb to connect, or click it for its panel.
 private struct Tray: View {
     let devices: [Device]
+    /// Those in use too: the tray has room for them, so it stays as tall when they leave it.
+    let all: [Device]
     let dragging: String?
     let tap: (Device) -> Void
     let moved: (Device, CGPoint) -> Void
@@ -814,20 +842,22 @@ private struct Tray: View {
     let connect: (Device) -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 22) {
-            ForEach(devices) { device in
-                TrayItem(device: device, lifted: dragging == device.id)
-                    .dragOrTap(in: DeviceHub.space) { tap(device) } moved: { moved(device, $0) } ended: { dropped(device) }
-                    .accessibilityAction(named: Text("Connetti")) { connect(device) }
-                    .transition(.scale(scale: 0.5).combined(with: .opacity))
+        Steady(devices, among: all.map { [$0] }) { devices in
+            HStack(alignment: .top, spacing: 22) {
+                ForEach(devices) { device in
+                    TrayItem(device: device, lifted: dragging == device.id)
+                        .dragOrTap(in: DeviceHub.space) { tap(device) } moved: { moved(device, $0) } ended: { dropped(device) }
+                        .accessibilityAction(named: Text("Connetti")) { connect(device) }
+                        .transition(.scale(scale: 0.5).combined(with: .opacity))
+                }
+                if devices.isEmpty {
+                    Text("Tutti i dispositivi sono collegati.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                Spacer(minLength: 0)
             }
-            if devices.isEmpty {
-                Text("Tutti i dispositivi sono collegati.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.5))
-                    .frame(maxWidth: .infinity, minHeight: 78)
-            }
-            Spacer(minLength: 0)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
@@ -857,12 +887,13 @@ private struct TrayItem: View {
             }
             .frame(width: 54, height: 54)
             VStack(spacing: 3) {
-                Text(device.name)
+                Text(verbatim: device.name)
                     .font(.system(size: 11.5))
                     .foregroundStyle(.white.opacity(0.9))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
-                status
+                // As tall with the battery, without it or out of reach.
+                status.frame(height: 14)
             }
             .frame(width: 96)
         }
@@ -909,13 +940,17 @@ private struct TrayItem: View {
 
 /// Everything this Mac can do with one device, shown after connecting (or when a
 /// device is clicked), like the panel One UI opens after a drop.
-private struct DeviceSheet: View {
+struct DeviceSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let deviceID: String
     /// Read when the panel appears and when the app comes back to the front
     /// (the user may have just installed OBS), not on every redraw.
     @State private var obsInstalled = false
+    /// There was no system camera since the panel opened: its row keeps the room of how to get one.
+    @State private var webcamMissing = false
+    /// How tall the features were: a connection that drops for a moment leaves the panel as it is.
+    @State private var rowsHeight: CGFloat?
 
     var body: some View {
         if let device = model.devices.first(where: { $0.id == deviceID }) {
@@ -923,17 +958,12 @@ private struct DeviceSheet: View {
                 header(device)
                 if device.connected {
                     SettingsGroup { rows(device) }
-                    if let note = note(device) {
-                        Text(note.text)
-                            .font(.rowDetail)
-                            .foregroundStyle(note.isError ? Theme.destructive : Theme.mutedForeground)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12)
-                    }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsHeight = $0 }
                 } else {
                     SettingsGroup {
                         SettingsRow("Non raggiungibile",
-                                    detail: "Accendi il Bluetooth sul dispositivo e tienilo vicino al Mac: si collega da solo.") { EmptyView() }
+                                    detail: "Accendi il suo Bluetooth e avvicinalo al Mac.") { EmptyView() }
+                            .frame(minHeight: rowsHeight)
                     }
                 }
                 Button { dismiss() } label: {
@@ -951,6 +981,7 @@ private struct DeviceSheet: View {
             .onAppear {
                 obsInstalled = VirtualCamera.obsInstalled
                 model.refreshWebcam()
+                webcamMissing = model.webcamAvailable == nil
                 retryBattery(device)
             }
             // OBS's camera appears after its virtual camera was started once;
@@ -976,7 +1007,7 @@ private struct DeviceSheet: View {
             }
             Text(device.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.foreground)
             HStack(spacing: 8) {
-                Text([device.model, status(device)].compactMap { $0 }.joined(separator: " · "))
+                FittedText(Text(verbatim: [device.model, status(device)].compactMap { $0 }.joined(separator: " · ")))
                     .font(.rowDetail).foregroundStyle(Theme.mutedForeground)
                 if let battery = device.battery {
                     BatteryLabel(percent: battery)
@@ -984,65 +1015,69 @@ private struct DeviceSheet: View {
                     AutoHotspotHintButton()
                 }
             }
+            // One line, whatever the status and with or without the battery.
+            .frame(height: 18)
         }
     }
 
+    /// Each feature says in its own row how it is doing and why it failed: a line under the list would move what is below.
     @ViewBuilder private func rows(_ device: Device) -> some View {
         let multiHere = model.multiControlDeviceID == device.id
-        // How to use it goes in the row itself while it is on, not in a note below.
-        let side = model.multiControlSide(of: device.id)
-        let multiDetail: LocalizedStringKey = switch multiHere ? model.multiControl : .off {
-        case .ready where DockSide.current == side:
-            "Il Dock è su questo lato: per passare al dispositivo continua a spingere il puntatore contro il bordo. Esc tre volte per tornare al Mac."
-        case .ready: side == .right
-            ? "Spingi il puntatore oltre il bordo destro dello schermo. Esc tre volte per tornare al Mac."
-            : "Spingi il puntatore oltre il bordo sinistro dello schermo. Esc tre volte per tornare al Mac."
-        case .controlling: if let shortcut = model.multiControlShortcut?.label {
-            "Stai controllando \(device.name). Esc tre volte o \(shortcut) per tornare al Mac."
-        } else {
-            "Stai controllando \(device.name). Esc tre volte per tornare al Mac."
-        }
-        default: "Condividi tastiera e mouse"
-        }
-        FeatureRow(symbol: "cursorarrow.motionlines", title: "Multi Control", detail: multiDetail,
+        let side = AnyView(sidePicker(device))
+        FeatureRow(symbol: "cursorarrow.motionlines", title: "Multi Control",
+                   face: .init(multiControlDetail(device, multiHere ? model.multiControl : .off), extra: side),
+                   among: multiControlDetails.map { .init($0, extra: side) } + [.unknown(extra: side)],
                    busy: multiHere && model.multiControl == .connecting,
-                   isOn: multiHere && (model.multiControl == .ready || model.multiControl == .controlling),
-                   extra: AnyView(sidePicker(device))) { on in
+                   isOn: multiHere && (model.multiControl == .ready || model.multiControl == .controlling)) { on in
             on ? model.connectMultiControl(on: device) : model.disconnectMultiControl()
         }
-        let storageHere = model.storageDeviceID == device.id
-        let mountedURL: URL? = if storageHere, case .mounted(let url) = model.storage { url } else { nil }
+        let storage = model.storageDeviceID == device.id ? model.storage : .idle
+        let mountedURL: URL? = if case .mounted(let url, _) = storage { url } else { nil }
+        let openButton = AnyView(Button("Apri") { if let mountedURL { NSWorkspace.shared.open(mountedURL) } }.buttonStyle(OutlineButtonStyle()))
+        let storageUse = Text("I suoi file nel Finder")
+        let storageDetail: Text = switch storage {
+        case .connecting(let step): Text(verbatim: step)
+        case .failed(let reason): .failure(reason)
+        case .mounted(_, busy: true): .failure(AppModel.storageBusyReason)
+        default: storageUse
+        }
         FeatureRow(symbol: "externaldrive.connected.to.line.below", title: "Condivisione archiviazione",
-                   detail: "Accedi ai file di \(device.name) dal Finder",
-                   busy: storageHere && { if case .connecting = model.storage { true } else { false } }(),
-                   isOn: mountedURL != nil,
-                   extra: mountedURL.map { url in AnyView(Button("Apri") { NSWorkspace.shared.open(url) }.buttonStyle(OutlineButtonStyle())) }) { on in
+                   face: .init(storageDetail, extra: mountedURL == nil ? nil : openButton),
+                   among: [.init(storageUse), .init(storageUse, extra: openButton), .unknown(), .unknown(extra: openButton)],
+                   busy: { if case .connecting = storage { true } else { false } }(),
+                   isOn: mountedURL != nil) { on in
             on ? model.connectStorage(on: device) : model.disconnectStorage()
         }
         if device.kind == .phone {
             // Only phones host Camera share; tablets are guests like the Mac.
-            let cameraHere = model.cameraShareDeviceID == device.id
-            let cameraOn = cameraHere && [.ready, .starting, .streaming].contains(model.cameraShare)
+            let camera = model.cameraShareDeviceID == device.id ? model.cameraShare : .off
+            let cameraOn = [.ready, .starting, .streaming].contains(camera)
             FeatureRow(symbol: "web.camera", title: "Condivisione fotocamera",
-                       detail: cameraOn && model.webcam != nil ? "Scegli \"\(model.webcam!.name)\" nelle app video"
-                                                               : "Usa la fotocamera di \(device.name) come webcam",
-                       busy: cameraHere && [.connecting, .starting].contains(model.cameraShare),
-                       isOn: cameraOn, extra: cameraExtra(cameraOn)) { on in
+                       face: .init(cameraDetail(camera), extra: cameraExtra(cameraOn)),
+                       among: cameraFaces(),
+                       busy: [.connecting, .starting].contains(camera),
+                       isOn: cameraOn) { on in
                 on ? model.startCameraShare(on: device) : model.stopCameraShare()
             }
             // Only the phone the Mac asked: another phone's switch stays off.
             let hotspotHere = model.hotspotDeviceID == device.id
-            FeatureRow(symbol: "personalhotspot", title: "Hotspot", detail: "Usa la connessione di \(device.name), senza password",
+            let hotspotUse = Text("La sua connessione, senza password")
+            let hotspotDetail: Text = switch hotspotHere ? model.hotspot : .idle {
+            case .joined(let ssid): Text("Collegato a \(ssid).")
+            case .failed(let reason): .failure(reason)
+            default: hotspotUse
+            }
+            FeatureRow(symbol: "personalhotspot", title: "Hotspot", face: .init(hotspotDetail), among: [.init(hotspotUse), .unknown()],
                        busy: hotspotHere && model.hotspot.isBusy,
                        isOn: hotspotHere && model.hotspot.isJoined,
                        enabled: hotspotHere || !model.hotspot.isBusy) { on in
                 on ? model.connectToHotspot(on: device) : model.disconnectHotspot()
             }
             let mediaOn = model.phoneMediaOn(device)
-            FeatureRow(symbol: "music.note", title: "Controllo multimediale",
-                       detail: mediaOn ? "Anche nella barra dei menu. Play, pausa e cambio brano usano Multi Control e accendono lo schermo del telefono."
-                                       : "Vedi cosa suona su \(device.name) e controllalo dal Mac",
-                       isOn: mediaOn) { on in
+            let mediaOnText = Text("Anche nella barra dei menu")
+            let mediaOffText = Text("Vedi e controlla cosa suona")
+            FeatureRow(symbol: "music.note", title: "Controllo multimediale", face: .init(mediaOn ? mediaOnText : mediaOffText),
+                       among: [.init(mediaOnText), .init(mediaOffText)], isOn: mediaOn) { on in
                 model.setPhoneMedia(on, for: device)
             }
             if mediaOn {
@@ -1051,26 +1086,66 @@ private struct DeviceSheet: View {
                     .padding(.vertical, 12)
             }
         }
-        FeatureRow(symbol: "arrow.up.forward.app", title: "Continua app",
-                   detail: "Apri sul Mac le pagine di Samsung Internet aperte su \(device.name)",
+        let continueUse = FeatureRow.Face(Text("Le sue pagine di Samsung Internet sul Mac"))
+        FeatureRow(symbol: "arrow.up.forward.app", title: "Continua app", face: continueUse, among: [continueUse],
                    isOn: model.continueAppsEnabled(for: device)) { on in
             model.setContinueApps(on, for: device)
         }
         if device.kind == .tablet {
             let starting = { if case .starting = model.secondScreen { true } else { false } }()
             let screenOn = model.secondScreen == .streaming
+            let cabled = Text("Usalo come schermo del Mac")
+            let uncabled = Text("Collegalo con un cavo USB")
+            let screenDetail: Text = switch model.secondScreen {
+            case .starting(let step): Text(verbatim: step)
+            case .failed(let reason): .failure(reason)
+            default: model.usbCableAttached || screenOn ? cabled : uncabled
+            }
             // Second screen runs over the cable (Samsung's USB channel, adb as a
             // fallback): offered once a cable is really plugged in.
-            FeatureRow(symbol: "display.2", title: "Secondo schermo",
-                       detail: model.usbCableAttached || screenOn
-                           ? "Usa \(device.name) come schermo del Mac, con un cavo USB"
-                           : "Collega \(device.name) al Mac con un cavo USB per usarlo come schermo",
+            FeatureRow(symbol: "display.2", title: "Secondo schermo", face: .init(screenDetail),
+                       among: [.init(cabled), .init(uncabled), .unknown()],
                        busy: starting,
                        isOn: screenOn,
                        enabled: screenOn || starting || model.usbCableAttached) { on in
                 on ? model.requestSecondScreen() : model.stopSecondScreen()
             }
         }
+    }
+
+    // MARK: Multi Control
+
+    private static let multiControlUse = Text("Con mouse e tastiera del Mac")
+
+    /// How to use it goes in the row itself while it is on.
+    private func multiControlDetail(_ device: Device, _ state: MultiControlController.State) -> Text {
+        switch state {
+        case .ready: pushDetail(device)
+        case .controlling: controllingDetail
+        case .failed(let reason): .failure(reason)
+        case .off, .connecting: Self.multiControlUse
+        }
+    }
+
+    private var multiControlDetails: [Text] {
+        [Self.multiControlUse, controllingDetail] + MultiControlSide.allCases.flatMap { [Self.push($0, dock: false), Self.push($0, dock: true)] }
+    }
+
+    private func pushDetail(_ device: Device) -> Text {
+        let side = model.multiControlSide(of: device.id)
+        return Self.push(side, dock: DockSide.current == side)
+    }
+
+    private static func push(_ side: MultiControlSide, dock: Bool) -> Text {
+        if dock { return Text("Insisti sul Dock · Esc ×3 per uscire") }
+        return side == .right
+            ? Text("Vai a destra · Esc ×3 per uscire")
+            : Text("Vai a sinistra · Esc ×3 per uscire")
+    }
+
+    private var controllingDetail: Text {
+        if let shortcut = model.multiControlShortcut?.label { return Text("Esc ×3 o \(shortcut) per uscire") }
+        return Text("Esc ×3 per uscire")
     }
 
     /// Which side of the Mac the device is on, in Multi Control's own row. Arrows, to leave the text its room.
@@ -1086,22 +1161,74 @@ private struct DeviceSheet: View {
         .help("Da che parte tieni \(device.name)")
     }
 
+    // MARK: Camera
+
     /// Anteprima while on; otherwise how to get a system camera if there is none.
     private func cameraExtra(_ on: Bool) -> AnyView? {
         if on { return AnyView(Button("Anteprima") { model.showCameraPreview() }.buttonStyle(OutlineButtonStyle())) }
         if model.webcamAvailable != nil { return nil }
         if VirtualCamera.isBundled {
+            // Already asked for: macOS is installing it or waiting for the user.
+            if [.installing, .needsApproval].contains(model.cameraInstall) { return nil }
             return AnyView(Button("Installa webcam") { model.installVirtualCamera() }.buttonStyle(OutlineButtonStyle()))
         }
-        if obsInstalled {
-            return AnyView(Button("Apri OBS") {
-                if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.obsproject.obs-studio") {
-                    NSWorkspace.shared.openApplication(at: url, configuration: .init())
-                }
-            }.buttonStyle(OutlineButtonStyle()))
+        return obsButton(installed: obsInstalled)
+    }
+
+    private func obsButton(installed: Bool) -> AnyView {
+        AnyView(Button(installed ? "Apri OBS" : "Scarica OBS") {
+            if !installed {
+                NSWorkspace.shared.open(URL(string: "https://obsproject.com/download")!)
+            } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.obsproject.obs-studio") {
+                NSWorkspace.shared.openApplication(at: url, configuration: .init())
+            }
+        }.buttonStyle(OutlineButtonStyle()))
+    }
+
+    private static let cameraConnecting = Text("Consentilo sul telefono, se lo chiede.")
+    private static let cameraStarting = Text("Avvio della fotocamera…")
+    private static let webcamInstalling = Text("Installazione della webcam…")
+    private static let webcamApproval = Text("Consentila in Elementi login ed estensioni.")
+    private static let webcamInstalled = Text("Webcam installata: attivala qui.")
+    private static let cameraUse = Text("Usala come webcam")
+    private static func pick(_ webcam: VirtualCamera.Target) -> Text { Text("Scegli \"\(webcam.name)\"") }
+    private static func obsHint(installed: Bool) -> Text {
+        installed ? Text("In OBS avvia una volta la fotocamera virtuale.")
+                  : Text("Per la webcam serve OBS, gratuito.")
+    }
+
+    /// The camera's own state first, then what the webcam still needs.
+    private func cameraDetail(_ state: CameraShareController.State) -> Text {
+        switch state {
+        case .connecting: return Self.cameraConnecting
+        case .starting: return Self.cameraStarting
+        case .failed(let reason): return .failure(reason)
+        default: break
         }
-        return AnyView(Button("Scarica OBS") { NSWorkspace.shared.open(URL(string: "https://obsproject.com/download")!) }
-            .buttonStyle(OutlineButtonStyle()))
+        if state != .off, let webcam = model.webcam { return Self.pick(webcam) }
+        switch model.cameraInstall {
+        case .installing: return Self.webcamInstalling
+        case .needsApproval: return Self.webcamApproval
+        case .failed(let reason): return .failure(reason)
+        case .installed where state == .off: return Self.webcamInstalled
+        case .unknown where state == .off && model.webcamAvailable == nil && !VirtualCamera.isBundled: return Self.obsHint(installed: obsInstalled)
+        default: return Self.cameraUse
+        }
+    }
+
+    private func cameraFaces() -> [FeatureRow.Face] {
+        let use = Self.cameraUse, preview = cameraExtra(true)
+        var faces: [FeatureRow.Face] = [.init(use), .init(use, extra: preview), .init(Self.cameraStarting, extra: preview),
+                                        .init(Self.pick(.obs), extra: preview), .init(Self.cameraConnecting), .unknown()]
+        guard webcamMissing else { return faces }
+        if VirtualCamera.isBundled {
+            faces += [.init(use, extra: cameraExtra(false)), .init(Self.webcamInstalling), .init(Self.webcamApproval), .init(Self.webcamInstalled)]
+        } else {
+            faces += [false, true].flatMap { installed in
+                [Self.obsHint(installed: installed), Self.cameraConnecting].map { .init($0, extra: obsButton(installed: installed)) }
+            }
+        }
+        return faces
     }
 
     private func status(_ device: Device) -> String {
@@ -1111,58 +1238,6 @@ private struct DeviceSheet: View {
         case .waiting(let reason): reason
         case .off: String(localized: "Non connesso")
         }
-    }
-
-    /// The latest message from whatever is running with this device.
-    private func note(_ device: Device) -> (text: String, isError: Bool)? {
-        if model.multiControlDeviceID == device.id {
-            switch model.multiControl {
-            case .failed(let reason): return (reason, true)
-            default: break
-            }
-        }
-        if model.storageDeviceID == device.id {
-            switch model.storage {
-            case .connecting(let text): return (text, false)
-            case .failed(let reason): return (reason, true)
-            default: break
-            }
-        }
-        switch model.cameraInstall {
-        case .installing: return (String(localized: "Installazione della webcam…"), false)
-        case .needsApproval: return (String(localized: "Consenti l'estensione in Impostazioni di Sistema > Generali > Elementi login ed estensioni."), false)
-        case .installed: if device.kind == .phone && model.cameraShare == .off { return (String(localized: "Webcam installata: attiva Condivisione fotocamera."), false) }
-        case .failed(let reason): if device.kind == .phone { return (reason, true) }
-        case .unknown:
-            if device.kind == .phone, model.webcamAvailable == nil, !VirtualCamera.isBundled, model.cameraShare == .off {
-                return (obsInstalled
-                    ? String(localized: "Per usarla come webcam: in OBS premi una volta \"Avvia fotocamera virtuale\", poi chiudi OBS.")
-                    : String(localized: "Per usarla come webcam installa OBS (gratuito) e avvia una volta la sua fotocamera virtuale."), false)
-            }
-        }
-        if model.cameraShareDeviceID == device.id {
-            switch model.cameraShare {
-            case .connecting: return (String(localized: "Collegamento alla fotocamera… Se il telefono chiede il permesso, consentilo."), false)
-            case .starting: return (String(localized: "Avvio della fotocamera del telefono…"), false)
-            case .failed(let reason): return (reason, true)
-            default: break
-            }
-        }
-        if model.hotspotDeviceID == device.id {
-            switch model.hotspot {
-            case .joined(let ssid): return (String(localized: "Collegato a \(ssid)."), false)
-            case .failed(let reason): return (reason, true)
-            default: break
-            }
-        }
-        if device.kind == .tablet {
-            switch model.secondScreen {
-            case .starting(let text): return (text, false)
-            case .failed(let reason): return (reason, true)
-            default: break
-            }
-        }
-        return nil
     }
 }
 
@@ -1213,44 +1288,51 @@ private struct MiniOrb: View {
 }
 
 /// Icon, title, subtitle and a switch, separated from the switch by a hairline like One UI.
-private struct FeatureRow: View {
+struct FeatureRow: View {
+    /// What changes with the feature's state: the text and the button beside it.
+    struct Face {
+        let detail: Text
+        var extra: AnyView?
+
+        init(_ detail: Text, extra: AnyView? = nil) {
+            self.detail = detail
+            self.extra = extra
+        }
+
+        /// Room for a message from the phone, or for an error.
+        static func unknown(extra: AnyView? = nil) -> Face { Face(Text(verbatim: blankLines(2)), extra: extra) }
+    }
+
     let symbol: String
     let title: LocalizedStringKey
-    let detail: LocalizedStringKey
+    let face: Face
+    /// Everything `face` can be: the row is as tall as the tallest.
+    let among: [Face]
     var busy = false
     let isOn: Bool
-    var extra: AnyView? = nil
     var enabled = true
     let set: (Bool) -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 15))
-                .foregroundStyle(Theme.mutedForeground)
-                .frame(width: 22)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.rowTitle).foregroundStyle(Theme.foreground)
-                Text(detail).font(.rowDetail).foregroundStyle(Theme.mutedForeground)
-                    .fixedSize(horizontal: false, vertical: true)
+        Steady(face, among: among) { face in
+            HStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15))
+                    .foregroundStyle(Theme.mutedForeground)
+                    .frame(width: 22)
+                RowText(title: Text(title), spacing: 2) { FittedText(face.detail) }
+                if let extra = face.extra { extra }
+                Rectangle().fill(Theme.border).frame(width: 1, height: 26)
+                // The spinner takes the switch's place, as wide: the text keeps its lines.
+                RowSwitch(title, isOn: Binding(get: { isOn }, set: set))
+                    .disabled(!enabled || busy)
+                    .opacity(busy ? 0 : 1)
+                    .accessibilityHidden(busy)
+                    .overlay { if busy { ProgressView().controlSize(.small) } }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let extra { extra }
-            Rectangle().fill(Theme.border).frame(width: 1, height: 26)
-            if busy {
-                ProgressView().controlSize(.small).frame(width: 40)
-            } else {
-                Toggle(title, isOn: Binding(get: { isOn }, set: set))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(Theme.primary)
-                    .disabled(!enabled)
-            }
+            .opacity(enabled ? 1 : 0.55)
+            .settingsRow()
         }
-        .opacity(enabled ? 1 : 0.55)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
     }
 }
 

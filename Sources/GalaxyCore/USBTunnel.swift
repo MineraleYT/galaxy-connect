@@ -53,13 +53,7 @@ public enum USBTunnel {
         }
 
         public var encoded: Data {
-            var data = Data(capacity: USBTunnel.headerSize + body.count)
-            data.appendLE(USBTunnel.magic)
-            data.appendLE(type)
-            data.appendLE(UInt32(USBTunnel.headerSize + body.count))
-            data.appendLE(kind)
-            data.appendLE(sequence)
-            return data + body
+            le32(USBTunnel.magic, type, UInt32(USBTunnel.headerSize + body.count), kind, sequence) + body
         }
 
         /// The status that starts a response's body.
@@ -86,7 +80,7 @@ public enum USBTunnel {
                     // Stray bytes: skip to the next header instead of dropping the session.
                     let next = buffer.dropFirst().range(of: Self.magicBytes)?.lowerBound
                     let count = next.map { $0 - buffer.startIndex } ?? max(1, buffer.count - 3)
-                    let head = buffer.prefix(min(count, 32)).map { String(format: "%02x", $0) }.joined()
+                    let head = buffer.prefix(min(count, 32)).hexString
                     lastSkip = "\(count) byte(s) \(head) after \(previous)"
                     skippedBytes += count
                     buffer = Data(buffer.dropFirst(count))
@@ -179,8 +173,10 @@ public struct USBTunnelSession: Sendable {
     public private(set) var ports: [Port]
     /// Unacknowledged bytes allowed in flight before TCP data waits.
     public var window = 256 * 1024
-    /// Above this many unacknowledged bytes, video datagrams are dropped.
-    public var datagramWindow = 1024 * 1024
+    /// Above this many unacknowledged bytes, video datagrams are dropped, which breaks the picture
+    /// until the next key frame. A last resort: the sender already waits when `inFlight` grows, but
+    /// a full-screen change can be over 1 MB per frame, with a few frames in the encoder.
+    public var datagramWindow = 16 * 1024 * 1024
     public private(set) var deviceVersion: String?
     public private(set) var isReady = false
     public private(set) var droppedDatagrams = 0
@@ -192,14 +188,14 @@ public struct USBTunnelSession: Sendable {
     private var pending: [UInt32: Pending] = [:]
     private var uuid = Data(count: 64)
     private var handles: [UInt32: Port] = [:]
-    private var portsToOpen = 0
     private var nextHandle: UInt32 = 0x100
     /// Handles the tablet has confirmed.
     private var confirmed: Set<UInt32> = []
     private var streams: [StreamID: Stream] = [:]
     /// Streams with queued data, in the order they asked to send.
     private var waiting: [StreamID] = []
-    private var inFlight = 0
+    /// Bytes sent and not acknowledged yet.
+    public private(set) var inFlight = 0
     private var unansweredKeepAlives = 0
     private var ended = false
     private var attached = false
@@ -235,12 +231,7 @@ public struct USBTunnelSession: Sendable {
     /// Closes every port; the daemon keeps running for the next session.
     public mutating func stop() -> [Output] {
         guard !ended else { return [] }
-        var outputs: [Output] = []
-        for handle in handles.keys.sorted() {
-            var body = uuid
-            body.appendLE(handle)
-            outputs.append(request(.closePort, body: body, as: .closePort))
-        }
+        let outputs = handles.keys.sorted().map { request(.closePort, body: uuid + le32($0), as: .closePort) }
         ended = true
         streams.removeAll()
         waiting.removeAll()
@@ -254,24 +245,15 @@ public struct USBTunnelSession: Sendable {
         let id = allocateStream()
         guard isReady, let handle = confirmedHandle(for: Port(.toDevice, .tcp, port)) else { return (id, [.streamFailed(id)]) }
         streams[id] = Stream(handle: handle, port: port, remote: 0)
-        var body = Data()
-        body.appendLE(handle)
-        body += Self.address
-        body.appendLE(id)
-        return (id, [request(.openStream, body: body, as: .openStream(id))])
+        return (id, [request(.openStream, body: le32(handle) + Self.address + le32(id), as: .openStream(id))])
     }
 
     /// Answers an `.incomingStream` once the local side is connected (or not).
     public mutating func acceptIncoming(_ id: StreamID, connected: Bool) -> [Output] {
         guard let stream = streams[id], let sequence = incoming.removeValue(forKey: id) else { return [] }
-        var body = Data()
-        body.appendLE(UInt32(connected ? 0 : 4))
-        body.appendLE(UInt32(connected ? 0 : 111))   // ECONNREFUSED
-        body.appendLE(stream.handle)
-        body += Self.address
-        body.appendLE(id)
         if !connected { streams[id] = nil }
-        return [response(.openStream, sequence: sequence, body: body)]
+        let status: Data = connected ? le32(0, 0) : le32(4, 111)   // ECONNREFUSED
+        return [response(.openStream, sequence: sequence, body: status + le32(stream.handle) + Self.address + le32(id))]
     }
 
     private var incoming: [StreamID: UInt32] = [:]
@@ -294,11 +276,7 @@ public struct USBTunnelSession: Sendable {
         waiting.removeAll { $0 == id }
         incoming[id] = nil
         guard stream.remote != 0 else { return [] }
-        var body = Data()
-        body.appendLE(stream.handle)
-        body += Self.address
-        body.appendLE(stream.remote)
-        return [request(.closeStream, body: body, as: .closeStream)]
+        return [request(.closeStream, body: le32(stream.handle) + Self.address + le32(stream.remote), as: .closeStream)]
     }
 
     /// Sends a datagram to a `.toDevice` UDP port. Dropped (like any UDP)
@@ -360,8 +338,7 @@ public struct USBTunnelSession: Sendable {
                 return end("the tablet could not open port \(port) (status \(message.status))")
             }
             confirmed.insert(handle)
-            portsToOpen -= 1
-            guard portsToOpen == 0, !isReady else { return [] }
+            guard confirmed.count == handles.count else { return [] }
             isReady = true
             return [.ready]
         case .keepAlive:
@@ -398,11 +375,7 @@ public struct USBTunnelSession: Sendable {
             return [.incomingStream(id, port: port.port)]
         case .data:
             // proto, handle, family, sender id, receiver id, port, port, header size, length
-            var ack = Data()
-            ack.appendLE(UInt32(0))
-            ack.appendLE(UInt32(USBTunnel.headerSize + body.count))
-            ack.appendLE(UInt32(0))
-            var outputs: [Output] = [response(.data, sequence: message.sequence, body: ack)]
+            var outputs = [response(.data, sequence: message.sequence, body: le32(0, UInt32(USBTunnel.headerSize + body.count), 0))]
             guard let proto = body.u32(at: 0), let receiver = body.u32(at: 16),
                   let headerSize = body.u32(at: 28), let length = body.u32(at: 32),
                   Int(headerSize) >= USBTunnel.headerSize + 36,
@@ -429,11 +402,7 @@ public struct USBTunnelSession: Sendable {
 
     // MARK: Helpers
 
-    private static let failure: Data = {
-        var data = Data()
-        data.appendLE(UInt32(1))
-        return data
-    }()
+    private static let failure = le32(1)
 
     private static let address: Data = {
         var data = Data(USBTunnel.loopback.utf8)
@@ -446,7 +415,6 @@ public struct USBTunnelSession: Sendable {
             isReady = true
             return [.ready]
         }
-        portsToOpen = ports.count
         return ports.map { openPortRequest($0) }
     }
 
@@ -456,11 +424,8 @@ public struct USBTunnelSession: Sendable {
         guard !ended else { return [.portFailed(port)] }
         if handleID(for: port) != nil { return isReady ? [.portOpened(port)] : [] }
         ports.append(port)
-        if !isReady {
-            // Not attached yet: opened with the others. Attaching: join them now.
-            guard !handles.isEmpty else { return [] }
-            portsToOpen += 1
-        }
+        // Not attached yet: opened with the others. Attaching: join them now.
+        guard isReady || !handles.isEmpty else { return [] }
         return [openPortRequest(port)]
     }
 
@@ -468,19 +433,10 @@ public struct USBTunnelSession: Sendable {
         let handle = nextHandle
         nextHandle += 1
         handles[handle] = port
-        var body = Data()
-        body.appendLE(handle)
-        body += uuid
         // CONN_CONNECTION_PARAM: type 1, revision 1, size 28, operation, family, protocol, port, dynamic, client port
-        body += Data([1, 1])
-        body.appendLE(UInt16(28))
-        body.appendLE(port.direction.rawValue)
-        body.appendLE(USBTunnel.familyIPv4)
-        body.appendLE(port.transport.rawValue)
-        body.appendLE(UInt32(port.port))
-        body.appendLE(UInt32(0))
-        body.appendLE(UInt32(0))
-        return request(.openPort, body: body, as: .openPort(handle))
+        let parameters = Data([1, 1]) + le16(28)
+            + le32(port.direction.rawValue, USBTunnel.familyIPv4, port.transport.rawValue, UInt32(port.port), 0, 0)
+        return request(.openPort, body: le32(handle) + uuid + parameters, as: .openPort(handle))
     }
 
     private func handleID(for port: Port) -> UInt32? {
@@ -520,17 +476,8 @@ public struct USBTunnelSession: Sendable {
 
     private mutating func dataMessage(_ transport: USBTunnel.Transport, handle: UInt32, sender: UInt32, receiver: UInt32,
                                       port: UInt16, payload: Data) -> Output {
-        var body = Data(capacity: USBTunnel.dataHeaderSize - USBTunnel.headerSize + payload.count)
-        body.appendLE(transport.rawValue)
-        body.appendLE(handle)
-        body.appendLE(USBTunnel.familyIPv4)
-        body.appendLE(sender)
-        body.appendLE(receiver)
-        body.appendLE(UInt32(port))
-        body.appendLE(UInt32(port))
-        body.appendLE(UInt32(USBTunnel.dataHeaderSize))
-        body.appendLE(UInt32(payload.count))
-        body += payload
+        let body = le32(transport.rawValue, handle, USBTunnel.familyIPv4, sender, receiver, UInt32(port), UInt32(port),
+                         UInt32(USBTunnel.dataHeaderSize), UInt32(payload.count)) + payload
         let size = USBTunnel.headerSize + body.count
         inFlight += size
         return request(.data, body: body, as: .data(bytes: size))
@@ -562,11 +509,12 @@ public struct USBTunnelSession: Sendable {
     }
 }
 
-extension Data {
-    mutating func appendLE<T: FixedWidthInteger>(_ value: T) {
-        Swift.withUnsafeBytes(of: value.littleEndian) { append(contentsOf: $0) }
-    }
+/// The values one after the other, little-endian: the byte order every Mac already keeps them in.
+/// Not converted, because `le32` runs for each video datagram.
+func le16(_ values: UInt16...) -> Data { values.withUnsafeBytes { Data($0) } }
+func le32(_ values: UInt32...) -> Data { values.withUnsafeBytes { Data($0) } }
 
+extension Data {
     func u32(at offset: Int) -> UInt32? {
         guard offset >= 0, offset + 4 <= count else { return nil }
         let base = startIndex + offset

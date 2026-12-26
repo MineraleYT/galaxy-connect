@@ -481,6 +481,17 @@ adb only as a fallback) and starts Second screen like the
 Mac's own switch. Features 7/8 are not declared: the switch changes the device's
 activation on Samsung's server, and this Mac enrolls only while calls are on.
 
+### Camera share and Buds fields the app does not read
+
+- Camera share, streaming commands (type 10): TYPE 1 also names the video in
+  `CONFIGURE_OPTION`, `VC` codec (`H264`) and `VR` resolution (`Q1920p`). The app
+  takes both from the stream's SDP and SPS. TYPE 5 answers a server info request
+  (which the app never sends) with the RTSP `PORT`.
+- Camera share, SDP: the video track is `a=control:trackID=1`, which SETUP hardcodes.
+- Buds: `0x43` with payload `04 03 04 00 00 0C <1 playing, 2 not>` tells them the
+  Mac's playback state. TLV tag `0x0117` in their `0x44`/`0x45` packets: first byte
+  not 0 when they support multipoint.
+
 ### Samsung TVs
 
 **Multi Control (untested).** According to Samsung's support pages, Multi Control
@@ -570,6 +581,9 @@ it). Keep the interface claimed for the whole session.
 - Only an explicit close of the interface counts towards the daemon's 11
   EINTRs (killing the app does not). After a restart Android's Second screen
   start re-binds the gadget, so a fresh session worked without a USB reset.
+- `adb reverse` forwards from a session over the adb fallback stay on the
+  tablet after it ends, and the channel then fails with "could not open port
+  7236 (status 12)". `SecondScreenController` removes them and tries again.
 
 **Implementation.** `GalaxyCore/USBTunnel.swift` (framing and session, no
 I/O, tested) and `Platform/USBTunnelLink.swift` (IOUSBHost pipes, local
@@ -597,22 +611,75 @@ UDP 19000/19001 (RTP/RTCP), 50001/50002 (hardware cursor).
   H.265; we only turn low latency on when it is offered.
 - **No audio** (`wfd_audio_codecs: none`) and the PTS−PCR gap (40 vs 0 ms,
   `experimental.secondScreen.ptsDelayMs`) made no measurable difference.
-- **120 Hz is not reachable.** The sink's video format table stops at
-  60 fps and `mVideoFPS` comes from it (width/height can be overridden, fps
-  cannot). At 120 fps (`experimental.secondScreen.fps`) the Mac sent ~75–84
-  fps, frames queued in the sink and latency grew to ~300 ms (2560x1600;
-  1920x1200 also stayed at ~75 fps sent). The renderer shows frames on arrival only while the
-  tablet's screen is being touched (non-AVSync), otherwise at their PTS.
-- **The sink's PTS schedule held frames ~57 ms.** It shows each frame at
-  PTS + (arrival − PTS of the first frame). SurfaceFlinger's
+- **120 Hz works; the 60 is only a label.** The sink's video format tables
+  stop at 60 fps and `mVideoFPS` comes from them, but it only ends up as
+  MediaCodec's `frame-rate` hint. `DirectRenderer` has no rate limit.
+  What failed at 120 fps before was the Mac: H.264 with low-latency rate
+  control encodes one frame at a time (~9 ms at 2560x1600, so ~108 fps at
+  most), then `VTCompressionSessionEncodeFrame` blocks and frames pile up
+  (delays of 0.4-1.8 s).
+- **HEVC for 120 Hz.** The sink lists H.265 in `wfd2_video_formats` (codec 02)
+  and takes it. HEVC without low-latency rate control and with
+  speed-over-quality keeps 120.0 fps, 7.8 ms median per frame at 2560x1600 and
+  10 ms at 2960x1848 (M4 Pro). At 60 Hz, or when the sink does not list H.265,
+  the stream stays H.264. `DataRateLimits` made frame sizes worse, not better;
+  VBV limits slowed the encoder to 2-4 fps.
+- **Bitrate and 10 bits.** That fast HEVC mode needs far more bits: at 22 Mbps
+  the menu bar (a dark gradient) flickered while other things moved, PSNR 39 dB
+  against 50 for the old H.264 at 60 Hz. 60 Mbps gives 49 dB, and Main10, from the
+  same 8-bit capture, 52; nothing flickers on a still screen. The sink takes Main10
+  although it only lists Main, and a Tab S9 keeps 10 bits up to its display
+  controller. At 80 Mbps it no longer decodes 2960x1848 in time (103-108 fps).
+- **HEVC access units.** The sink's parser releases a frame only when it sees
+  the next one start, so the access unit delimiter goes at the end of each
+  frame, not at the start: otherwise every frame waits for the next.
+- **Any size.** `wfd_sec_sink_resolution: WxH` in M4 replaces the size from
+  the format tables. The S9 Ultra's 2960x1848 plays at 120 Hz on a Tab S9
+  (scaled to its panel), with touches in the right place; not tried on an Ultra.
+- **Refresh rate by model.** The tablet does not report its panel's refresh rate
+  (`wfd_sec_framerate: none`), so it comes from the model number
+  (`SecondScreen.refreshRate`). `experimental.secondScreen.fps` overrides it.
+- **Measuring.** The test content must really change at 120 Hz: a layer moved
+  from a display link on the main thread was composed only every second
+  refresh, and looked like a capture limit. A Core Animation animation with
+  `preferredFrameRateRange` 120 gave 240 changed frames in 2 s.
+- **The sink's clock, and how we set it.** It hands each frame to
+  SurfaceFlinger at once, with the time to show it: PTS + (arrival − PTS of a
+  reference frame). The reference is the first frame, a big key frame that
+  arrives late by a random amount (frames were held ~57 ms, or not at all).
+  But `WifiDisplaySink::onMediaReceiverNotify` takes a new reference when PTS
+  goes backwards to less than 100 ms after the stream's first PTS ("Reset
+  mTimeOffsetValid because of reversed PTS"). `SinkPacing` does that on
+  purpose after 2 s, then every minute against clock drift (after 10 s
+  already while the screen is still), and schedules each frame a constant time
+  after its capture. The reference must be a small frame with nothing ahead of it
+  in the cable: with a big one, sessions held frames for 14 ms or 22, and showed
+  90 fps or 118. Showing frames as soon as they are decoded (PTS always late, what
+  we did before) gives 99-116 fps, because two frames land in one refresh and the
+  next stays empty.
+- **Result** (Tab S9, 2560x1600, USB channel): 119.6-119.8 fps in light use,
+  119.9-120.0 with full-screen scrolling text. What is still missed in light use are
+  refreshes macOS did not deliver a frame for. A change of the whole screen at
+  once still costs a few refreshes (see Big frames).
+- **Measuring it.** SurfaceFlinger's
   `dumpsys SurfaceFlinger --latency '<hash> SurfaceView[…SecondScreenPlayer]@0(BLAST)#<id>'`
   (the hash prefix is required) gives desired present, actual present and
-  buffer-ready times per frame: ready → on glass was 63 ms. Letting PTS fall
-  behind real time (5% until 500 ms behind, then steady;
-  `experimental.secondScreen.ptsLagMs`) makes every frame late for that
-  schedule, so the sink shows it as soon as it is decoded: 24–28 ms (about
-  1.5 refreshes, SurfaceFlinger's own pipeline). A small lag meant to keep a
-  few ms of slack is unreliable: the natural hold differs between sessions.
+  buffer-ready times per frame.
+- **The margin** (`experimental.secondScreen.leadMs`, 28): from a frame's
+  arrival to the refresh that shows it. With 20 ms scrolling varied between 107 and
+  118 fps from one session to the next. Part of it is luck: SurfaceFlinger needs a
+  frame ~8.5 ms before a refresh, and where our times fall between two refreshes is
+  random and stays so until the next reference. We cannot see it without adb. The
+  frames' size adds to the margin, as big ones take longer in the cable and the
+  decoder. In all about 40 ms from capture to the scheduled time in light use, 50
+  when everything moves. The sink holds decoded frames ~31 ms at most (few picture
+  buffers); beyond that they wait compressed, which costs nothing.
+- **Startup.** The first frames take up to half a second through a cold encoder.
+  Counted in the delay, they left it at 250 ms, which looks perfectly smooth
+  in a frame rate measurement: check the delay too (`stats`).
+- **RTCP.** The sink sends receiver reports to the port after our `server_port`,
+  with how early frames arrive for their time. Not used: it is measured before
+  decoding, where the big delays are.
 - **PTS from the composition time.** Stamping frames when they reached the
   encoder carried ScreenCaptureKit's callback jitter; the tablet then put two
   frames in one refresh and skipped the next (46 fps shown out of 60 in some
@@ -620,14 +687,20 @@ UDP 19000/19001 (RTP/RTCP), 50001/50002 (hardware cursor).
 - **Capture interval.** At `minimumFrameInterval` 1/60 ScreenCaptureKit
   delivered 57–58 fps from a 60 Hz display; 1/120 delivers every refresh.
 - **Key frames.** One per second (~120 KB for a busy 2560x1600 desktop) took
-  15–20 ms through the tablet's daemon, which relays ~6 MB/s of 1.3 KB
-  messages (8 or 32 transfers in flight made no difference). Now one every
-  10 s; the sink asks for one when it needs it (`wfd_idr_request`).
+  15-20 ms through the tablet's daemon; HEVC ones reach 1 MB, a 90 ms freeze.
+  Over the cable we send none unless the sink asks (`wfd_idr_request`).
+- **Big frames.** A full-screen change can be 0.4-1.5 MB, and the daemon takes
+  about 13 MB/s: whole frames are skipped until it catches up, instead of
+  dropping packets of frames already sent.
+- **Daemon that forwards nothing.** After many sessions without a USB mode
+  change in between (only our test program does that), the daemon still opens
+  ports but no longer passes on the tablet's connections. `svc usb
+  setFunctions mtp`, then `mtp,conn_gadget`, restarts it.
 - **Datagram size.** The sink's RTP receiver truncates datagrams above an
   MTU: 21 TS packets per datagram broke the stream (and after 20 s "source is
   not sending any RTP packets" → TEARDOWN). 7 per datagram is the limit.
 - **Encoder.** ~9.3 ms per 2560x1600 frame with low-latency rate control
-  (16.5 ms without), whatever the content; speed-over-quality changed nothing.
+  (16.5 ms without), whatever the content; it refuses speed-over-quality. H.264 only: see HEVC above.
 - `experimental.secondScreen.stats` logs per-stage timings every 2 s
   (capture, encode, USB send, frame sizes, frame interval).
 

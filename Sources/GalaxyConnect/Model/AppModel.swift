@@ -55,17 +55,10 @@ struct Device: Identifiable, Hashable {
     /// The device ignores the status request that carries the battery: phones answer
     /// it only while "Auto Hotspot" is on (One UI turns it off with airplane mode).
     var batteryNeedsAutoHotspot = false
-    var connected: Bool
+    var connected = false
+}
 
-    init(id: String, name: String, model: String? = nil, kind: Kind, battery: Int? = nil, connected: Bool = false) {
-        self.id = id
-        self.name = name
-        self.model = model
-        self.kind = kind
-        self.battery = battery
-        self.connected = connected
-    }
-
+extension Device {
     init(peer: AccountProfile.Peer) {
         let kind: Kind = switch peer.deviceType?.lowercased() {
         case "phone": .phone
@@ -100,11 +93,8 @@ struct ContinueSuggestion: Identifiable, Equatable {
 
 /// One entry of the shared clipboard history: what was copied, on which device, and when.
 struct ClipItem: Identifiable {
-    enum Content {
-        case text(String, html: String?)
-        /// The original bytes, so copying it again gives back the image and not its name.
-        case image(Data, name: String)
-    }
+    /// Images keep their original bytes, so copying one again gives back the image and not its name.
+    typealias Content = MacClipboard.Content
 
     let id = UUID()
     var content: Content
@@ -414,11 +404,6 @@ final class AppModel {
         liveConnection(device)?.1.requestStatus()
     }
 
-    /// The device the menu bar and summaries lead with.
-    var primaryDevice: Device? {
-        preferredDevice ?? devices.first { $0.kind == .phone } ?? devices.first
-    }
-
     /// The live connection to a device, or to the preferred one.
     private func liveConnection(_ device: Device?) -> (String, PhoneConnection)? {
         guard let device = device ?? preferredDevice, device.connected, let connection = connections[device.id] else { return nil }
@@ -460,8 +445,6 @@ final class AppModel {
     @ObservationIgnored private var cameraAppsUsing = false
     @ObservationIgnored private let secondScreenController = SecondScreenController()
     var secondScreen: SecondScreenController.State = .off
-    /// Whether a tablet is connected (Second screen does not depend on the selection).
-    var tabletConnected: Bool { devices.contains { $0.kind == .tablet && $0.connected } }
     /// Whether a Samsung device is plugged into this Mac with a USB cable (Second screen needs one).
     var usbCableAttached = false
     @ObservationIgnored private let usbWatcher = USBWatcher()
@@ -478,7 +461,10 @@ final class AppModel {
         refreshBuds()
         watchPasteboard()
         buds.onState = { [weak self] state in self?.budsState = state }
-        storageShare.onState = { [weak self] state in self?.storage = state }
+        storageShare.onState = { [weak self] state in
+            self?.storage = state
+            if case .mounted(_, busy: true) = state { self?.showStorageBusy() }
+        }
         hotKey.onPress = { [weak self] in self?.toggleMultiControl() }
         applyMultiControlShortcut()
         multi.onState = { [weak self] state in self?.multiControl = state }
@@ -525,12 +511,25 @@ final class AppModel {
             storage = .failed(String(localized: "Il dispositivo non è collegato."))
             return
         }
-        if storageDeviceID != id, storage != .idle { storageShare.disconnect() }
+        if storageDeviceID != id, storage != .idle {
+            storageShare.disconnect()
+            // The other device's volume has files open: it stays that device's until it can be ejected.
+            if case .mounted = storage { return }
+        }
         storageDeviceID = id
         storageShare.connect(using: connection)
     }
 
     func disconnectStorage() { storageShare.disconnect() }
+
+    static var storageBusyReason: String { String(localized: "Chiudi i file aperti dal telefono, poi riprova.") }
+
+    /// The volume could not be ejected, asked from anywhere (its switch, the hub, the menu, the phone):
+    /// the device's panel says why, and a notification does when the app is not in front.
+    private func showStorageBusy() {
+        presentedDeviceID = storageDeviceID
+        Notifier.post(title: String(localized: "I file del telefono sono ancora nel Finder"), body: Self.storageBusyReason)
+    }
 
     // MARK: Multi Control
 
@@ -793,15 +792,16 @@ final class AppModel {
             secondScreen = .failed(String(localized: "Collega il tablet al Mac con un cavo USB."))
             return
         }
-        let sent = connection.requestSecondScreen(start: true, usb: true)
+        let sent = connection.requestSecondScreen(start: true)
         Log.link.info("Second screen start requested over USB: \(sent, privacy: .public)")
         guard sent else { return }
-        secondScreenController.start(tabletIP: connection.peerIP)
+        let model = devices.first { connections[$0.id] === connection }?.model
+        secondScreenController.start(tabletIP: connection.peerIP, model: model)
     }
 
     func stopSecondScreen() {
         secondScreenController.stop()
-        connection(kind: .tablet)?.0.requestSecondScreen(start: false, usb: true)
+        connection(kind: .tablet)?.0.requestSecondScreen(start: false)
     }
 
     // MARK: Buds
@@ -1107,14 +1107,8 @@ final class AppModel {
         let connection = PhoneConnection(profile: profile, target: try? BluetoothAddress(id))
         connection.hostsPresence = hostsPresence
         connection.logTag = device.kind.rawValue
-        connection.onState = { [weak self] state in
+        connection.onState = { [weak self] link in
             guard let self else { return }
-            let link: Link = switch state {
-            case .searching(let text): .searching(text)
-            case .authenticating: .searching(String(localized: "Verifico l'account…"))
-            case .connected: .connected
-            case .waiting(let reason): .waiting(reason)
-            }
             let wasConnected = self.links[id] == .connected
             self.links[id] = link
             self.markConnected(id, link == .connected)
@@ -1211,11 +1205,13 @@ final class AppModel {
 
     /// "Condivisione fotocamera" switched on the phone for this Mac.
     private func handleCameraShareRequest(on: Bool, from connection: PhoneConnection) async -> Bool {
+        let id = connections.first { $0.value === connection }?.key
         guard on else {
-            stopCameraShare()
+            // Like Multi Control: another device's panel must not close the session.
+            if cameraShareDeviceID == id { stopCameraShare() }
             return true
         }
-        startCameraShare(using: connection, id: connections.first { $0.value === connection }?.key)
+        startCameraShare(using: connection, id: id)
         for _ in 0..<120 {
             switch cameraShare {
             case .ready, .starting, .streaming: return true
@@ -1374,10 +1370,7 @@ final class AppModel {
         }
         MacClipboard.shared.add(self) { [weak self] content, count in
             guard let self, count != self.seenChangeCount else { return }
-            switch content {
-            case .text(let text, let html): self.remember(ClipItem(content: .text(text, html: html), source: nil))
-            case .image(let data, let name): self.remember(ClipItem(content: .image(data, name: name), source: nil))
-            }
+            self.remember(ClipItem(content: content, source: nil))
         }
     }
 
@@ -1647,10 +1640,8 @@ enum Prefs {
     static let find = "feature.find"
     /// How a call ringing here is announced: CallsController.Alert, the pop-up unless changed.
     static let callAlert = "feature.calls.alert"
-    /// A call pauses what plays on this Mac; on unless turned off.
+    /// What plays on this Mac pauses during a call; on unless turned off.
     static let callPauseMedia = "feature.calls.pauseMedia"
-    /// What a call paused plays again once it is over; on unless turned off.
-    static let callResumeMedia = "feature.calls.resumeMedia"
     /// The side of the Mac each phone or tablet is on: [device id: MultiControlSide].
     static let multiControlSides = "feature.multiControl.sides"
     /// MultiControlShortcut.saved; empty means none.
@@ -1667,10 +1658,6 @@ enum Prefs {
     static let notifyImages = "general.notify.images"
     /// The name this Mac shows to phones and tablets; empty means the Mac's own name.
     static let deviceName = "general.deviceName"
-    /// Shows the app's log in Informazioni. GALAXY_CONNECT_DEBUG=1 turns it on for one run.
-    static let debugMode = "about.debugMode"
-    /// Debug mode also logs every packet exchanged with phones and tablets. GALAXY_CONNECT_DEBUG=2 for one run.
-    static let debugVerbose = "about.debugVerbose"
     /// Keeps Galaxy Connect out of the Dock and the app switcher, even with its window open.
     static let hideDockIcon = "general.hideDockIcon"
     static let notifyBattery = "general.notify.battery"
@@ -1691,7 +1678,7 @@ enum Prefs {
     static let onboardingStarted = "onboarding.started"
 
     /// Preferences the user can reset from General. Account, keys and the device list are not here.
-    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, texts, callAlert, callPauseMedia, callResumeMedia, multiControlSides, multiControlShortcut,
+    private static let resettable = [clipboard, clipboardImages, clipboardHistory, calls, texts, callAlert, callPauseMedia, multiControlSides, multiControlShortcut,
                                      budsSwitch, budsDevice, phoneMedia, continueAppsOff, openWindowAtLaunch, appearance,
                                      notifyConnections, notifyImages, notifyBattery, notifyMissedCalls, notifyTexts, callPhoneBook, callContacts,
                                      hideDockIcon, defaultDevice, find]

@@ -45,7 +45,7 @@ import Testing
 
     @Test func streamCommands() throws {
         let info = #"{"TYPE":1,"PORT":40123,"ENABLE_OPTION":2,"CONFIGURE_OPTION":{"AC":"","AS":"","CH":"","VC":"H264","VR":"Q1920p"},"CODEC_OPTION":{"AE":"","VE":"c2.qti.avc.encoder"},"SECURE_OPTION":0}"#
-        #expect(CameraShare.streamCommand(Data(info.utf8)) == .streamInfo(.init(port: 40123, videoCodec: "H264", videoResolution: "Q1920p", secure: 0)))
+        #expect(CameraShare.streamCommand(Data(info.utf8)) == .streamInfo(.init(port: 40123, secure: 0)))
         #expect(CameraShare.streamCommand(Data(#"{"TYPE":1,"PORT":0}"#.utf8)) == nil)
         #expect(CameraShare.streamCommand(Data(#"{"TYPE":3,"SC":3000}"#.utf8)) == .serverStopped(3000))
         #expect(CameraShare.streamCommand(Data(#"{"TYPE":6}"#.utf8)) == .clientInfoRequest)
@@ -78,12 +78,12 @@ import Testing
         let setup = "Transport: RTP/AVP/UDP;unicast;destination=192.168.1.30;client_port=50000-50001;server_port=41000-0;ssrc=1a2b;mode=play\r\nSession: abcdefghijklmno\r\nCache-Control: no-cache\r\n"
         buffer += Data("RTSP/1.0 200 OK\r\nServer: MCF RTSP SERVER\r\nCseq: 3\r\nContent-Length: 0\r\nAttributes-Length: \(setup.count)\r\n\(setup)\r\n".utf8)
         let describe = try #require(try RTSPResponse.take(from: &buffer))
-        #expect(describe.status == 200 && describe.cseq == 2 && describe.body == sdp)
+        #expect(describe.status == 200 && describe.headers["cseq"] == "2" && describe.body == sdp)
         let parsed = try #require(H264SDP(describe.body))
-        #expect(parsed.payloadType == 96 && parsed.control == "trackID=1" && !parsed.secure)
+        #expect(parsed.payloadType == 96 && !parsed.secure)
         #expect(parsed.parameterSets == [Data([0x67, 0x64, 0x00, 0x29, 0xAC]), Data([0x68, 0xEE, 0x3C, 0xB0])])
         let second = try #require(try RTSPResponse.take(from: &buffer))
-        #expect(second.cseq == 3 && second.session == "abcdefghijklmno")
+        #expect(second.headers["cseq"] == "3" && second.session == "abcdefghijklmno")
         #expect(buffer.isEmpty)
         #expect(try RTSPResponse.take(from: &buffer) == nil)
     }

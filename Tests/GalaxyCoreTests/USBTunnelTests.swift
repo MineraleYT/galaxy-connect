@@ -15,9 +15,8 @@ import Testing
     }
 
     private func message(_ type: UInt32, kind: UInt32, sequence: UInt32, _ words: [UInt32], tail: Data = Data()) -> Data {
-        var body = Data()
-        for word in words { body.appendLE(word) }
-        return USBTunnel.Message(type: type, kind: kind, sequence: sequence, body: body + tail).encoded
+        let body = words.reduce(into: Data()) { $0 += le32($1) } + tail
+        return USBTunnel.Message(type: type, kind: kind, sequence: sequence, body: body).encoded
     }
 
     private func writes(_ outputs: [USBTunnelSession.Output]) throws -> [USBTunnel.Message] {
@@ -126,14 +125,18 @@ import Testing
         let outputs = try session.receive(message(3, kind: 1, sequence: 5, [0x100], tail: Data(count: 16) + hex("ea030000")))
         guard case .incomingStream(let id, port: 7236) = outputs.first else { Issue.record("no incoming stream"); return }
         let answer = try #require(try writes(session.acceptIncoming(id, connected: true)).first)
-        #expect(answer.kind == 2 && answer.sequence == 5 && answer.body.u32(at: 0) == 0 && answer.body.u32(at: 28) == id)
+        #expect(answer.kind == 2 && answer.sequence == 5 && answer.body == Data(count: 8) + hex("00010000") + address + hex("01000000"))
         let data = try #require(try writes(session.send(Data("RTSP".utf8), on: id)).first)
         #expect(data.body.u32(at: 12) == id && data.body.u32(at: 16) == 0x3EA)
 
         // A refused local connection is reported back and forgotten.
         _ = try session.receive(message(3, kind: 1, sequence: 6, [0x100], tail: Data(count: 16) + hex("eb030000")))
         let refused = try #require(try writes(session.acceptIncoming(id + 1, connected: false)).first)
-        #expect(refused.body.u32(at: 0) == 4 && refused.body.u32(at: 4) == 111)
+        #expect(refused.body == hex("040000006f00000000010000") + address + hex("02000000"))
+
+        // Closed by us, with the tablet's id for the stream.
+        let close = try #require(try writes(session.close(id)).first)
+        #expect(close.type == 4 && close.body == hex("00010000") + address + hex("ea030000"))
     }
 
     @Test func splitsLargeWritesAndRespectsTheWindow() throws {
@@ -173,6 +176,26 @@ import Testing
         let refused = try #require(try writes(session.addPort(other)).first)
         #expect(try session.receive(message(0x14, kind: 2, sequence: refused.sequence, [3, 0x102, 0, 0])) == [.portFailed(other)])
         #expect(session.isReady)
+    }
+
+    @Test func addsPortsWhileOpening() throws {
+        let (first, early, late) = (USBTunnel.Port(.toDevice, .tcp, 7250), USBTunnel.Port(.toDevice, .udp, 19000), USBTunnel.Port(.toDevice, .udp, 19001))
+        var session = USBTunnelSession(ports: [first])
+        _ = session.start()
+        // Not attached yet: opened with the others.
+        #expect(session.addPort(early).isEmpty)
+        _ = try session.receive(message(9, kind: 2, sequence: 2, [0], tail: uuid))
+        #expect(try writes(session.receive(message(0x0B, kind: 2, sequence: 3, [0]))).map { $0.body.u32(at: 0) } == [0x100, 0x101])
+        // Attached and still opening: asked for at once, only one time, and the session waits for it too.
+        #expect(try session.receive(message(0x14, kind: 2, sequence: 4, [0])).isEmpty)
+        let request = try #require(try writes(session.addPort(late)).first)
+        #expect(request.type == 0x14 && request.sequence == 6 && request.body.u32(at: 0) == 0x102)
+        #expect(session.addPort(late).isEmpty)
+        #expect(try session.receive(message(0x14, kind: 2, sequence: 5, [0])).isEmpty)
+        #expect(try session.receive(message(0x14, kind: 2, sequence: 5, [0])).isEmpty)   // a repeated answer does not count
+        #expect(!session.isReady)
+        #expect(try session.receive(message(0x14, kind: 2, sequence: 6, [0])) == [.ready])
+        #expect(session.ports == [first, early, late] && session.isReady)
     }
 
     @Test func keepAliveAndSessionEnd() throws {

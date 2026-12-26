@@ -13,7 +13,6 @@ final class CallsController {
     enum Phase: Equatable {
         case idle
         case running
-        case succeeded
         case failed(String)
     }
 
@@ -104,8 +103,7 @@ final class CallsController {
     /// Pauses what plays on this Mac while there is a call.
     @ObservationIgnored private let mediaHold = CallMediaHold(
         player: MacMediaPlayer(),
-        shouldPause: { UserDefaults.standard.object(forKey: Prefs.callPauseMedia) as? Bool ?? true },
-        shouldResume: { UserDefaults.standard.object(forKey: Prefs.callResumeMedia) as? Bool ?? true })
+        shouldPause: { UserDefaults.standard.object(forKey: Prefs.callPauseMedia) as? Bool ?? true })
     /// The call whose notification is on screen, to take it away once it stops ringing.
     @ObservationIgnored private var notifiedCallID: String?
     /// Who that notification names.
@@ -157,11 +155,6 @@ final class CallsController {
     /// Turns calls off for good: the user did, signed out or reset the preferences. Hangs up and cleans up.
     func cancel() {
         setWanted(false)
-        guard !isDemo else {
-            isOn = false
-            readySince = nil
-            return
-        }
         isOn = false
         readySince = nil
         if isRunning { task?.cancel() } else { phase = .idle }
@@ -277,7 +270,7 @@ final class CallsController {
                 Log.calls.error("Registration failed: \(LoggableError.describe(failure), privacy: .public)")
                 phase = .failed(String(describing: failure))
             } else {
-                phase = .succeeded
+                phase = .idle
             }
         }
     }

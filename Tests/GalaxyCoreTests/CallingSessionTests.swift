@@ -8,9 +8,9 @@ import Testing
         ring.write([1, 2, 3])
         #expect(ring.read(2) == [1, 2])
         ring.write([4, 5, 6, 7]) // 1 left + 4 new > capacity: drops the oldest one
-        #expect(ring.available == 4 && ring.overflowed == 1)
+        #expect(ring.available == 4)
         #expect(ring.read(10) == [4, 5, 6, 7])
-        #expect(ring.read(1).isEmpty && ring.underflowed >= 1)
+        #expect(ring.read(1).isEmpty)
         ring.write([9, 8, 7, 6, 5, 4]) // longer than capacity: only the tail is kept
         #expect(ring.read(4) == [7, 6, 5, 4])
     }
@@ -19,12 +19,12 @@ import Testing
         let ring = PCMRing(capacity: 8)
         ring.write([1, 2, 3, 4])
         var out = [Int16](repeating: 0, count: 3)
-        // Another thread holds the ring (a write, clear, diagnostics): the audio thread gets nothing, at once.
+        // Another thread holds the ring (a write or clear): the audio thread gets nothing, at once.
         let busy = ring.holdingLock { out.withUnsafeMutableBufferPointer { ring.tryRead(into: $0) } }
         #expect(busy == nil && ring.available == 4)
-        // The samples are still there for the next buffer, and the missed one is counted.
+        // The samples are still there for the next buffer.
         #expect(out.withUnsafeMutableBufferPointer { ring.tryRead(into: $0) } == 3 && out == [1, 2, 3])
-        #expect(ring.contended == 1 && ring.available == 1)
+        #expect(ring.available == 1)
     }
 
     @Test func tryReadGetsWholeRunsAgainstAConcurrentWriter() async {

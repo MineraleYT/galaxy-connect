@@ -7,20 +7,13 @@ import GalaxyCore
 /// phone offers it, commands also flow over an authenticated Wi-Fi link.
 @MainActor
 final class PhoneConnection {
-    enum State: Equatable {
-        case searching(String)
-        case authenticating
-        case connected(peer: String)
-        case waiting(String)
-    }
-
     /// Where a command arrived, so its answer goes back the same way.
     private enum Route {
         case bluetooth
         case wifi(CommandLink)
     }
 
-    var onState: ((State) -> Void)?
+    var onState: ((AppModel.Link) -> Void)?
     var onClip: ((ClipText) -> Void)?
     var onImage: ((Data, String) -> Void)?
     var onHotspot: ((AutoHotspot.Credentials) -> Void)?
@@ -82,15 +75,13 @@ final class PhoneConnection {
     private var imageChannel: ImageChannel?
     private var wifiLinks: [CommandLink] = []
     private var commandListener: NWListener?
-    private var featureReply: CheckedContinuation<Bool, Never>?
-    private var featureWaiters: [UInt8: CheckedContinuation<FeatureProtocol.Reply, Never>] = [:]
+    /// The `id` of a waiter is its request's: a timeout acts only if its request is still the current one.
+    private var featureReply: (id: UUID, continuation: CheckedContinuation<Bool, Never>)?
+    private var featureWaiters: [UInt8: (id: UUID, continuation: CheckedContinuation<FeatureProtocol.Reply, Never>)] = [:]
     private var handoff = HandoffTracker()
     private var handoffTimer: Timer?
     /// `GET_DATA` requests on their way, per app: the page asked for and who waits for the answer.
     private var handoffWaiters: [UInt8: (id: UUID, announcement: Handoff.Announcement, waiters: [CheckedContinuation<Handoff.Result?, Never>])] = [:]
-    /// Latest request per waiter: a timeout acts only if its request is still the current one.
-    private var featureReplyToken = 0
-    private var featureWaiterTokens: [UInt8: Int] = [:]
     private var uploads: [ObjectIdentifier: UploadConnection] = [:]
     /// The latest thing copied on this Mac while the link was down, and the pasteboard change it was.
     private var offlineCopy: (content: MacClipboard.Content, changeCount: Int, madeAt: ContinuousClock.Instant)?
@@ -275,7 +266,7 @@ final class PhoneConnection {
             do {
                 let initiator = try Handshake.Initiator(profile: profile, expectedPeer: target)
                 self.initiator = initiator
-                onState?(.authenticating)
+                onState?(.searching(String(localized: "Verifico l'account…")))
                 transport?.send(try initiator.hello().framed)
             } catch {
                 transport?.close(String(describing: error))
@@ -331,7 +322,7 @@ final class PhoneConnection {
             linkWatchdog?.cancel()
             linkWatchdog = nil
             self.session = CommandSession(result: result, revision: profile.revision)
-            onState?(.connected(peer: result.peer.name))
+            onState?(.connected)
             didConnect()
             return
         }
@@ -346,7 +337,7 @@ final class PhoneConnection {
         case .wifi: routeName = "wifi"
         case .bluetooth: routeName = "ble"
         }
-        if DebugLog.verbose { Log.link.info("RX[\(self.logTag, privacy: .public)/\(routeName, privacy: .public)] handler \(packet.handler, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)") }
+        Log.link.info("RX[\(self.logTag, privacy: .public)/\(routeName, privacy: .public)] handler \(packet.handler, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)")
         heardSinceStatusRequest = true
         settleOfflineCopy(context: packet.extendedContext, fromAdvertisement: false)
 
@@ -365,7 +356,7 @@ final class PhoneConnection {
            let app = command.payload.first, let waiter = featureWaiters[app],
            let reply = FeatureProtocol.reply(command, appID: app) {
             featureWaiters[app] = nil
-            waiter.resume(returning: reply)
+            waiter.continuation.resume(returning: reply)
             return
         }
         if packet.handler == CommandPacket.Handler.sdkClient.rawValue, ClipboardFeature.isPhoneRequest(command) {
@@ -387,7 +378,7 @@ final class PhoneConnection {
             Log.clipboard.info("Clipboard core session reply: \(accepted ? "accepted" : "refused", privacy: .public)")
             let pending = featureReply
             featureReply = nil
-            pending?.resume(returning: accepted)
+            pending?.continuation.resume(returning: accepted)
             return
         }
         #if DEBUG
@@ -448,20 +439,13 @@ final class PhoneConnection {
     /// Sends on `route`, or on Wi-Fi when available, else Bluetooth.
     private func send(_ handler: CommandPacket.Handler, _ command: Command, via route: Route? = nil) {
         let context = engine.nextContext()
-        let via: String = switch route {
-        case .some(.wifi(let link)) where link.ready: "wifi"
-        case .some(.bluetooth): "ble"
-        default: readyWifi != nil ? "wifi" : "ble"
+        let link: CommandLink? = switch route {
+        case .some(.wifi(let link)) where link.ready: link
+        case .some(.bluetooth): nil
+        default: readyWifi
         }
-        if DebugLog.verbose { Log.link.info("TX[\(self.logTag, privacy: .public)/\(via, privacy: .public)] handler \(handler.rawValue, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)") }
-        switch route {
-        case .some(.wifi(let link)) where link.ready:
-            link.send(handler, command, context: context)
-        case .some(.bluetooth):
-            sendBluetooth(handler, command, context: context)
-        default:
-            if let link = readyWifi { link.send(handler, command, context: context) } else { sendBluetooth(handler, command, context: context) }
-        }
+        Log.link.info("TX[\(self.logTag, privacy: .public)/\(link == nil ? "ble" : "wifi", privacy: .public)] handler \(handler.rawValue, privacy: .public) command \(command.id, privacy: .public) kind \(command.kind, privacy: .public) bytes \(command.payload.count, privacy: .public)")
+        if let link { link.send(handler, command, context: context) } else { sendBluetooth(handler, command, context: context) }
     }
 
     private func sendBluetooth(_ handler: CommandPacket.Handler, _ command: Command, context: Data) {
@@ -472,14 +456,14 @@ final class PhoneConnection {
         }
     }
 
-    /// Asks a Galaxy Tab to start (or stop) Second screen for this Mac.
+    /// Asks a Galaxy Tab to start (or stop) Second screen for this Mac, over USB.
     @discardableResult
-    func requestSecondScreen(start: Bool, usb: Bool) -> Bool {
+    func requestSecondScreen(start: Bool) -> Bool {
         guard session != nil else { return false }
         // The tablet finds us again by MCF_ID = hash of our lower-case address (as the id).
         let id = SecondScreen.deviceID(profile.localAddress)
         send(.sdkClient, SecondScreen.request(start: start, deviceID: id,
-                                              deviceName: MacName.current, mcfID: String(id), usb: usb))
+                                              deviceName: MacName.current, mcfID: String(id), usb: true))
         return true
     }
 
@@ -726,11 +710,8 @@ final class PhoneConnection {
         // Keep-alives (command 3) do not refresh it; a ping (command 9) goes
         // through the normal path and updates our context.
         keepAliveTimer = .repeatingInMenus(every: 10) { [weak self] in
-            guard let self, var session = self.session,
-                  let data = try? session.frame(handler: .communication, command: Command(id: 9, kind: .request),
-                                                extendedContext: self.engine.nextContext()) else { return }
-            self.session = session
-            self.transport?.send(data)
+            guard let self, self.session != nil else { return }
+            self.sendBluetooth(.communication, Command(id: 9, kind: .request), context: self.engine.nextContext())
         }
     }
 
@@ -755,10 +736,10 @@ final class PhoneConnection {
         inboundFeatures = []
         let pending = featureReply
         featureReply = nil
-        pending?.resume(returning: false)
+        pending?.continuation.resume(returning: false)
         let waiters = featureWaiters
         featureWaiters = [:]
-        waiters.values.forEach { $0.resume(returning: .refused(String(localized: "connessione chiusa"))) }
+        waiters.values.forEach { $0.continuation.resume(returning: .refused(String(localized: "connessione chiusa"))) }
         keepAliveTimer?.invalidate()
         keepAliveTimer = nil
         statusTimer?.invalidate()
@@ -831,26 +812,36 @@ final class PhoneConnection {
     }
 
     /// Listener the phone may connect to for the clipboard core session.
-    /// Concurrent callers wait on the listener already being set up instead of creating another.
     private func commandPort() async throws -> UInt16 {
+        try await listenerPort(\.commandListener, using: .phoneLink,
+                               failure: String(localized: "Nessuna porta per il canale di comando.")) { owner, connection in
+            guard owner.admitInboundLink(limit: 3) else { connection.cancel(); return }
+            owner.adopt(CommandLink(socket: FramedSocket(connection: connection), profile: owner.profile, role: .responder), label: "inbound")
+        }
+    }
+
+    /// Port of the listener kept in `slot`, started on first use.
+    /// Concurrent callers wait on the listener already being set up instead of creating another.
+    private func listenerPort(_ slot: ReferenceWritableKeyPath<PhoneConnection, NWListener?>, using parameters: NWParameters, failure: String,
+                              accept: @escaping @MainActor (PhoneConnection, NWConnection) -> Void) async throws -> UInt16 {
         let listener: NWListener
-        if let existing = commandListener {
+        if let existing = self[keyPath: slot] {
             listener = existing
         } else {
-            listener = try NWListener(using: .phoneLink, on: .any)
-            commandListener = listener
+            listener = try NWListener(using: parameters, on: .any)
+            self[keyPath: slot] = listener
             listener.newConnectionHandler = { [weak self] connection in
                 MainActor.assumeIsolated {
-                    guard let self, self.admitInboundLink(limit: 3) else { connection.cancel(); return }
-                    self.adopt(CommandLink(socket: FramedSocket(connection: connection), profile: self.profile, role: .responder), label: "inbound")
+                    guard let self else { connection.cancel(); return }
+                    accept(self, connection)
                 }
             }
             listener.start(queue: .main)
         }
         guard let port = try await Self.port(of: listener) else {
             // Drop it so the next attempt starts over; teardown may already have replaced it.
-            if commandListener === listener { listener.cancel(); commandListener = nil }
-            throw GalaxyError.rejected(String(localized: "Nessuna porta per il canale di comando."))
+            if self[keyPath: slot] === listener { listener.cancel(); self[keyPath: slot] = nil }
+            throw GalaxyError.rejected(failure)
         }
         return port
     }
@@ -882,16 +873,15 @@ final class PhoneConnection {
         let request = try FeatureProtocol.request(appID: appID, local: profile.localAddress, networks: advertisedNetworks(),
                                                   sdkPort: sdkPort, commandPort: try await commandPort())
         let reply = await withCheckedContinuation { (continuation: CheckedContinuation<FeatureProtocol.Reply, Never>) in
-            featureWaiters[appID]?.resume(returning: .refused(String(localized: "richiesta sostituita")))
-            featureWaiters[appID] = continuation
-            let token = (featureWaiterTokens[appID] ?? 0) &+ 1
-            featureWaiterTokens[appID] = token
+            featureWaiters[appID]?.continuation.resume(returning: .refused(String(localized: "richiesta sostituita")))
+            let id = UUID()
+            featureWaiters[appID] = (id, continuation)
             send(.sdkClient, request)
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(45))
-                guard let self, self.featureWaiterTokens[appID] == token,
-                      let waiter = self.featureWaiters.removeValue(forKey: appID) else { return }
-                waiter.resume(returning: .refused(String(localized: "il telefono non ha risposto (controlla la richiesta sul telefono)")))
+                guard let self, let waiter = self.featureWaiters[appID], waiter.id == id else { return }
+                self.featureWaiters[appID] = nil
+                waiter.continuation.resume(returning: .refused(String(localized: "il telefono non ha risposto (controlla la richiesta sul telefono)")))
             }
         }
         switch reply {
@@ -910,38 +900,20 @@ final class PhoneConnection {
     private var inboundFeatures: [FeatureConnection] = []
 
     /// Listener the phone may use for feature sockets; inbound sockets are authenticated and logged.
-    /// Concurrent callers wait on the listener already being set up instead of creating another.
     private func sdkListenerPort() async throws -> UInt16 {
-        let listener: NWListener
-        if let existing = sdkListener {
-            listener = existing
-        } else {
-            listener = try NWListener(using: .tcp, on: .any)
-            sdkListener = listener
-            listener.newConnectionHandler = { [weak self] connection in
-                MainActor.assumeIsolated {
-                    guard let self else { connection.cancel(); return }
-                    let pending = self.inboundFeatures.filter { !$0.isAuthenticated }
-                    switch InboundAdmission.decide(authenticated: self.inboundFeatures.count - pending.count, pending: pending.count, limit: 3) {
-                    case .accept: break
-                    case .acceptClosingOldestPending: pending.first?.close()
-                    case .refuse: connection.cancel(); return
-                    }
-                    Log.link.info("Phone opened an inbound feature socket")
-                    let feature = FeatureConnection(socket: FramedSocket(connection: connection), keys: self.sdkKeys)
-                    feature.onClose = { [weak self, weak feature] _ in self?.inboundFeatures.removeAll { $0 === feature } }
-                    self.inboundFeatures.append(feature)
-                    feature.start()
-                }
+        try await listenerPort(\.sdkListener, using: .tcp, failure: String(localized: "Nessuna porta per la funzione.")) { owner, connection in
+            let pending = owner.inboundFeatures.filter { !$0.isAuthenticated }
+            switch InboundAdmission.decide(authenticated: owner.inboundFeatures.count - pending.count, pending: pending.count, limit: 3) {
+            case .accept: break
+            case .acceptClosingOldestPending: pending.first?.close()
+            case .refuse: connection.cancel(); return
             }
-            listener.start(queue: .main)
+            Log.link.info("Phone opened an inbound feature socket")
+            let feature = FeatureConnection(socket: FramedSocket(connection: connection), keys: owner.sdkKeys)
+            feature.onClose = { [weak owner, weak feature] _ in owner?.inboundFeatures.removeAll { $0 === feature } }
+            owner.inboundFeatures.append(feature)
+            feature.start()
         }
-        guard let port = try await Self.port(of: listener) else {
-            // Drop it so the next attempt starts over; teardown may already have replaced it.
-            if sdkListener === listener { listener.cancel(); sdkListener = nil }
-            throw GalaxyError.rejected(String(localized: "Nessuna porta per la funzione."))
-        }
-        return port
     }
 
     /// The phone wants our image: open the clipboard core session (app 102) first.
@@ -956,16 +928,15 @@ final class PhoneConnection {
                     let port = try await commandPort()
                     let request = try ClipboardFeature.request(local: profile.localAddress, networks: networks, commandPort: port)
                     let accepted = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-                        self.featureReply?.resume(returning: false)
-                        self.featureReply = continuation
-                        self.featureReplyToken &+= 1
-                        let token = self.featureReplyToken
+                        self.featureReply?.continuation.resume(returning: false)
+                        let id = UUID()
+                        self.featureReply = (id, continuation)
                         self.send(.sdkClient, request, via: route)
                         Task { [weak self] in
                             try? await Task.sleep(for: .seconds(10))
-                            guard let self, self.featureReplyToken == token, let pending = self.featureReply else { return }
+                            guard let self, let pending = self.featureReply, pending.id == id else { return }
                             self.featureReply = nil
-                            pending.resume(returning: false)
+                            pending.continuation.resume(returning: false)
                         }
                     }
                     // Give the phone time to open its Wi-Fi command link. If it refused, it opens none.

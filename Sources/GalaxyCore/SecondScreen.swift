@@ -23,6 +23,14 @@ public enum SecondScreen {
         return Command(id: 3, kind: .event, payload: Data([commonIDApp, 0]) + json)
     }
 
+    /// The panel's refresh rate, from the model number ("SM-X710"); the tablet does not report it.
+    /// 120 Hz: Galaxy Tab S7 and S7+ (SM-T87x, SM-T97x), and every S model since the S8
+    /// (SM-X7xx, SM-X8xx, SM-X9xx). 60 for the others, which includes the FE and A models.
+    public static func refreshRate(model: String?) -> Int {
+        guard let model = model?.uppercased() else { return 60 }
+        return ["SM-T87", "SM-T97", "SM-X7", "SM-X8", "SM-X9"].contains(where: model.hasPrefix) ? 120 : 60
+    }
+
     /// Java `String.hashCode()` of the lower-case address, like Multi Control device ids.
     public static func deviceID(_ address: BluetoothAddress) -> Int32 {
         address.description.lowercased().utf16.reduce(Int32(0)) { ($0 &* 31) &+ Int32($1) }

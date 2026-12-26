@@ -22,10 +22,8 @@ final class FeatureConnection {
     private let inbound: Bool
     private var connector: FeatureProtocol.Handshake?
     private var acceptor: FeatureProtocol.AcceptorHandshake?
-    private var key: Data?
     private var channel: FeatureProtocol.Channel?
     private var pending: [Data] = []
-    private var closed = false
 
     /// Outbound: we connect to the endpoint the phone returned.
     init(ip: String, port: UInt16, keys: [Data]) {
@@ -43,14 +41,13 @@ final class FeatureConnection {
 
     func start() {
         socket.onFrame = { [weak self] frame in MainActor.assumeIsolated { self?.handle(frame) } }
-        socket.onClose = { [weak self] reason in MainActor.assumeIsolated { self?.finish(reason) } }
+        socket.onClose = { [weak self] reason in MainActor.assumeIsolated { self?.onClose?(reason) } }
         socket.start { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.inbound, let first = self.keys.first else { return }
                 // As acceptor we speak first, with the most likely key.
                 let acceptor = FeatureProtocol.AcceptorHandshake(appKey: first)
                 self.acceptor = acceptor
-                self.key = first
                 if let hello = try? acceptor.hello() { self.socket.send(hello.encoded) }
             }
         }
@@ -83,24 +80,18 @@ final class FeatureConnection {
                     let handshake = FeatureProtocol.Handshake(appKey: candidate)
                     if let ack = try? handshake.answer(packet) {
                         connector = handshake
-                        key = candidate
                         Log.link.info("Feature hello decrypted with key #\(self.keys.firstIndex(of: candidate) ?? -1, privacy: .public)")
                         socket.send(ack.encoded)
                         return
                     }
                 }
                 throw GalaxyError.rejected(String(localized: "Nessuna chiave valida per la funzione."))
-            } else if packet.handler == 5, var connector, let key {
-                try connector.finish(packet)
-                self.connector = connector
-                guard let iv = connector.iv else { throw GalaxyError.rejected(String(localized: "Handshake incompleto.")) }
-                ready(key: key, iv: iv)
-            } else if packet.handler == 4, var acceptor, let key {
-                let fin = try acceptor.finish(packet)
-                self.acceptor = acceptor
+            } else if packet.handler == 5, let connector {
+                ready(try connector.finish(packet))
+            } else if packet.handler == 4, let acceptor {
+                let (fin, channel) = try acceptor.finish(packet)
                 socket.send(fin.encoded)
-                guard let iv = acceptor.iv else { throw GalaxyError.rejected(String(localized: "Handshake incompleto.")) }
-                ready(key: key, iv: iv)
+                ready(channel)
             }
         } catch {
             Log.link.error("Feature channel: \(LoggableError.describe(error), privacy: .public)")
@@ -108,8 +99,8 @@ final class FeatureConnection {
         }
     }
 
-    private func ready(key: Data, iv: Data) {
-        channel = FeatureProtocol.Channel(key: key, iv: iv)
+    private func ready(_ channel: FeatureProtocol.Channel) {
+        self.channel = channel
         socket.authenticated()
         Log.link.info("Feature channel authenticated (\(self.inbound ? "inbound" : "outbound", privacy: .public))")
         onReady?()
@@ -121,12 +112,6 @@ final class FeatureConnection {
         pending = []
         items.forEach(onData)
     }
-
-    private func finish(_ reason: String) {
-        guard !closed else { return }
-        closed = true
-        onClose?(reason)
-    }
 }
 
 /// Mounts the phone's storage in Finder through its SMB server.
@@ -135,7 +120,8 @@ final class StorageShareController {
     enum State: Equatable {
         case idle
         case connecting(String)
-        case mounted(URL)
+        /// `busy`: ejecting it failed because of files still open. The volume is still there and still usable.
+        case mounted(URL, busy: Bool = false)
         case failed(String)
     }
 
@@ -149,6 +135,13 @@ final class StorageShareController {
     /// Bumped by every `connect` and teardown: a start or a mount that ends
     /// after the user cancelled is dropped.
     private var attempt = 0
+    /// Unmounts without forcing: 0, or the error.
+    private let unmountVolume: (URL) -> Int32
+
+    init(state: State = .idle, unmountVolume: @escaping (URL) -> Int32 = { unmount($0.path, 0) == 0 ? 0 : errno }) {
+        self.state = state
+        self.unmountVolume = unmountVolume
+    }
 
     func connect(using phone: PhoneConnection) {
         // A failed attempt leaves the old feature connection open so its SMB
@@ -182,6 +175,8 @@ final class StorageShareController {
                         self.session = current
                         self.perform(outputs)
                     } catch {
+                        Log.link.error("Files: \(LoggableError.describe(error), privacy: .public)")
+                        if case .mounted = self.state { return }
                         self.state = .failed(String(describing: error))
                     }
                 }
@@ -206,9 +201,11 @@ final class StorageShareController {
         connection != nil && connection === self.connection
     }
 
+    /// Ejects the volume, on the user's or the phone's request. With files still open it stays mounted and the
+    /// session goes on, so those files stay usable; once they are closed, calling it again ejects the volume.
     func disconnect() {
-        if case .mounted(let url) = state, unmount(url.path, 0) != 0 {
-            state = .failed(String(localized: "Chiudi i file aperti dal telefono, poi riprova."))
+        if case .mounted(let url, _) = state, !eject(url) {
+            state = .mounted(url, busy: true)
             return
         }
         tearDown(deletingCredentials: true)
@@ -220,13 +217,21 @@ final class StorageShareController {
     /// Returns false when the volume was left mounted.
     @discardableResult
     func end() -> Bool {
-        if case .mounted(let url) = state, unmount(url.path, 0) != 0 {
-            Log.link.notice("Files: volume busy, left mounted (errno \(errno, privacy: .public))")
+        if case .mounted(let url, _) = state, !eject(url) {
             tearDown(deletingCredentials: false)
             return false
         }
         tearDown(deletingCredentials: true)
         return true
+    }
+
+    /// Returns false when the volume is still mounted.
+    private func eject(_ url: URL) -> Bool {
+        let code = unmountVolume(url)
+        // EINVAL and ENOENT: nothing is mounted there any more, it was already ejected in Finder.
+        if [0, EINVAL, ENOENT].contains(code) { return true }
+        Log.link.notice("Files: volume busy, left mounted (errno \(code, privacy: .public))")
+        return false
     }
 
     private func tearDown(deletingCredentials: Bool) {
@@ -243,12 +248,14 @@ final class StorageShareController {
 
     private func send(_ text: String) { connection?.send(Data(text.utf8)) }
 
-    private func perform(_ outputs: [StorageShareSession.Output]) {
+    func perform(_ outputs: [StorageShareSession.Output]) {
         for output in outputs {
             switch output {
             case .send(let text):
                 send(text)
             case .status(let text):
+                // The phone can still report on its server while the volume is mounted, as after a refused eject.
+                if case .mounted = state { break }
                 state = .connecting(text)
             case .retryStatusLater:
                 Task { [weak self] in
@@ -293,27 +300,8 @@ enum SMBMount {
     static var preferences: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/nsmb.conf") }
     static let journalKey = "storage.nsmbJournal"
 
-    enum Compatibility: CaseIterable {
-        case smb2
-        case smb3
-        case automatic
-
-        var protocolMap: String? {
-            switch self {
-            case .smb2: "2"
-            case .smb3: "4"
-            case .automatic: nil
-            }
-        }
-
-        var name: String {
-            switch self {
-            case .smb2: "SMB 2"
-            case .smb3: "SMB 3"
-            case .automatic: "automatico"
-            }
-        }
-    }
+    /// In the order to try them; a nil `protocol_vers_map` leaves the choice to macOS.
+    private static let dialects: [(name: String, protocolMap: String?)] = [("SMB 2", "2"), ("SMB 3", "4"), ("automatico", nil)]
 
     struct Failure: Error, CustomStringConvertible {
         let code: Int32
@@ -333,13 +321,13 @@ enum SMBMount {
 
     static func mount(ip: String, share: String, user: String, password: String) throws -> URL {
         var last: Failure?
-        for compatibility in Compatibility.allCases {
+        for dialect in dialects {
             do {
-                Log.storage.info("Storage mount: provo \(compatibility.name, privacy: .public)")
-                return try mount(ip: ip, share: share, user: user, password: password, compatibility: compatibility)
+                Log.storage.info("Storage mount: provo \(dialect.name, privacy: .public)")
+                return try mount(ip: ip, share: share, user: user, password: password, protocolMap: dialect.protocolMap)
             } catch let failure as Failure {
                 last = failure
-                Log.storage.error("Storage mount: \(compatibility.name, privacy: .public) fallito (\(failure.code, privacy: .public))")
+                Log.storage.error("Storage mount: \(dialect.name, privacy: .public) fallito (\(failure.code, privacy: .public))")
                 guard failure.worthAnotherProtocol else { throw failure }
             }
         }
@@ -347,9 +335,9 @@ enum SMBMount {
     }
 
     private static func mount(ip: String, share: String, user: String, password: String,
-                              compatibility: Compatibility) throws -> URL {
-        let lease = try Lease(host: ip, protocolMap: compatibility.protocolMap)
-        defer { lease.restore() }
+                              protocolMap: String?) throws -> URL {
+        let configured = try configure(host: ip, protocolMap: protocolMap)
+        defer { if configured { recover() } }
         var components = URLComponents()
         components.scheme = "smb"
         components.host = ip
@@ -363,51 +351,41 @@ enum SMBMount {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
+    /// Adds the host's block to nsmb.conf, saving first what `recover` needs to take it out again.
+    /// Returns false when the file was left alone: automatic, or the user already configured this host.
+    static func configure(host: String, protocolMap: String?,
+                          file: URL = preferences, defaults: UserDefaults = .standard) throws -> Bool {
+        recover(file: file, defaults: defaults)
+        let original = try? Data(contentsOf: file)
+        let text = original.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        let alreadyConfigured = text.components(separatedBy: .newlines)
+            .contains { $0.trimmingCharacters(in: .whitespaces) == "[\(host)]" }
+        guard let protocolMap, !alreadyConfigured else { return false }
+        let block = "\n# BEGIN Galaxy Connect\n[\(host)]\nprotocol_vers_map=\(protocolMap)\n# END Galaxy Connect\n"
+        var journal: [String: Any] = ["block": block]
+        if let original { journal["original"] = original }
+        defaults.set(journal, forKey: journalKey)
+        try (text + block).write(to: file, atomically: true, encoding: .utf8)
+        return true
+    }
+
     /// Restores nsmb.conf if a previous run was interrupted mid-mount.
-    static func recover() {
-        guard let saved = UserDefaults.standard.dictionary(forKey: journalKey),
+    static func recover(file: URL = preferences, defaults: UserDefaults = .standard) {
+        guard let saved = defaults.dictionary(forKey: journalKey),
               let block = saved["block"] as? String else { return }
         let original = saved["original"] as? Data
-        if let current = try? String(contentsOf: preferences, encoding: .utf8), current.contains(block) {
+        if let current = try? String(contentsOf: file, encoding: .utf8), current.contains(block) {
             if let original {
-                try? original.write(to: preferences, options: .atomic)
+                try? original.write(to: file, options: .atomic)
             } else {
                 let rest = current.replacingOccurrences(of: block, with: "")
                 if rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    try? FileManager.default.removeItem(at: preferences)
+                    try? FileManager.default.removeItem(at: file)
                 } else {
-                    try? rest.write(to: preferences, atomically: true, encoding: .utf8)
+                    try? rest.write(to: file, atomically: true, encoding: .utf8)
                 }
             }
         }
-        UserDefaults.standard.removeObject(forKey: journalKey)
-    }
-
-    struct Lease {
-        let block: String
-        let original: Data?
-
-        init(host: String, protocolMap: String?) throws {
-            SMBMount.recover()
-            original = try? Data(contentsOf: SMBMount.preferences)
-            let alreadyConfigured = original.flatMap { String(data: $0, encoding: .utf8) }
-                .map { $0.components(separatedBy: .newlines).contains(where: { $0.trimmingCharacters(in: .whitespaces) == "[\(host)]" }) }
-                ?? false
-            guard let protocolMap, !alreadyConfigured else {
-                block = ""   // automatic, or the user already configured this host
-                return
-            }
-            block = "\n# BEGIN Galaxy Connect\n[\(host)]\nprotocol_vers_map=\(protocolMap)\n# END Galaxy Connect\n"
-            var journal: [String: Any] = ["block": block]
-            if let original { journal["original"] = original }
-            UserDefaults.standard.set(journal, forKey: SMBMount.journalKey)
-            let text = (original.flatMap { String(data: $0, encoding: .utf8) } ?? "") + block
-            try text.write(to: SMBMount.preferences, atomically: true, encoding: .utf8)
-        }
-
-        func restore() {
-            guard !block.isEmpty else { return }
-            SMBMount.recover()
-        }
+        defaults.removeObject(forKey: journalKey)
     }
 }

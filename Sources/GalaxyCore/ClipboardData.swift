@@ -112,7 +112,7 @@ public enum ClipboardData {
 
     /// A random 4-hex-digit channel name, as Samsung's own client uses.
     public static func channelName() -> String {
-        SessionCrypto.randomBytes(2).map { String(format: "%02x", $0) }.joined()
+        SessionCrypto.randomBytes(2).hexString
     }
 
     public static func isValidChannelName(_ name: String) -> Bool {
@@ -239,8 +239,7 @@ public enum LANRecord {
 
     public static func make(profile: AccountProfile, nonce: Data = SessionCrypto.randomBytes(12)) throws -> (name: String, deviceID: String) {
         let sealed = try SessionCrypto.gcmSeal(profile.localAddress.data, key: profile.accountKey, nonce: nonce)
-        let hex: (Data) -> String = { $0.map { String(format: "%02X", $0) }.joined() }
-        return (hex(nonce), hex(sealed))
+        return (nonce.hexString.uppercased(), sealed.hexString.uppercased())
     }
 
     /// Decrypts a peer's record; nil if it is not a device of this account.

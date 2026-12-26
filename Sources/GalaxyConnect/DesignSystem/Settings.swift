@@ -3,31 +3,29 @@ import SwiftUI
 /// Port of T3 Code's SettingsSection / SettingsGroup / SettingsRow.
 
 struct SettingsSection<Content: View, Accessory: View>: View {
-    var title: LocalizedStringKey?
+    let title: LocalizedStringKey
     @ViewBuilder var content: Content
     /// Shown at the right of the title, e.g. a button acting on the whole section.
     @ViewBuilder var accessory: Accessory
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let title {
-                HStack {
-                    Text(title)
-                        .font(.sectionTitle)
-                        .foregroundStyle(Theme.foreground)
-                    Spacer(minLength: 12)
-                    accessory
-                }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 28)
+            HStack {
+                Text(title)
+                    .font(.sectionTitle)
+                    .foregroundStyle(Theme.foreground)
+                Spacer(minLength: 12)
+                accessory
             }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 28)
             content
         }
     }
 }
 
 extension SettingsSection where Accessory == EmptyView {
-    init(title: LocalizedStringKey? = nil, @ViewBuilder content: () -> Content) {
+    init(title: LocalizedStringKey, @ViewBuilder content: () -> Content) {
         self.init(title: title, content: content, accessory: { EmptyView() })
     }
 }
@@ -54,50 +52,31 @@ struct SettingsGroup<Content: View>: View {
 /// from outside the app (a caller's name, a device name, an error) or is already translated goes
 /// through the `Text` initializer as `Text(verbatim:)` instead: a name like `[x](https://…)` would
 /// otherwise become a link, and one that matched a key would get "translated".
-struct SettingsRow<Leading: View, Accessory: View>: View {
+///
+/// A row whose detail or accessory changes with a state goes in a `Steady`, or what is below it jumps.
+struct SettingsRow<Accessory: View>: View {
     let title: Text
     var detail: Text?
-    var leading: Leading
-    var accessory: Accessory
-
-    init(title: Text, detail: Text? = nil, @ViewBuilder leading: () -> Leading, @ViewBuilder accessory: () -> Accessory) {
-        self.title = title
-        self.detail = detail
-        self.leading = leading()
-        self.accessory = accessory()
-    }
-
-    init(title: LocalizedStringKey, detail: LocalizedStringKey? = nil,
-         @ViewBuilder leading: () -> Leading, @ViewBuilder accessory: () -> Accessory) {
-        self.init(title: Text(title), detail: detail.map { Text($0) }, leading: leading, accessory: accessory)
-    }
+    @ViewBuilder var accessory: Accessory
+    @Environment(\.isSteady) private var isSteady
 
     var body: some View {
         HStack(spacing: 14) {
-            leading
-            VStack(alignment: .leading, spacing: 1) {
-                title.font(.rowTitle).foregroundStyle(Theme.foreground)
+            RowText(title: title) {
                 if let detail {
-                    detail.font(.rowDetail).foregroundStyle(Theme.mutedForeground)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if isSteady { FittedText(detail) } else { detail.fixedSize(horizontal: false, vertical: true) }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            accessory
+            // Its buttons are never cut short: the text beside them wraps instead.
+            accessory.layoutPriority(1)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(minHeight: 52)
+        .settingsRow()
     }
 }
 
-extension SettingsRow where Leading == EmptyView {
+extension SettingsRow {
     init(_ title: LocalizedStringKey, detail: LocalizedStringKey? = nil, @ViewBuilder accessory: () -> Accessory) {
-        self.init(title: title, detail: detail, leading: { EmptyView() }, accessory: accessory)
-    }
-
-    init(title: Text, detail: Text? = nil, @ViewBuilder accessory: () -> Accessory) {
-        self.init(title: title, detail: detail, leading: { EmptyView() }, accessory: accessory)
+        self.init(title: Text(title), detail: detail.map { Text($0) }, accessory: accessory)
     }
 }
 
@@ -117,13 +96,27 @@ struct SettingsToggleRow: View {
 
     var body: some View {
         SettingsRow(title, detail: detail) {
-            Toggle(title, isOn: $isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .tint(Theme.primary)
-                .disabled(disabled)
+            RowSwitch(title, isOn: $isOn).disabled(disabled)
         }
+    }
+}
+
+/// The small switch at the end of a row.
+struct RowSwitch: View {
+    let title: LocalizedStringKey
+    @Binding var isOn: Bool
+
+    init(_ title: LocalizedStringKey, isOn: Binding<Bool>) {
+        self.title = title
+        self._isOn = isOn
+    }
+
+    var body: some View {
+        Toggle(title, isOn: $isOn)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .tint(Theme.primary)
     }
 }
 

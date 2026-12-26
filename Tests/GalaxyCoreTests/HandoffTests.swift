@@ -31,6 +31,13 @@ import Testing
         truncated[15] = 40
         #expect(Handoff.announcement(in: Data(truncated)) == nil)
         #expect(Handoff.announcement(in: context([0x52, 3, 4, 1, 9])) == nil)
+        // An empty item, or an area that starts inside the header.
+        #expect(Handoff.announcement(in: context([0x07, 0x42, 3, 4, 1, 9])) == nil)
+        var early = [UInt8](context([0x42, 3, 4, 1, 9]))
+        early[14] = 8
+        #expect(Handoff.announcement(in: Data(early)) == nil)
+        // An announcement before a damaged item still counts.
+        #expect(Handoff.announcement(in: context([0x42, 3, 4, 1, 9, 0x57, 1])) == .some(.init(sequence: 4, app: 1, version: 9)))
     }
 
     @Test func buildsCommands() {

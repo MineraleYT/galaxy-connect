@@ -152,19 +152,11 @@ public struct ReconnectBackoff: Sendable {
         guard let dispatcher, !dispatcher.closed else { return nil }
         return incomingCalls.first(where: \.isRinging)
     }
-    /// Incoming calls currently ringing on this Mac, as line entries.
-    public var ringingCalls: [LineCall] {
-        incomingCalls.filter(\.isRinging).map {
-            LineCall(id: "invite:" + $0.callID, direction: .incoming, state: "early", since: $0.since, reachedThisMac: true)
-        }
-    }
     /// Server requests seen, by method. Counts only, for diagnostics.
     public private(set) var requestCounts: [String: Int] = [:]
     public var requestedExpires = 3600
 
     public var onClosed: ((Error?) -> Void)?
-    /// Server requests that are not for the registrar (an INVITE, MESSAGE...).
-    public var onRequest: ((SIPMessage) -> Void)?
     public var onNotify: ((String) -> Void)?
 
     public var viaHost: String { contactToken + ".invalid" }
@@ -255,22 +247,25 @@ public struct ReconnectBackoff: Sendable {
         }
     }
 
+    private var lineURI: String { "sip:" + context.lineID + "@samsungims.com" }
+    /// The account headers of REGISTER and SUBSCRIBE, in the order they are sent.
+    private var accountHeaders: [(String, String)] {
+        [("User-Agent", "browserCall"), ("Auth-Server-Url", "https://" + (context.headers["Auth-Server-Url"] ?? "")),
+         ("Access_Token", context.headers["Access-Token"] ?? "")]
+    }
+
     private func send(expires value: Int, timeout: TimeInterval? = nil) async throws -> SIPMessage {
         guard let dispatcher else { throw GalaxyError.rejected("La connessione alle chiamate non è aperta.") }
         cseq += 1
-        let uri = "sip:" + context.lineID + "@samsungims.com"
-        let token = context.headers["Access-Token"] ?? ""
-        let auth = "https://" + (context.headers["Auth-Server-Url"] ?? "")
         let params = ";reg-id=1;+sip.instance=\"urn:duid:\(context.deviceID)\";pc-client=1;i-wlan-node-id=\(wlanNodeID);cmc-version=2.0"
         let branch = SIPBuild.newBranch()
         return try await dispatcher.request("REGISTER sip:samsungims.com SIP/2.0", headers: [
             ("Via", "SIP/2.0/WS \(viaHost);branch=\(branch)"), ("Max-Forwards", "70"),
-            ("To", "<\(uri)>"), ("From", "<\(uri)>;tag=\(fromTag)"),
+            ("To", "<\(lineURI)>"), ("From", "<\(lineURI)>;tag=\(fromTag)"),
             ("Call-ID", callID), ("CSeq", "\(cseq) REGISTER"), ("Contact", "<\(plainContact)>" + params),
-            ("Expires", String(value)), ("Supported", "path, gruu, outbound"), ("User-Agent", "browserCall"),
-            ("Auth-Server-Url", auth), ("Access_Token", token),
-            ("P-Access-Network-Info", "IEEE-802.11;i-wlan-node-id=" + wlanNodeID),
-        ], branch: branch, method: "REGISTER", timeout: timeout ?? timing.requestTimeout)
+            ("Expires", String(value)), ("Supported", "path, gruu, outbound"),
+        ] + accountHeaders + [("P-Access-Network-Info", "IEEE-802.11;i-wlan-node-id=" + wlanNodeID)],
+        branch: branch, method: "REGISTER", timeout: timeout ?? timing.requestTimeout)
     }
 
     private func register(expires value: Int) async throws {
@@ -351,22 +346,17 @@ public struct ReconnectBackoff: Sendable {
     /// SUBSCRIBE (initial or refresh). Returns the granted expiry; a non-2xx answer throws.
     private func subscribe(event: String, accept: String, expires: Int, initial: Bool) async throws -> Int {
         guard let dispatcher else { throw GalaxyError.rejected("La connessione alle chiamate non è aperta.") }
-        let aor = "sip:" + context.lineID + "@samsungims.com"
-        var sub = initial ? nil : subscriptions[event]
-        if sub == nil { sub = Subscription(callID: UUID().uuidString, tag: SIPBuild.token(8), cseq: 0, remoteTag: nil) }
-        sub!.cseq += 1
+        var sub = (initial ? nil : subscriptions[event]) ?? Subscription(callID: UUID().uuidString, tag: SIPBuild.token(8), cseq: 0)
+        sub.cseq += 1
         let branch = SIPBuild.newBranch()
-        let token = context.headers["Access-Token"] ?? ""
-        let auth = "https://" + (context.headers["Auth-Server-Url"] ?? "")
         var headers: [(String, String)] = [("Via", "SIP/2.0/WS \(viaHost);branch=\(branch)"), ("Max-Forwards", "70")]
-        if sub!.remoteTag == nil { headers += serviceRoute.map { ("Route", $0) } }
+        if sub.remoteTag == nil { headers += serviceRoute.map { ("Route", $0) } }
         headers += [
-            ("To", "<\(aor)>" + (sub!.remoteTag.map { ";tag=" + $0 } ?? "")), ("From", "<\(aor)>;tag=\(sub!.tag)"),
-            ("Call-ID", sub!.callID), ("CSeq", "\(sub!.cseq) SUBSCRIBE"), ("Contact", "<\(dialogContact)>"),
-            ("Event", event), ("Expires", String(expires)), ("Accept", accept), ("User-Agent", "browserCall"),
-            ("Auth-Server-Url", auth), ("Access_Token", token),
-        ]
-        let response = try await dispatcher.request("SUBSCRIBE \(aor) SIP/2.0", headers: headers, branch: branch,
+            ("To", "<\(lineURI)>" + (sub.remoteTag.map { ";tag=" + $0 } ?? "")), ("From", "<\(lineURI)>;tag=\(sub.tag)"),
+            ("Call-ID", sub.callID), ("CSeq", "\(sub.cseq) SUBSCRIBE"), ("Contact", "<\(dialogContact)>"),
+            ("Event", event), ("Expires", String(expires)), ("Accept", accept),
+        ] + accountHeaders
+        let response = try await dispatcher.request("SUBSCRIBE \(lineURI) SIP/2.0", headers: headers, branch: branch,
                                                     method: "SUBSCRIBE", timeout: timing.requestTimeout)
         // A loop replaced while this request was in flight must not overwrite the new loop's subscription.
         try Task.checkCancellation()
@@ -376,42 +366,36 @@ public struct ReconnectBackoff: Sendable {
             subscriptions[event] = nil
             throw GalaxyError.rejected("SUBSCRIBE \(event) ha risposto \(code).")
         }
-        sub!.remoteTag = response.tag(of: "to") ?? sub!.remoteTag
+        sub.remoteTag = response.tag(of: "to") ?? sub.remoteTag
         subscriptions[event] = sub
         return Int(response.header("expires") ?? "") ?? min(expires, 3600)
     }
 
-    /// NOTIFYs for our subscriptions are acknowledged here; everything else goes to the controller.
+    /// Server requests outside any live call. The dispatcher has already answered OPTIONS, CANCEL and BYE and
+    /// dropped ACK, so none of them gets here.
     private func routeRequest(_ request: SIPMessage) {
-        if let method = request.method, requestCounts.count < 32 || requestCounts[method] != nil {
-            requestCounts[method, default: 0] += 1
-        }
-        // The dispatcher hands requests of a live call to that call by Call-ID, so a request with a To-tag
-        // that gets here belongs to a dialog that is over (or never was ours): a re-INVITE must not ring as a
-        // new call, nor an UPDATE get 200. NOTIFYs are left alone: our subscriptions' carry a To-tag too.
-        if onRequest == nil, let method = request.method, method != "ACK", method != "NOTIFY", request.tag(of: "to") != nil {
-            dispatcher?.reply(request, 481, "Call/Transaction Does Not Exist")
-            return
-        }
-        if request.method == "INVITE", onRequest == nil, ringsIncoming {
-            ring(request)
-            return
-        }
-        guard request.method == "NOTIFY",
-              let event = request.header("event")?.split(separator: ";").first.map({ String($0).trimmingCharacters(in: .whitespaces).lowercased() }) else {
-            if let onRequest {
-                onRequest(request)
-            } else if request.method == "INVITE" {
+        guard let method = request.method else { return }
+        if requestCounts.count < 32 || requestCounts[method] != nil { requestCounts[method, default: 0] += 1 }
+        guard method == "NOTIFY" else {
+            // The dispatcher hands requests of a live call to that call by Call-ID, so a request with a To-tag
+            // that gets here belongs to a dialog that is over (or never was ours): a re-INVITE must not ring as a
+            // new call, nor an UPDATE get 200. NOTIFYs are left alone: our subscriptions' carry a To-tag too.
+            if request.tag(of: "to") != nil {
+                dispatcher?.reply(request, 481, "Call/Transaction Does Not Exist")
+            } else if method != "INVITE" {
+                dispatcher?.reply(request, 200, "OK")
+            } else if ringsIncoming {
+                ring(request)
+            } else {
                 // Nobody handles calls yet: decline this leg only. 480 does not end the call on the other
                 // devices of the line, unlike a 6xx answer.
                 dispatcher?.reply(request, 480, "Temporarily Unavailable", toTag: SIPBuild.token(8))
-            } else if request.method != "ACK" {
-                dispatcher?.reply(request, 200, "OK")
             }
             return
         }
-        notifyCounts[event, default: 0] += 1
         dispatcher?.reply(request, 200, "OK")
+        guard let event = request.header("event")?.split(separator: ";").first.map({ String($0).trimmingCharacters(in: .whitespaces).lowercased() }) else { return }
+        notifyCounts[event, default: 0] += 1
         if event == "dialog", let body = request.bodyText, let info = DialogInfo.parse(body) { tracker.apply(info) }
         // Only the end of the subscription we hold now counts: a late NOTIFY of an older one is ignored.
         if let state = request.header("subscription-state"), state.lowercased().hasPrefix("terminated"),

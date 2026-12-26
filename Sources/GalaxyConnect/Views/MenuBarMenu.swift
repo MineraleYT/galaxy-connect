@@ -58,11 +58,10 @@ struct MenuBarMenu: View {
             }
 
             MenuSeparator()
-            OpenMainWindowButton(page: .general, title: "Impostazioni…")
+            OpenMainWindowButton(page: .general)
                 .buttonStyle(MenuRowButtonStyle(symbol: "gearshape", shortcut: "⌘,"))
-            MenuRow(title: "Esci da Galaxy Connect", symbol: "power", shortcut: "⌘Q") {
-                NSApp.terminate(nil)
-            }
+            Button("Esci da Galaxy Connect") { NSApp.terminate(nil) }
+                .buttonStyle(MenuRowButtonStyle(symbol: "power", shortcut: "⌘Q"))
         }
         .padding(4)
         .frame(width: 300)
@@ -83,23 +82,6 @@ private extension View {
 private struct MenuSeparator: View {
     var body: some View {
         Rectangle().fill(Theme.border).frame(height: 1).padding(.vertical, 4).padding(.horizontal, -4)
-    }
-}
-
-private struct MenuRow: View {
-    let title: LocalizedStringKey
-    let symbol: String
-    var shortcut: String?
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack {
-                Text(title)
-                Spacer(minLength: 8)
-            }
-        }
-        .buttonStyle(MenuRowButtonStyle(symbol: symbol, shortcut: shortcut))
     }
 }
 
@@ -284,7 +266,7 @@ private struct DeviceMenuRow: View {
         let menu = NSMenu()
         menu.autoenablesItems = false
         if device.connected {
-            if model.storageDeviceID == device.id, case .mounted(let url) = model.storage {
+            if model.storageDeviceID == device.id, case .mounted(let url, _) = model.storage {
                 menu.add("Apri file nel Finder", symbol: "folder") { NSWorkspace.shared.open(url) }
                 menu.add("Scollega file", symbol: "eject") { model.disconnectStorage() }
             } else {

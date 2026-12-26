@@ -242,7 +242,7 @@ extension BLETransport: CBCentralManagerDelegate {
               bytes.count >= 4, bytes[bytes.startIndex] == 0x75, bytes[bytes.startIndex + 1] == 0x00 else { return }
         seenSamsung += 1
         if isKnown { known.samsung += 1 }
-        let header = bytes.dropFirst(2).prefix(3).map { String(format: "%02x", $0) }.joined()
+        let header = bytes.dropFirst(2).prefix(3).hexString
         headers[header, default: 0] += 1
         if bytes.dropFirst(2).starts(with: [0x02, 0x18]) { seenMCF += 1 }
         if let any = Advertisement.decode(bytes, fingerprint: fingerprint) {
@@ -264,7 +264,7 @@ extension BLETransport: CBCentralManagerDelegate {
         }
         guard let psm = context.cocPSM else {
             withoutPSM += 1
-            if DebugLog.verbose { Log.link.info("Account advertisement without CoC PSM") }
+            Log.link.info("Account advertisement without CoC PSM")
             return
         }
         guard memory.backoff.allows(psm: psm) else { heldBack += 1; return }

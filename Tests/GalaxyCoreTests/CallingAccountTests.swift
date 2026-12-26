@@ -59,7 +59,7 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
     func respond(_ route: String, _ request: URLRequest) -> (Int, Any) {
         if let token = request.value(forHTTPHeaderField: "Access-Token"), expiredTokens.contains(token) { return (401, [:]) }
         if request.url!.host == "nms.samsungmdec.com", let store { return store(request) }
-        switch route {
+        switch route.replacingOccurrences(of: "/users/user2", with: "/users/user1") { // both accounts have the same line
         case "GET eu-auth2.samsungosp.com/auth/oauth2/v2/authorize":
             let query = request.url!.query!
             #expect(query.contains("client_id=8f9l37bswj") && query.contains("userauth_token=MASTER"))
@@ -140,9 +140,10 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
         let http = FakeCallServices()
         let account = try makeAccount(http)
         _ = try await account.callingContext()
-        _ = try await account.callingContext()
+        let context = try await account.callingContext()
         #expect(http.log.filter { $0.hasSuffix("/auth/oauth2/token") }.count == 1)
-        _ = try await account.callingContext(forceRefresh: true)
+        await account.forgetCallingToken(of: context)
+        _ = try await account.callingContext()
         #expect(http.log.filter { $0.hasSuffix("/auth/oauth2/token") }.count == 2)
     }
 
@@ -150,7 +151,7 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
         let http = FakeCallServices()
         let account = try makeAccount(http)
         let journal = MemoryJournal()
-        let context = try await account.acquireCallingLease(journal: journal)
+        let context = try await account.enrollDevice(for: [.calls], journal: journal, replacingLeftover: true)
         #expect(http.enrolled == [context.deviceID])
         let stored = try #require(journal.current)
         let entry = try #require(try JSONSerialization.jsonObject(with: stored) as? [String: String])
@@ -166,9 +167,9 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
         let http = FakeCallServices()
         let account = try makeAccount(http)
         let journal = MemoryJournal()
-        let first = try await account.acquireCallingLease(journal: journal)
+        let first = try await account.enrollDevice(for: [.calls], journal: journal, replacingLeftover: true)
         // The app died: enrollment and journal are both still there.
-        _ = try await account.acquireCallingLease(journal: journal)
+        _ = try await account.enrollDevice(for: [.calls], journal: journal, replacingLeftover: true)
         let log = http.log.filter { $0.contains("/devices") }
         #expect(log.contains { $0.hasPrefix("DELETE") && $0.hasSuffix(first.deviceID) })
         #expect(http.enrolled == [first.deviceID])
@@ -179,7 +180,7 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
         let account = try makeAccount(http)
         let first = try await account.callingContext()
         http.enrolled = [first.deviceID]
-        _ = try await account.acquireCallingLease(journal: MemoryJournal())
+        _ = try await account.enrollDevice(for: [.calls], journal: MemoryJournal(), replacingLeftover: true)
         #expect(!http.log.contains { $0.hasPrefix("POST") && $0.hasSuffix("/devices") })
         #expect(http.services[first.deviceID] == ["callforking", "calllogv2"])
     }
@@ -220,7 +221,7 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
         #expect(try await account.recoverCallingLease(journal: journal) == false)
         #expect(http.log.isEmpty) // no journal: no network at all
 
-        let context = try await account.acquireCallingLease(journal: journal)
+        let context = try await account.enrollDevice(for: [.calls], journal: journal, replacingLeftover: true)
         #expect(try await account.recoverCallingLease(journal: journal))
         #expect(http.enrolled.isEmpty && journal.current == nil)
         _ = context
@@ -235,7 +236,7 @@ final class FakeCallServices: HTTPClient, @unchecked Sendable {
         let http = FakeCallServices()
         http.rejectEnrollment = true
         let journal = MemoryJournal()
-        await #expect(throws: GalaxyError.self) { try await makeAccount(http).acquireCallingLease(journal: journal) }
+        await #expect(throws: GalaxyError.self) { try await makeAccount(http).enrollDevice(for: [.calls], journal: journal, replacingLeftover: true) }
         #expect(journal.current == nil)
     }
 

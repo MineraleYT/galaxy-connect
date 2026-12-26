@@ -41,16 +41,9 @@ final class USBWatcher {
     }
 
     private func refresh() {
-        var iterator: io_iterator_t = 0
-        var count = 0
-        if IOServiceGetMatchingServices(kIOMainPortDefault, Self.matching(), &iterator) == KERN_SUCCESS {
-            while case let service = IOIteratorNext(iterator), service != 0 {
-                count += 1
-                IOObjectRelease(service)
-            }
-            IOObjectRelease(iterator)
-        }
-        let now = count > 0
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, Self.matching())
+        let now = service != 0
+        if now { IOObjectRelease(service) }
         guard now != attached else { return }
         attached = now
         Log.link.info("Samsung USB device \(now ? "attached" : "detached", privacy: .public)")

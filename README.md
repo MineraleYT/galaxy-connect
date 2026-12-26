@@ -13,9 +13,9 @@
 > [Issues](https://github.com/MineraleYT/galaxy-connect/issues).
 
 <p align="center">
-  <img src="docs/media/galaxy-connect-tour.gif" alt="A tour of Galaxy Connect: drag the phone onto the Mac, Multi Control, the device panel and the shared clipboard">
+  <img src="docs/media/galaxy-connect-tour.webp" alt="A tour of Galaxy Connect: drag the phone onto the Mac, Multi Control, the device panel, the shared clipboard, messages and calls">
   <br>
-  <a href="https://github.com/user-attachments/assets/2e5a6a4f-e881-43eb-91a4-932c1b5988c1">Watch the full video with sound</a>
+  <a href="docs/media/galaxy-connect-tour.mp4">Watch the full video with sound</a>
 </p>
 
 ## What it does
@@ -37,7 +37,7 @@ Control, or click it to open its panel with everything it can do.
 | Take photo, scan document | From the menu bar: the phone takes it, the result lands in the clipboard and Downloads | Working |
 | Calls | Calls to the phone ring on the Mac too, with the caller's name from the phone's contacts; answer and talk through the Mac. Music and videos on the Mac pause during the call | Beta |
 | Messages | Read and send the phone's text messages (SMS) from the Mac. No MMS or RCS chats | Beta |
-| Second screen | A Galaxy Tab as a second display, over a USB cable | Beta |
+| Second screen | A Galaxy Tab as a second display, over a USB cable. Up to 120 Hz on Galaxy Tab S models that have it | Beta |
 | Media control | What the phone plays, with play/pause, next, previous and volume, in the app and the menu bar | Beta |
 | Galaxy Buds | Buds switch to the Mac by themselves when it starts playing audio | Beta |
 | Find | The Mac in Samsung Find on your Galaxy devices, with its location and battery; "Search nearby" makes it play a sound | Beta |
@@ -204,15 +204,16 @@ unused ones), then translate the ones it lists. `--check` validates the catalog.
 
 ### Debugging
 
-Turn on **Debug mode** in General to see the app's log live, then copy or export it. To start
-with it on and the log printed in Terminal:
+**About > Copy Log** copies what the app logged since it was opened, for a bug report. Names,
+network addresses, accounts and IDs are replaced with labels such as `<ip-1>`. To see the log
+live in Terminal, without those replacements:
 
 ```sh
 GALAXY_CONNECT_DEBUG=1 "dist/Galaxy Connect.app/Contents/MacOS/GalaxyConnect"
 ```
 
-`GALAXY_CONNECT_DEBUG=2` (or **Verbose log**) also logs every packet exchanged with phones
-and tablets. The same messages are in the system log:
+The log includes every packet exchanged with phones and tablets (type and size, not the
+contents). The same messages are in the system log:
 `log show --last 10m --predicate 'subsystem == "io.github.mineraleyt.galaxyconnect"' --info`.
 Anything private (tokens, keys, clipboard contents) shows as `<private>`.
 
@@ -252,6 +253,11 @@ The protocol knowledge comes from the reverse engineering in
 [galaxy-continuity-mac](https://github.com/barnabe-jouanard/galaxy-continuity-mac)
 by Barnabé Jouanard (MIT). The design follows
 [T3 Code](https://github.com/pingdotgg/t3code). See [NOTICE.md](NOTICE.md).
+
+The tour uses two 3D models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), with
+their screens and materials changed:
+[MacBook Pro 14"](https://sketchfab.com/3d-models/f6b0b940fb6a4286b18a674ef32af2d3) by akshatmittal and
+[Galaxy S25 Ultra](https://sketchfab.com/3d-models/9cdcd5cff5e9496e88820d306acf4455) by Roberto Domínguez.
 
 Not affiliated with Samsung. Galaxy is a trademark of Samsung Electronics.
 

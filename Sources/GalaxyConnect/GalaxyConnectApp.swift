@@ -115,10 +115,9 @@ struct OpenMainWindowButton: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(AppModel.self) private var model
     var page: Page
-    var title: LocalizedStringKey = "Impostazioni…"
 
     var body: some View {
-        Button(title) {
+        Button("Impostazioni…") {
             model.page = page
             openWindow(id: WindowID.main)
             NSApp.activate()

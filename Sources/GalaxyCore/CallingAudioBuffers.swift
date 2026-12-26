@@ -31,19 +31,13 @@ final class RealtimeTryLock: @unchecked Sendable {
 /// Overflow drops the oldest samples; underflow returns fewer samples than requested.
 ///
 /// The real-time audio thread reads with `tryRead`, which never waits: when another thread holds the ring
-/// (a 20 ms write, `clear`, a diagnostics read) it gets nil and plays silence for that buffer instead of
+/// (a 20 ms write or `clear`) it gets nil and plays silence for that buffer instead of
 /// blocking behind a lower-priority thread. Overflow moves the read position, so a lock-free
 /// single-producer ring would not fit; the critical sections are a few hundred sample copies.
 public final class PCMRing: @unchecked Sendable {
     private let storage: UnsafeMutablePointer<Int16>
     private var head = 0
     private var count = 0
-    private var overflowedTotal = 0
-    private var underflowedTotal = 0
-    private var contendedTotal = 0
-    /// `tryRead` calls that found the ring busy and are not yet in `contendedTotal`. Only the reading thread
-    /// touches it; it is folded into the total under the lock by that thread's next read.
-    private var contendedSinceLastRead = 0
     private let lock = RealtimeTryLock()
     public let capacity: Int
 
@@ -60,16 +54,11 @@ public final class PCMRing: @unchecked Sendable {
     }
 
     public var available: Int { lock.lock(); defer { lock.unlock() }; return count }
-    public var overflowed: Int { lock.lock(); defer { lock.unlock() }; return overflowedTotal }
-    public var underflowed: Int { lock.lock(); defer { lock.unlock() }; return underflowedTotal }
-    /// `tryRead` calls that found the ring busy and returned nothing (counted from the reader's next read).
-    public var contended: Int { lock.lock(); defer { lock.unlock() }; return contendedTotal }
 
     public func write(_ samples: UnsafeBufferPointer<Int16>) {
         lock.lock(); defer { lock.unlock() }
         var input = samples
         if input.count > capacity {
-            overflowedTotal += input.count - capacity
             input = UnsafeBufferPointer(rebasing: input[(input.count - capacity)...])
         }
         let free = capacity - count
@@ -77,7 +66,6 @@ public final class PCMRing: @unchecked Sendable {
             let drop = input.count - free
             head = (head + drop) % capacity
             count -= drop
-            overflowedTotal += drop
         }
         var tail = (head + count) % capacity
         for sample in input {
@@ -101,13 +89,8 @@ public final class PCMRing: @unchecked Sendable {
     /// For the real-time audio thread: like `read`, but returns nil at once, without waiting and without
     /// touching the ring, when another thread holds it. Call it from one reading thread only.
     public func tryRead(into output: UnsafeMutableBufferPointer<Int16>) -> Int? {
-        guard lock.tryLock() else {
-            contendedSinceLastRead &+= 1
-            return nil
-        }
+        guard lock.tryLock() else { return nil }
         defer { lock.unlock() }
-        contendedTotal += contendedSinceLastRead
-        contendedSinceLastRead = 0
         return take(into: output)
     }
 
@@ -122,7 +105,6 @@ public final class PCMRing: @unchecked Sendable {
         }
         head = (head + n) % capacity
         count -= n
-        if n < output.count { underflowedTotal += 1 }
         return n
     }
 

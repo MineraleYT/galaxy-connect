@@ -3,11 +3,12 @@ import CoreMedia
 import CVirtualDisplay
 import GalaxyCore
 import Network
+import os
 import ScreenCaptureKit
 import VideoToolbox
 
 /// Galaxy Tab as a second display: a virtual display on the Mac, captured,
-/// encoded to H.264 and sent as a Miracast stream to the tablet's Second
+/// encoded (HEVC at 120 Hz, else H.264) and sent as a Miracast stream to the tablet's Second
 /// screen app.
 ///
 /// Everything goes over the USB cable, through Samsung's own USB channel
@@ -37,11 +38,11 @@ final class SecondScreenController {
         let parts = (UserDefaults.standard.string(forKey: "experimental.secondScreen.size") ?? "").split(separator: "x").compactMap { Int($0) }
         return parts.count == 2 ? (parts[0], parts[1]) : (1920, 1080)
     }
-    /// Frames per second of the virtual display, capture and encoder.
-    /// `experimental.secondScreen.fps` (the Tab S9 panel runs at up to 120).
-    nonisolated static var fps: Int {
+    /// Refresh rate to aim for on this tablet model.
+    /// `experimental.secondScreen.fps` (30...120) overrides it.
+    static func refreshRate(model: String?) -> Int {
         let value = UserDefaults.standard.integer(forKey: "experimental.secondScreen.fps")
-        return (30...120).contains(value) ? value : 60
+        return (30...120).contains(value) ? value : SecondScreen.refreshRate(model: model)
     }
     static var width: Int { size.width }
     static var height: Int { size.height }
@@ -59,6 +60,10 @@ final class SecondScreenController {
     private var rtsp: NWConnection?
     private var mice: NWConnection?
     private var source = WFDSource()
+    private var refreshRate = 60
+    /// Frames per second of the virtual display, capture and encoder. Above 60
+    /// only with HEVC: the H.264 encoder cannot keep up.
+    private var fps: Int { source.codec == .hevc ? refreshRate : min(60, refreshRate) }
     private var streamer: SecondScreenStreamer?
     private var keepAlive: Timer?
     private var videoTarget: SecondScreenStreamer.Target?
@@ -81,7 +86,8 @@ final class SecondScreenController {
     }
 
     /// Call right after asking the tablet to start Second screen (USB mode).
-    func start(tabletIP: String?) {
+    /// `model`: the tablet's ("SM-X710"), which tells its panel's refresh rate.
+    func start(tabletIP: String?, model: String?) {
         stop()
         source = WFDSource()
         loggedSinkParameters = false
@@ -90,6 +96,9 @@ final class SecondScreenController {
         source.extraParameters = defaults.stringArray(forKey: "experimental.secondScreen.m4") ?? []
         if let audio = defaults.string(forKey: "experimental.secondScreen.audioCodecs") { source.audioCodecs = audio }
         source.uibcPort = Int(Self.uibcPort)
+        refreshRate = Self.refreshRate(model: model)
+        source.preferHEVC = refreshRate > 60
+        source.hevcSize = Self.size
         sourceID = UUID()
         let session = UUID()
         self.session = session
@@ -219,6 +228,9 @@ final class SecondScreenController {
             case .ended(let reason):
                 Log.link.error("Second screen: USB channel failed: \(reason, privacy: .public)")
                 link.stop()
+                // An earlier session over adb may still hold our ports on the
+                // tablet: the channel cannot open them until adb lets go.
+                await ADBBridge.releaseReverse([Self.rtspPort, Self.uibcPort])
             case .silent:
                 // A daemon restarted by Android reads nothing until the gadget binds again.
                 link.stop()
@@ -238,10 +250,9 @@ final class SecondScreenController {
 
     private static func waitUntilReady(_ link: USBTunnelLink) async -> TunnelStart {
         await withCheckedContinuation { continuation in
-            var done = false
+            let finished = OneShot()
             let finish: (TunnelStart) -> Void = { result in
-                guard !done else { return }
-                done = true
+                guard finished.set() else { return }
                 link.onReady = nil
                 continuation.resume(returning: result)
             }
@@ -298,13 +309,9 @@ final class SecondScreenController {
         let message = MICE.sourceReady(name: name, rtspPort: Self.rtspPort, sourceID: sourceID)
         var closedByPeer = false
         let ok: Bool = await withCheckedContinuation { continuation in
-            var resumed = false
+            let finished = OneShot()
             let finish: @Sendable (Bool) -> Void = { value in
-                DispatchQueue.main.async {
-                    guard !resumed else { return }
-                    resumed = true
-                    continuation.resume(returning: value)
-                }
+                if finished.set() { continuation.resume(returning: value) }
             }
             connection.stateUpdateHandler = { state in
                 switch state {
@@ -538,7 +545,7 @@ final class SecondScreenController {
                     return
                 }
             }
-            let display = await Self.makeDisplay()
+            let display = await Self.makeDisplay(fps: fps)
             // Stopped (or restarted) while macOS was bringing the display up.
             guard displayRequest == request, let videoTarget else { return }
             displayRequest = nil
@@ -553,7 +560,7 @@ final class SecondScreenController {
     private func startStreaming(on display: CGVirtualDisplay, target videoTarget: SecondScreenStreamer.Target, port: Int) {
         self.display = display
         let streamer = SecondScreenStreamer(displayID: display.displayID, width: Self.width, height: Self.height,
-                                            target: videoTarget, port: UInt16(port))
+                                            fps: fps, codec: source.codec, target: videoTarget, port: UInt16(port))
         self.streamer = streamer
         streamer.onError = { [weak self, weak streamer] message in
             DispatchQueue.main.async {
@@ -571,7 +578,7 @@ final class SecondScreenController {
                     streamer.stop()
                     return
                 }
-                Log.link.info("Second screen: streaming display \(display.displayID, privacy: .public) (\(String(describing: videoTarget), privacy: .public), port \(port, privacy: .public))")
+                Log.link.info("Second screen: streaming display \(display.displayID, privacy: .public) at \(self.fps, privacy: .public) Hz (\(String(describing: videoTarget), privacy: .public), port \(port, privacy: .public))")
                 self.state = .streaming
             } catch {
                 guard self.streamer === streamer else {
@@ -581,15 +588,13 @@ final class SecondScreenController {
                 self.fail(String(describing: error))
             }
         }
-        keepAlive = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.perform(self.source.keepAlive())
-            }
+        keepAlive = .repeatingInMenus(every: 20) { [weak self] in
+            guard let self else { return }
+            self.perform(self.source.keepAlive())
         }
     }
 
-    private static func makeDisplay() async -> CGVirtualDisplay? {
+    private static func makeDisplay(fps: Int) async -> CGVirtualDisplay? {
         let descriptor = CGVirtualDisplayDescriptor()
         descriptor.queue = DispatchQueue.main
         descriptor.name = "Galaxy Tab"
@@ -615,11 +620,16 @@ final class SecondScreenController {
         // the requested size) as the current one. ScreenCaptureKit would then
         // capture 1280x800 and scale it up to 2560x1600, wasting four times the
         // bandwidth for no extra detail. Select the mode we actually asked for.
-        if let modes = CGDisplayCopyAllDisplayModes(display.displayID, nil) as? [CGDisplayMode],
-           let mode = modes.first(where: { $0.width == width && $0.height == height }) {
-            CGDisplaySetDisplayMode(display.displayID, mode, nil)
+        // The switch is asynchronous too, and one made too early is lost: repeat until it holds.
+        var actual = (CGDisplayPixelsWide(display.displayID), CGDisplayPixelsHigh(display.displayID))
+        for _ in 0..<20 where actual != (width, height) {
+            if let modes = CGDisplayCopyAllDisplayModes(display.displayID, nil) as? [CGDisplayMode],
+               let mode = modes.first(where: { $0.width == width && $0.height == height }) {
+                CGDisplaySetDisplayMode(display.displayID, mode, nil)
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+            actual = (CGDisplayPixelsWide(display.displayID), CGDisplayPixelsHigh(display.displayID))
         }
-        let actual = (CGDisplayPixelsWide(display.displayID), CGDisplayPixelsHigh(display.displayID))
         guard actual == (width, height) else {
             Log.link.error("Second screen: virtual display is \(actual.0, privacy: .public)x\(actual.1, privacy: .public), wanted \(width, privacy: .public)x\(height, privacy: .public)")
             return nil
@@ -628,14 +638,24 @@ final class SecondScreenController {
     }
 }
 
-/// Captures one display and sends it as H.264/MPEG-TS/RTP. Runs on its own queue.
+/// Captures one display and sends it as H.264 or HEVC/MPEG-TS/RTP. Runs on its own queues.
 final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     var onError: ((String) -> Void)?
 
     private let displayID: CGDirectDisplayID
     private let width: Int
     private let height: Int
+    private let fps: Int
+    private let codec: WFDVideoCodec
+    /// Capture and encoder input.
     private let queue = DispatchQueue(label: "galaxyconnect.secondscreen", qos: .userInteractive)
+    /// Encoder output. Apart from `queue`: submitting a frame blocks while the encoder is busy,
+    /// and finished frames must not wait behind it.
+    private let sendQueue = DispatchQueue(label: "galaxyconnect.secondscreen.send", qos: .userInteractive)
+    /// Frames submitted to the encoder and not out yet.
+    private let encoding = OSAllocatedUnfairLock(initialState: 0)
+    /// More than this and new frames are skipped: a queue would only add delay.
+    private static let maxEncoding = 3
     enum Target {
         /// Length-framed over TCP to our relay on the tablet (adb forward), which sends UDP locally.
         case relay(port: UInt16)
@@ -649,6 +669,7 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private let tunnel: USBTunnelLink?
     private let port: UInt16
     private let framed: Bool
+    private var overCable: Bool { tunnel != nil || framed }
     /// Guards `stopped`, `stream` and `refresh`: `stop()` runs on the main
     /// actor while `start()` is still awaiting ScreenCaptureKit elsewhere.
     private let lifecycle = NSLock()
@@ -674,13 +695,17 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private let statsEnabled = UserDefaults.standard.bool(forKey: "experimental.secondScreen.stats")
     private var stats = PipelineStats()
     private var lastStamp = 0.0
-    /// How far PTS ends up behind real time (`experimental.secondScreen.ptsLagMs`, 0 turns it off).
-    private let ptsLag: Double = {
-        guard let value = UserDefaults.standard.object(forKey: "experimental.secondScreen.ptsLagMs") as? Int else { return 0.5 }
-        return Double(min(2000, max(0, value))) / 1000
+    /// Used on `sendQueue` only. 28 ms is what a Tab S9 needs; less and frames miss their refresh
+    /// now and then (`experimental.secondScreen.leadMs`).
+    private var pacing: SinkPacing = {
+        let value = UserDefaults.standard.integer(forKey: "experimental.secondScreen.leadMs")
+        return SinkPacing(lead: (1...200).contains(value) ? Double(value) / 1000 : 0.028)
     }()
 
-    init(displayID: CGDirectDisplayID, width: Int, height: Int, target: Target, port: UInt16) {
+    init(displayID: CGDirectDisplayID, width: Int, height: Int, fps: Int, codec: WFDVideoCodec, target: Target, port: UInt16) {
+        self.fps = fps
+        self.codec = codec
+        packetizer.codec = codec
         self.displayID = displayID
         self.width = width
         self.height = height
@@ -732,10 +757,10 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         // Half the display's frame period: at exactly 1/60 ScreenCaptureKit skips
         // a refresh now and then (57-58 fps, a visible stutter on the tablet);
         // the display itself still caps delivery at its refresh rate.
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(SecondScreenController.fps * 2))
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps * 2))
         configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         configuration.showsCursor = true
-        configuration.queueDepth = 4
+        configuration.queueDepth = fps > 60 ? 8 : 4
         let stream = SCStream(filter: SCContentFilter(display: target, excludingWindows: []), configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
@@ -816,32 +841,43 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
 
     private func makeEncoder() throws {
         var session: VTCompressionSession?
-        let status = VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height), codecType: kCMVideoCodecType_H264,
-                                                encoderSpecification: [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true] as CFDictionary,
+        // Low-latency rate control encodes one frame at a time, ~9 ms each at 2560x1600: at most
+        // ~108 fps, and past that it blocks. HEVC without it keeps 120 fps up to 2960x1848
+        // at the same ~8-10 ms per frame (M4 Pro).
+        let hevc = codec == .hevc
+        let status = VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height),
+                                                codecType: hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264,
+                                                encoderSpecification: hevc ? nil : [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true] as CFDictionary,
                                                 imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil,
                                                 compressionSessionOut: &session)
-        guard status == noErr, let session else { throw GalaxyError.rejected(String(localized: "Encoder H.264 non disponibile (\(status)).")) }
+        guard status == noErr, let session else { throw GalaxyError.rejected(String(localized: "Encoder video non disponibile (\(status)).")) }
         // 0.18 bit per pixel at 30 fps: 12 Mbps at 1080p, ~22 Mbps at 2560x1600.
         // The old fixed 10 Mbps is below what a 2560x1600 desktop needs, and the
         // tablet compensates by smearing chroma ("colours change").
+        var bitrate = min(40_000_000, max(12_000_000, Int(Double(width * height) * 30 * 0.18)))
+        // The fast HEVC encoder needs more to look as good, above all in dark gradients such as the
+        // menu bar, which flickered at 22 Mbps: 60 Mbps for 2560x1600 at 120 fps. The cable takes
+        // ~100, but at 80 a Tab S9 no longer decodes 2960x1848 in time.
+        if hevc, overCable { bitrate = min(60_000_000, max(25_000_000, Int(Double(width * height * fps) * 0.122))) }
         // A key frame every second (~120 KB for a busy 2560x1600 desktop) took
         // ~15-20 ms through the tablet's USB daemon and made the picture skip.
-        // Nothing is lost on the USB channel, and the sink asks for one when it
-        // needs it (wfd_idr_request), so a long interval is enough.
-        let keyFrameSeconds = 10
-        let bitrate = min(40_000_000, max(12_000_000, Int(Double(width * height) * 30 * 0.18)))
-        let properties: [CFString: Any] = [
+        // With HEVC they reach 1 MB: 90 ms without a new picture. Nothing is lost on
+        // the cable, and the sink asks for one when it needs it (wfd_idr_request), so
+        // there we send no others. Over Wi-Fi one every 10 s repairs what is lost.
+        let keyFrameSeconds = overCable ? 3600 : 10
+        var properties: [CFString: Any] = [
             kVTCompressionPropertyKey_RealTime: true,
-            kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_ConstrainedHigh_AutoLevel,
+            // 10 bits, also from 8-bit frames: gradients keep their steps apart at the same bitrate.
+            kVTCompressionPropertyKey_ProfileLevel: hevc ? kVTProfileLevel_HEVC_Main10_AutoLevel : kVTProfileLevel_H264_ConstrainedHigh_AutoLevel,
             kVTCompressionPropertyKey_AllowFrameReordering: false,
             // One reference frame: the SPS then declares max_dec_frame_buffering 1.
             // With VideoToolbox's default (11) the tablet's Qualcomm decoder
             // sizes its output delay to 17 frames and holds pictures back.
             kVTCompressionPropertyKey_ReferenceBufferCount: 1,
-            kVTCompressionPropertyKey_MaxKeyFrameInterval: SecondScreenController.fps * keyFrameSeconds,
+            kVTCompressionPropertyKey_MaxKeyFrameInterval: fps * keyFrameSeconds,
             kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: keyFrameSeconds,
             kVTCompressionPropertyKey_AverageBitRate: bitrate,
-            kVTCompressionPropertyKey_ExpectedFrameRate: SecondScreenController.fps,
+            kVTCompressionPropertyKey_ExpectedFrameRate: fps,
             // ScreenCaptureKit hands us BT.709 video-range 4:2:0. Without
             // these the SPS leaves the colour space unspecified and the sink
             // guesses (green/magenta casts).
@@ -849,6 +885,8 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
             kVTCompressionPropertyKey_TransferFunction: kCMFormatDescriptionTransferFunction_ITU_R_709_2,
             kVTCompressionPropertyKey_YCbCrMatrix: kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2,
         ]
+        // Low-latency rate control refuses it, and is as fast already.
+        if hevc { properties[kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality] = true }
         for (key, value) in properties { VTSessionSetProperty(session, key: key, value: value as CFTypeRef) }
         VTCompressionSessionPrepareToEncodeFrames(session)
         encoder = session
@@ -858,6 +896,13 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
     /// at the refresh rate. Repeats of the last frame have none and use "now".
     private func encode(_ buffer: CVPixelBuffer, capturedAt: Double? = nil) {
         guard let encoder else { return }
+        // Skip whole frames while USB is behind: dropped packets would break the picture.
+        if let tunnel, tunnel.isBehind { return }
+        guard encoding.withLock({ count in
+            guard count < Self.maxEncoding else { return false }
+            count += 1
+            return true
+        }) else { return }
         let submitted = CACurrentMediaTime()
         lastFrameAt = Date()
         // PTS from the composition time, not from when the frame reached us:
@@ -866,35 +911,33 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         let stamp = max(capturedAt ?? submitted, lastStamp + 0.001)
         lastStamp = stamp
         let captureDelay = capturedAt.map { submitted - $0 }
-        // Samsung's sink shows each frame at PTS + (arrival - PTS of the first
-        // frame), which held decoded frames ~57 ms on a Tab S9. Letting PTS fall
-        // behind real time (5% until it lags by `ptsLag`, then steady) makes every
-        // frame late for that schedule: the sink shows it as soon as it is decoded.
-        // PTS stays monotonic, so the sink never resets its offset.
-        let elapsed = stamp - start
-        let now = elapsed - min(elapsed * 0.05, ptsLag)
-        let pts = CMTime(seconds: now, preferredTimescale: 90_000)
+        // Only orders the frames for the encoder: `pacing` makes the PTS the sink sees.
+        let pts = CMTime(seconds: stamp - start, preferredTimescale: 90_000)
         var options: CFDictionary?
         if forceKeyFrame {
             options = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary
             forceKeyFrame = false
         }
-        VTCompressionSessionEncodeFrame(encoder, imageBuffer: buffer, presentationTimeStamp: pts, duration: .invalid,
-                                        frameProperties: options, infoFlagsOut: nil) { [weak self] status, _, sample in
-            guard status == noErr, let sample, let self else { return }
+        let status = VTCompressionSessionEncodeFrame(encoder, imageBuffer: buffer, presentationTimeStamp: pts, duration: .invalid,
+                                                     frameProperties: options, infoFlagsOut: nil) { [weak self] status, _, sample in
+            guard let self else { return }
+            self.encoding.withLock { $0 -= 1 }
+            guard status == noErr, let sample else { return }
             let encoded = CACurrentMediaTime()
-            self.queue.async {
+            self.sendQueue.async {
                 if self.statsEnabled {
                     self.stats.add(capture: captureDelay, encode: encoded - submitted, queued: CACurrentMediaTime() - encoded,
                                    bytes: sample.totalSampleSize, keyFrame: !((CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]])?.first?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false))
                 }
-                self.send(sample)
+                self.send(sample, captured: stamp, isRepeat: capturedAt == nil)
                 if self.statsEnabled { self.measureSend(since: encoded) }
             }
         }
+        // Refused outright: the handler above never runs.
+        if status != noErr { encoding.withLock { $0 -= 1 } }
     }
 
-    private func send(_ sample: CMSampleBuffer) {
+    private func send(_ sample: CMSampleBuffer, captured: Double, isRepeat: Bool) {
         guard let block = sample.dataBuffer, let format = sample.formatDescription else { return }
         let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]]
         let keyFrame = !(attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false)
@@ -902,19 +945,7 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         var annexB = Data()
         let startCode: [UInt8] = [0, 0, 0, 1]
         if keyFrame {
-            var count = 0
-            CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, parameterSetIndex: 0, parameterSetPointerOut: nil,
-                                                               parameterSetSizeOut: nil, parameterSetCountOut: &count, nalUnitHeaderLengthOut: nil)
-            for index in 0..<count {
-                var pointer: UnsafePointer<UInt8>?
-                var size = 0
-                if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, parameterSetIndex: index, parameterSetPointerOut: &pointer,
-                                                                      parameterSetSizeOut: &size, parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil) == noErr,
-                   let pointer {
-                    annexB += startCode
-                    annexB += Data(bytes: pointer, count: size)
-                }
-            }
+            for parameterSet in parameterSets(of: format) { annexB += startCode + parameterSet }
         }
         // AVCC (4-byte big-endian lengths) -> Annex B.
         var length = 0
@@ -932,7 +963,7 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
             offset += size
         }
 
-        let pts = UInt64(max(0, sample.presentationTimeStamp.seconds) * 90_000)
+        let pts = pacing.timestamp(captured: captured, sent: CACurrentMediaTime(), bytes: length, isRepeat: isRepeat)
         for datagram in packetizer.packetize(accessUnit: annexB, pts90k: pts, keyFrame: keyFrame) {
             if let tunnel {
                 tunnel.send(datagram: datagram, to: port)
@@ -945,14 +976,27 @@ final class SecondScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @u
         if frames % 600 == 1 { Log.link.info("Second screen: \(self.frames, privacy: .public) frames sent") }
     }
 
+    /// SPS and PPS (HEVC: VPS too), sent before every key frame.
+    private func parameterSets(of format: CMFormatDescription) -> [Data] {
+        let read = codec == .hevc ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex : CMVideoFormatDescriptionGetH264ParameterSetAtIndex
+        var count = 0
+        _ = read(format, 0, nil, nil, &count, nil)
+        return (0..<count).compactMap { index in
+            var pointer: UnsafePointer<UInt8>?
+            var size = 0
+            guard read(format, index, &pointer, &size, nil, nil) == noErr, let pointer else { return nil }
+            return Data(bytes: pointer, count: size)
+        }
+    }
+
     /// Time from the encoder's output until the frame's last USB transfer completed.
     private func measureSend(since encoded: Double) {
         let done: () -> Void = { [weak self] in
             let elapsed = CACurrentMediaTime() - encoded
-            self?.queue.async {
+            self?.sendQueue.async {
                 guard let self else { return }
                 self.stats.addSent(elapsed)
-                if let line = self.stats.report() { Log.link.info("Second screen stats: \(line, privacy: .public)") }
+                if let line = self.stats.report() { Log.link.info("Second screen stats: \(line, privacy: .public); shown \(Int(self.pacing.delay * 1000), privacy: .public) ms after capture") }
             }
         }
         if let tunnel { tunnel.whenSent(done) } else { done() }
@@ -976,6 +1020,15 @@ enum ADBBridge {
         for arguments in [["-d", "forward", "tcp:\(micePort)", "tcp:\(micePort)"]] + ports.map({ ["-d", "reverse", "tcp:\($0)", "tcp:\($0)"] }) {
             let (status, _) = await run(adb, arguments)
             Log.link.info("Second screen: adb \(arguments.joined(separator: " "), privacy: .public) -> \(status, privacy: .public)")
+        }
+    }
+
+    /// Removes the reverse forwards `prepare` made. They outlive the session, and the app.
+    static func releaseReverse(_ ports: [UInt16]) async {
+        guard let adb else { return }
+        for port in ports {
+            let (status, _) = await run(adb, ["-d", "reverse", "--remove", "tcp:\(port)"])
+            if status == 0 { Log.link.notice("Second screen: adb still held port \(port, privacy: .public) on the tablet, released") }
         }
     }
 
@@ -1051,11 +1104,14 @@ enum ADBBridge {
             process.arguments = arguments
             process.standardOutput = pipe
             process.standardError = FileHandle.nullDevice
-            let result = RunResult(continuation)
+            let finished = OneShot()
+            let finish: @Sendable (Int32, Data) -> Void = { status, data in
+                if finished.set() { continuation.resume(returning: (status, String(decoding: data, as: UTF8.self))) }
+            }
             let exited = DispatchSemaphore(value: 0)
             process.terminationHandler = { _ in exited.signal() }
             do { try process.run() } catch {
-                result.finish(-1, Data())
+                finish(-1, Data())
                 return
             }
             // Drain stdout while the process runs: reading only after it exits
@@ -1063,32 +1119,16 @@ enum ADBBridge {
             DispatchQueue.global(qos: .userInitiated).async {
                 let data = pipe.fileHandleForReading.readDataToEndOfFile()
                 exited.wait()
-                result.finish(process.terminationStatus, data)
+                finish(process.terminationStatus, data)
             }
             let seconds = Double(timeout.components.seconds)
             DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
                 guard process.isRunning else { return }
                 Log.link.error("Second screen: adb \(arguments.first ?? "", privacy: .public) timed out")
                 process.terminate()
-                result.finish(-1, Data())
+                finish(-1, Data())
             }
         }
-    }
-}
-
-/// Resumes a `run` continuation exactly once.
-private final class RunResult: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<(Int32, String), Never>?
-
-    init(_ continuation: CheckedContinuation<(Int32, String), Never>) { self.continuation = continuation }
-
-    func finish(_ status: Int32, _ data: Data) {
-        lock.lock()
-        let pending = continuation
-        continuation = nil
-        lock.unlock()
-        pending?.resume(returning: (status, String(decoding: data, as: UTF8.self)))
     }
 }
 

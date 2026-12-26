@@ -9,6 +9,8 @@ private final class FakeKeychain: HandoffStore {
     /// Builds whose items this build may use without asking ("Consenti sempre").
     var allowed: Set<String> = []
     var failWrites = false
+    var failListing = false
+    private(set) var listings = 0
 
     init(build: String) { self.build = build }
 
@@ -17,7 +19,10 @@ private final class FakeKeychain: HandoffStore {
         return item.owner == build || allowed.contains(item.owner)
     }
 
-    func keys() -> [String]? { Array(items.keys) }
+    func keys() -> [String]? {
+        listings += 1
+        return failListing ? nil : Array(items.keys)
+    }
 
     func readWithoutAsking(_ key: String) -> Data? {
         guard let item = items[key], mayUse(key) else { return nil }
@@ -99,6 +104,45 @@ private final class FakeKeychain: HandoffStore {
         keychain.items["samsung-account"] = ("old", a)
         keychain.build = "new"
         #expect(KeychainHandoff.takeBack(keychain, file: file) == 0)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    /// Nearly every launch: nothing was handed over.
+    @Test func withoutAFileNothingHappens() throws {
+        let keychain = FakeKeychain(build: "new")
+        let folder = file.deletingLastPathComponent()
+        #expect(KeychainHandoff.takeBack(keychain, file: file) == 0)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        #expect(KeychainHandoff.takeBack(keychain, file: file) == 0)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+        #expect(keychain.items.isEmpty)
+        #expect(keychain.listings == 0)
+    }
+
+    @Test func removesAFileWithoutItems() {
+        let keychain = FakeKeychain(build: "new")
+        #expect(KeychainHandoff.write([:], to: file))
+        #expect(KeychainHandoff.takeBack(keychain, file: file) == 0)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(keychain.items.isEmpty)
+        #expect(keychain.listings == 0)
+    }
+
+    @Test(arguments: [false, true]) func listsTheKeychainOnceWhenWritesFail(failListing: Bool) {
+        let keychain = FakeKeychain(build: "new")
+        let waiting = ["account-profile": b, "phone-book-key": a, "samsung-account": a]
+        #expect(KeychainHandoff.write(waiting, to: file))
+        keychain.failWrites = true
+        keychain.failListing = failListing // no answer is not asked again either
+        #expect(KeychainHandoff.takeBack(keychain, file: file) == 0)
+        #expect(keychain.listings == 1)
+        #expect(KeychainHandoff.read(file) == waiting)
+
+        keychain.failWrites = false
+        #expect(KeychainHandoff.takeBack(keychain, file: file) == 3)
+        #expect(keychain.listings == 1) // not needed when every write succeeds
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 

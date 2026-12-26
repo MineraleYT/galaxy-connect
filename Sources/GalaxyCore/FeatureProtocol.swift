@@ -71,7 +71,6 @@ public enum FeatureProtocol {
     public struct Handshake: Sendable {
         let key: Data
         let localNonce: Data
-        public private(set) var iv: Data?
 
         public init(appKey: Data, nonce: Data = SessionCrypto.randomBytes(16)) {
             key = appKey
@@ -90,8 +89,8 @@ public enum FeatureProtocol {
             ])
         }
 
-        /// Verify the phone's type-5 packet; afterwards `iv` is set.
-        public mutating func finish(_ packet: CommandPacket) throws {
+        /// Verify the phone's type-5 packet. The channel's IV is our own nonce.
+        public func finish(_ packet: CommandPacket) throws -> Channel {
             let json = try open(packet, type: 5)
             guard let proof = json["HNE"] as? String, (try? SignInCrypto.hexBytes(proof)) == [UInt8](SHA256.hash(data: localNonce)) else {
                 throw GalaxyError.rejected("La prova del telefono non corrisponde.")
@@ -99,7 +98,7 @@ public enum FeatureProtocol {
             guard json["TT"] as? Int == 1102, json["DT"] as? Int == 11, [0, 1].contains(json["ET"] as? Int ?? -1) else {
                 throw GalaxyError.rejected("Modalità della funzione non supportata.")
             }
-            iv = localNonce
+            return Channel(key: key, iv: localNonce)
         }
 
         func open(_ packet: CommandPacket, type: UInt64) throws -> [String: Any] {
@@ -114,14 +113,13 @@ public enum FeatureProtocol {
             CommandPacket(handler: type, body: try SessionCrypto.cbcEncrypt(JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), key: key))
         }
 
-        func hex(_ data: Data) -> String { data.map { String(format: "%02X", $0) }.joined() }
+        func hex(_ data: Data) -> String { data.hexString.uppercased() }
     }
 
     /// The SDK handshake when the phone connects to us: we send 3, it answers 4, we finish with 5.
     public struct AcceptorHandshake: Sendable {
         let key: Data
         let localNonce: Data
-        public private(set) var iv: Data?
 
         public init(appKey: Data, nonce: Data = SessionCrypto.randomBytes(16)) {
             key = appKey
@@ -129,10 +127,11 @@ public enum FeatureProtocol {
         }
 
         public func hello() throws -> CommandPacket {
-            try Handshake(appKey: key).seal(3, ["NE": localNonce.map { String(format: "%02X", $0) }.joined()])
+            try Handshake(appKey: key).seal(3, ["NE": localNonce.hexString.uppercased()])
         }
 
-        public mutating func finish(_ ack: CommandPacket) throws -> CommandPacket {
+        /// Verify the phone's type-4 packet and make our type-5 one. The channel's IV is the phone's nonce.
+        public func finish(_ ack: CommandPacket) throws -> (CommandPacket, Channel) {
             let helper = Handshake(appKey: key)
             let json = try helper.open(ack, type: 4)
             guard let text = json["NE"] as? String, let nonce = try? SignInCrypto.hexBytes(text), nonce.count == 16,
@@ -141,8 +140,8 @@ public enum FeatureProtocol {
                   json["DT"] as? Int == 11, [0, 1].contains(json["ET"] as? Int ?? -1) else {
                 throw GalaxyError.rejected("Handshake della funzione rifiutato.")
             }
-            iv = Data(nonce)
-            return try helper.seal(5, ["HNE": helper.hex(Data(SHA256.hash(data: Data(nonce)))), "LUP": 0, "TT": traffic, "DT": 11, "ET": 0, "ST": 21])
+            let fin = try helper.seal(5, ["HNE": helper.hex(Data(SHA256.hash(data: Data(nonce)))), "LUP": 0, "TT": traffic, "DT": 11, "ET": 0, "ST": 21])
+            return (fin, Channel(key: key, iv: Data(nonce)))
         }
     }
 

@@ -30,6 +30,19 @@ import Testing
         #expect(throws: GalaxyError.self) { try ClipContext.event(in: context.dropLast()) }
     }
 
+    @Test func contextToleratesWhatItCanRead() throws {
+        func context(_ ltv: [UInt8]) -> Data {
+            Data([2, 24, 0, 0, 0x65] + [UInt8](repeating: 0, count: 8) + [0x21, 16, UInt8(ltv.count)] + ltv)
+        }
+        let event = ClipContext.Event(sequence: 7, kind: 1, flags: 2)
+        // Empty items are skipped, and an event before a damaged item still counts.
+        #expect(try ClipContext.event(in: context([0x07, 0x42, 2, 7, 1, 2])) == event)
+        #expect(try ClipContext.event(in: context([0x42, 2, 7, 1, 2, 0x57, 1])) == event)
+        #expect(throws: GalaxyError.self) { try ClipContext.event(in: context([0x57, 1])) }
+        // The area may start inside the header.
+        #expect(try ClipContext.event(in: Data([2, 24, 0, 0, 0x65, 0, 0, 0, 0x42, 2, 7, 1, 2, 0x21, 8, 5])) == event)
+    }
+
     @Test func phoneCopyIsRequestedAndDelivered() throws {
         var engine = ClipboardEngine(local: mac)
         // Phone announces copy #7 in the context of any command.
@@ -152,6 +165,37 @@ import Testing
         // A second request has nothing left to send.
         guard case .send(_, let refusal) = try engine.handle(handler: 100, command: request, context: Data(), now: t0).first else { Issue.record("no refusal"); return }
         #expect(String(decoding: refusal.payload, as: UTF8.self).contains(#""RC":2"#))
+    }
+
+    /// The context is read whatever the command: a copy announced by one we don't know is still requested.
+    @Test(arguments: [(12, 4, 1), (2, 4, 9), (100, 6, 0), (2, 99, 1)] as [(UInt64, UInt64, UInt64)])
+    func unknownCommandStillAnnouncesCopy(handler: UInt64, id: UInt64, kind: UInt64) throws {
+        var engine = ClipboardEngine(local: mac)
+        var command = Command(id: id, kind: .request, payload: Data([7]))
+        command.kind = kind
+        #expect(try engine.handle(handler: handler, command: command, context: phoneContext(sequence: 7), now: t0)
+                == [.send(.clipboard, Command(id: 4, kind: .request, payload: Data([7])))])
+        #expect(try engine.handle(handler: handler, command: command, context: phoneContext(sequence: 7), now: t0).isEmpty)
+        #expect(throws: GalaxyError.self) {
+            try engine.handle(handler: handler, command: command, context: phoneContext(sequence: 8).dropLast(), now: t0)
+        }
+    }
+
+    /// The phone may still fetch an image it asked for after a text copy, but not after another image.
+    @Test func onlyAnImageCopyDropsThePendingUpload() throws {
+        var engine = ClipboardEngine(local: mac, localSequence: 1)
+        let getClip = Command(id: 1, kind: .request, payload: Data([2]))
+        let request = Command(id: 2, kind: .request, payload: Data(#"{"CN":"f00d","HI":2,"ARRAY":[{"IP":"192.168.1.10","LPT":5000}]}"#.utf8))
+        _ = try engine.copied(image: Data(repeating: 7, count: 50_000), fileName: "image.jpg", now: t0)
+        _ = try engine.handle(handler: 2, command: getClip, context: Data(), now: t0)
+
+        var afterText = engine
+        _ = try afterText.copied(text: "ciao", now: t0)
+        guard case .uploadChannel(_, _, 2, _) = try afterText.handle(handler: 100, command: request, context: Data(), now: t0).first else { Issue.record("upload lost"); return }
+
+        _ = try engine.copied(image: Data([1]), fileName: "image.png", now: t0)
+        #expect(try engine.handle(handler: 100, command: request, context: Data(), now: t0)
+                == [.send(.communication, Command(id: 2, kind: .response, payload: WifiOffer.reply(channel: "f00d", accepted: false)))])
     }
 
     @Test func contextSequenceWraps() {

@@ -102,7 +102,6 @@ public struct CallerID: Equatable, Sendable {
     public nonisolated var id: String { callID }
     public nonisolated let callID: String
     public let caller: CallerID
-    public let since: Date
     public private(set) var state: State = .ringing { didSet { if state != oldValue { onChange?(self) } } }
     public private(set) var onHold = false
     /// When the conversation started (the ACK of our answer).
@@ -137,14 +136,13 @@ public struct CallerID: Equatable, Sendable {
     private var byeAwaitsAck = false
     private var mediaStopped = false
 
-    init(invite: SIPMessage, dispatcher: SIPDispatcher, contact: String, viaHost: String, now: Date = Date()) {
+    init(invite: SIPMessage, dispatcher: SIPDispatcher, contact: String, viaHost: String) {
         self.invite = invite
         self.dispatcher = dispatcher
         self.contact = contact
         self.viaHost = viaHost
         callID = invite.callID ?? ""
         caller = CallerID.from(invite: invite)
-        since = now
         remoteTag = invite.tag(of: "from")
         remoteSeq = invite.cseq?.number ?? 0
         remoteTarget = invite.header("contact").flatMap(SIPMessage.uri(of:)) ?? ""
@@ -253,6 +251,8 @@ public struct CallerID: Equatable, Sendable {
     }
 
     /// Declines a ringing leg (this leg only) or hangs up an answered call. Used when calls are turned off.
+    /// The connection is about to close, so the BYE doesn't wait for a missing ACK as in `hangUp()`: sent early
+    /// it may still end the call, never sent it can't.
     func shutDown() {
         switch state {
         case .ringing:
@@ -261,7 +261,11 @@ public struct CallerID: Equatable, Sendable {
         case .connecting, .active:
             sendInDialog("BYE")
             finish(.localHangup)
-        default:
+        case .ending where byeAwaitsAck:
+            byeAwaitsAck = false
+            sendInDialog("BYE")
+            finish(.localHangup)
+        case .ending, .ended: // the BYE is already out, or the call is over
             break
         }
     }

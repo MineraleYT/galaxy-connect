@@ -27,6 +27,18 @@ import Testing
         #expect(archive.range(of: Data([0xAC, 0xED, 0x00, 0x05])) != nil)
     }
 
+    /// Byte for byte what Python's `struct` and `zlib` build from the ZIP format; its `zipfile` reads it back.
+    @Test func zipBytes() {
+        let zip = KeyboardClip.zip([("image.png", Data("img".utf8)), ("clip", Data("object".utf8))])
+        #expect(zip.map { String(format: "%02x", $0) }.joined() == [
+            "504b030414000000000000002100acc8c2bb030000000300000009000000", "696d6167652e706e67", "696d67",
+            "504b030414000000000000002100ecabada8060000000600000004000000", "636c6970", "6f626a656374",
+            "504b0102140014000000000000002100acc8c2bb0300000003000000090000000000000000000000000000000000", "696d6167652e706e67",
+            "504b0102140014000000000000002100ecabada8060000000600000004000000000000000000000000002a000000", "636c6970",
+            "504b0506000000000200020069000000520000000000",
+        ].joined())
+    }
+
     @Test func endpointChoice() {
         let local = [ClipboardData.Network(isWiFi: false, ip: "192.168.1.50", mask: "255.255.255.0", hardwareAddress: "")]
         let sameLAN = WifiOffer.Endpoint(ip: "192.168.1.10", port: 1, subnet: nil)
