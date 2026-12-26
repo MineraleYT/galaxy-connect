@@ -369,27 +369,20 @@ public struct H264Depacketizer: Sendable {
     /// or the frame's first slice (first_mb_in_slice == 0, i.e. ue(v) bit '1').
     public static func beginsAccessUnit(_ payload: Data) -> Bool {
         let b = [UInt8](payload)
-        guard let header = b.first else { return false }
-        func opens(type: UInt8, firstSliceByte: UInt8?) -> Bool {
-            switch type {
-            case 6...9: return true
-            case 1, 5: return firstSliceByte.map { $0 & 0x80 != 0 } ?? false
-            default: return false
-            }
-        }
-        switch header & 0x1F {
+        // The first NAL unit's header and the byte after it.
+        let nal: [UInt8]
+        switch (b.first ?? 0) & 0x1F {
         case 1...23:
             // SPS and PPS may share one packet, joined by a start code.
-            guard let first = splitAnnexB(payload).first, let type = first.first.map({ $0 & 0x1F }) else { return false }
-            return opens(type: type, firstSliceByte: first.count > 1 ? first[first.startIndex + 1] : nil)
-        case 24:
-            guard b.count > 3 else { return false }
-            return opens(type: b[3] & 0x1F, firstSliceByte: b.count > 4 ? b[4] : nil)
-        case 28:
-            guard b.count > 2, b[1] & 0x80 != 0 else { return false }
-            return opens(type: b[1] & 0x1F, firstSliceByte: b[2])
-        default:
-            return false
+            nal = Array((splitAnnexB(payload).first ?? Data()).prefix(2))
+        case 24: nal = Array(b.dropFirst(3).prefix(2))
+        case 28 where b.count > 2 && b[1] & 0x80 != 0: nal = Array(b[1...2])
+        default: return false
+        }
+        switch (nal.first ?? 0) & 0x1F {
+        case 6...9: return true
+        case 1, 5: return nal.count > 1 && nal[1] & 0x80 != 0
+        default: return false
         }
     }
 
@@ -411,19 +404,12 @@ public struct H264Depacketizer: Sendable {
         case 28:  // FU-A
             guard b.count > 2 else { return }
             let start = b[1] & 0x80 != 0, end = b[1] & 0x40 != 0
-            // A sender that never sets the end bit (or the marker) must not grow the unit forever.
             // The start replaces any open fragment; a continuation extends it.
-            if start || fragment != nil, (start ? nalBytes + b.count - 1 : pendingBytes + b.count - 2) > maxUnitBytes {
-                return discardOversize()
-            }
-            if start {
-                fragment = Data([header & 0xE0 | b[1] & 0x1F]) + Data(b[2...])
-            } else if fragment != nil {
-                fragment! += Data(b[2...])
-            } else {
-                damage("FU-A continuation without start")
-                return
-            }
+            if start { fragment = Data([header & 0xE0 | b[1] & 0x1F]) }
+            guard fragment != nil else { damage("FU-A continuation without start"); return }
+            // A sender that never sets the end bit (or the marker) must not grow the unit forever.
+            guard pendingBytes + b.count - 2 <= maxUnitBytes else { return discardOversize() }
+            fragment! += b[2...]
             if end, let nal = fragment {
                 fragment = nil
                 add(nal)
