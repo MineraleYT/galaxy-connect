@@ -634,7 +634,8 @@ struct CallsPage: View {
                          detail: "Finché non torna la connessione le chiamate non squillano qui. Il Mac riprova da solo.")
         }
         guard let readySince = calls.readySince else { return nil } // the page says it is connecting
-        if calls.phoneBook.needsAttention {
+        // The user has something to do before names can show, and nothing else would tell them. Not for an old copy.
+        if case .problem = calls.phoneBook.status {
             return .problem("Rubrica non letta", detail: "Apri le impostazioni delle chiamate per vedere cosa serve.")
         }
         return .ready("Attive", detail: "Le chiamate in arrivo squillano anche qui · dalle \(readySince.formatted(date: .omitted, time: .shortened))")
@@ -647,8 +648,13 @@ struct CallsPage: View {
 }
 
 private extension PhoneBook {
-    /// The user has something to do before names can show, and nothing else would tell them.
-    var needsAttention: Bool { isOn && !isReading && problem != nil && (summary == nil || problem != .noAnswer) }
+    var status: PhoneBookStatus {
+        guard isOn else { return .off }
+        if isReading { return .reading }
+        if let problem, problem != .noAnswer || summary == nil { return .problem(problem) }
+        guard let summary else { return .waiting }
+        return .read(count: summary.count, at: summary.readAt, stale: problem != nil)
+    }
 }
 
 /// Names from the phone's contacts: the switch, how the copy is doing, and a button to read it again.
@@ -658,7 +664,7 @@ private struct PhoneBookRow: View {
     let busy: Bool
 
     var body: some View {
-        Steady(status, among: PhoneBookStatus.all) { row($0) }
+        Steady(phoneBook.status, among: PhoneBookStatus.all) { row($0) }
     }
 
     private func row(_ status: PhoneBookStatus) -> some View {
@@ -671,22 +677,10 @@ private struct PhoneBookRow: View {
                         .buttonStyle(OutlineButtonStyle())
                         .disabled(busy)
                 }
-                Toggle("Mostra i nomi della rubrica del telefono", isOn: Binding(get: { phoneBook.isOn }, set: { phoneBook.setOn($0) }))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(Theme.primary)
+                RowSwitch("Mostra i nomi della rubrica del telefono", isOn: Binding(get: { phoneBook.isOn }, set: { phoneBook.setOn($0) }))
                     .disabled(busy || (phoneBook.phone == nil && !phoneBook.isOn))
             }
         }
-    }
-
-    private var status: PhoneBookStatus {
-        guard phoneBook.isOn else { return .off }
-        if phoneBook.isReading { return .reading }
-        if let problem = phoneBook.problem, problem != .noAnswer || phoneBook.summary == nil { return .problem(problem) }
-        guard let summary = phoneBook.summary else { return .waiting }
-        return .read(count: summary.count, at: summary.readAt, stale: phoneBook.problem != nil)
     }
 }
 
