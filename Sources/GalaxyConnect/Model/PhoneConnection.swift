@@ -781,16 +781,9 @@ final class PhoneConnection {
     /// Whether a listener may take another inbound command link. Only authenticated links count
     /// toward `limit`: anyone on the LAN can open sockets, and idle ones must not keep the device out.
     private func admitInboundLink(limit: Int) -> Bool {
-        let pending = wifiLinks.filter { $0.isInbound && !$0.ready }
-        switch InboundAdmission.decide(authenticated: wifiLinks.count { $0.ready }, pending: pending.count, limit: limit) {
-        case .accept:
-            return true
-        case .acceptClosingOldestPending:
+        InboundAdmission.admit(limit: limit, among: wifiLinks, isInbound: { $0.isInbound }, isAuthenticated: { $0.ready }) {
             Log.link.info("Too many Wi-Fi links in the handshake; closing the oldest")
-            pending.first?.close()
-            return true
-        case .refuse:
-            return false
+            $0.close()
         }
     }
 
@@ -902,12 +895,8 @@ final class PhoneConnection {
     /// Listener the phone may use for feature sockets; inbound sockets are authenticated and logged.
     private func sdkListenerPort() async throws -> UInt16 {
         try await listenerPort(\.sdkListener, using: .tcp, failure: String(localized: "Nessuna porta per la funzione.")) { owner, connection in
-            let pending = owner.inboundFeatures.filter { !$0.isAuthenticated }
-            switch InboundAdmission.decide(authenticated: owner.inboundFeatures.count - pending.count, pending: pending.count, limit: 3) {
-            case .accept: break
-            case .acceptClosingOldestPending: pending.first?.close()
-            case .refuse: connection.cancel(); return
-            }
+            guard InboundAdmission.admit(limit: 3, among: owner.inboundFeatures, isAuthenticated: { $0.isAuthenticated },
+                                         close: { $0.close() }) else { connection.cancel(); return }
             Log.link.info("Phone opened an inbound feature socket")
             let feature = FeatureConnection(socket: FramedSocket(connection: connection), keys: owner.sdkKeys)
             feature.onClose = { [weak owner, weak feature] _ in owner?.inboundFeatures.removeAll { $0 === feature } }

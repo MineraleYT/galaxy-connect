@@ -113,12 +113,8 @@ final class ImageChannel {
     private func accept(_ connection: NWConnection) {
         guard !pending.isEmpty else { connection.cancel(); return }
         // Only authenticated sockets count toward the limit: idle ones must not keep the phone out.
-        let unauthenticated = connections.filter { !$0.isAuthenticated }
-        switch InboundAdmission.decide(authenticated: connections.count - unauthenticated.count, pending: unauthenticated.count, limit: 2) {
-        case .accept: break
-        case .acceptClosingOldestPending: unauthenticated.first?.failAuthentication()
-        case .refuse: connection.cancel(); return
-        }
+        guard InboundAdmission.admit(limit: 2, among: connections, isAuthenticated: { $0.isAuthenticated },
+                                     close: { $0.failAuthentication() }) else { connection.cancel(); return }
         let handler = ImageConnection(connection: connection, profile: profile) { [weak self] name in
             guard let self, let entry = self.pending.removeValue(forKey: name), entry.expires > .now else { return nil }
             return entry.purpose
