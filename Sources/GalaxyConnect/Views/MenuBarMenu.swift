@@ -266,7 +266,7 @@ private struct DeviceMenuRow: View {
         let menu = NSMenu()
         menu.autoenablesItems = false
         if device.connected {
-            if model.storageDeviceID == device.id, case .mounted(let url) = model.storage {
+            if model.storageDeviceID == device.id, case .mounted(let url, _) = model.storage {
                 menu.add("Apri file nel Finder", symbol: "folder") { NSWorkspace.shared.open(url) }
                 menu.add("Scollega file", symbol: "eject") { model.disconnectStorage() }
             } else {

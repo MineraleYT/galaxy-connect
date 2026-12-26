@@ -1032,17 +1032,18 @@ struct DeviceSheet: View {
             on ? model.connectMultiControl(on: device) : model.disconnectMultiControl()
         }
         let storage = model.storageDeviceID == device.id ? model.storage : .idle
-        let mountedURL: URL? = if case .mounted(let url) = storage { url } else { nil }
+        let mountedURL: URL? = if case .mounted(let url, _) = storage { url } else { nil }
         let openButton = AnyView(Button("Apri") { if let mountedURL { NSWorkspace.shared.open(mountedURL) } }.buttonStyle(OutlineButtonStyle()))
         let storageUse = Text("I suoi file nel Finder")
         let storageDetail: Text = switch storage {
         case .connecting(let step): Text(verbatim: step)
         case .failed(let reason): .failure(reason)
+        case .mounted(_, busy: true): .failure(AppModel.storageBusyReason)
         default: storageUse
         }
         FeatureRow(symbol: "externaldrive.connected.to.line.below", title: "Condivisione archiviazione",
                    face: .init(storageDetail, extra: mountedURL == nil ? nil : openButton),
-                   among: [.init(storageUse), .init(storageUse, extra: openButton), .unknown()],
+                   among: [.init(storageUse), .init(storageUse, extra: openButton), .unknown(), .unknown(extra: openButton)],
                    busy: { if case .connecting = storage { true } else { false } }(),
                    isOn: mountedURL != nil) { on in
             on ? model.connectStorage(on: device) : model.disconnectStorage()
