@@ -113,7 +113,7 @@ public enum FeatureProtocol {
             CommandPacket(handler: type, body: try SessionCrypto.cbcEncrypt(JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), key: key))
         }
 
-        func hex(_ data: Data) -> String { data.map { String(format: "%02X", $0) }.joined() }
+        func hex(_ data: Data) -> String { data.hexString.uppercased() }
     }
 
     /// The SDK handshake when the phone connects to us: we send 3, it answers 4, we finish with 5.
@@ -127,7 +127,7 @@ public enum FeatureProtocol {
         }
 
         public func hello() throws -> CommandPacket {
-            try Handshake(appKey: key).seal(3, ["NE": localNonce.map { String(format: "%02X", $0) }.joined()])
+            try Handshake(appKey: key).seal(3, ["NE": localNonce.hexString.uppercased()])
         }
 
         /// Verify the phone's type-4 packet and make our type-5 one. The channel's IV is the phone's nonce.

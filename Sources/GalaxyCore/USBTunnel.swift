@@ -86,7 +86,7 @@ public enum USBTunnel {
                     // Stray bytes: skip to the next header instead of dropping the session.
                     let next = buffer.dropFirst().range(of: Self.magicBytes)?.lowerBound
                     let count = next.map { $0 - buffer.startIndex } ?? max(1, buffer.count - 3)
-                    let head = buffer.prefix(min(count, 32)).map { String(format: "%02x", $0) }.joined()
+                    let head = buffer.prefix(min(count, 32)).hexString
                     lastSkip = "\(count) byte(s) \(head) after \(previous)"
                     skippedBytes += count
                     buffer = Data(buffer.dropFirst(count))

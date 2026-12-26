@@ -113,5 +113,9 @@ import Testing
         var other = profile
         other.accountKey = Data(repeating: 2, count: 32)
         #expect(LANRecord.open(name: record.name, deviceID: record.deviceID, profile: other) == nil)
+        // We announce both values in upper case; `open` takes either, so check it here.
+        let known = try LANRecord.make(profile: profile, nonce: Data(repeating: 0xAB, count: 12))
+        #expect(known.name == String(repeating: "AB", count: 12))
+        #expect(known.deviceID == known.deviceID.uppercased())
     }
 }

@@ -52,7 +52,7 @@ public enum TextStore {
 
     /// A random 16-hex-digit tag, as Samsung Messages makes them.
     public static func newCorrelationTag() -> String {
-        (0..<8).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+        SessionCrypto.randomBytes(8).hexString
     }
 
     /// `2026-12-12T10:24:11.760Z`, as the store writes dates.

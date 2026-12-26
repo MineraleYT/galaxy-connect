@@ -52,7 +52,7 @@ public enum SignInCrypto {
         for start in stride(from: 0, to: plain.count, by: 16) {
             out += try AES._CBC.encrypt(plain[start..<start + 16], using: SymmetricKey(data: secret), iv: zeroIV, noPadding: true)
         }
-        return out.map { String(format: "%02x", $0) }.joined()
+        return out.hexString
     }
 
     /// The `svcParam` envelope: JSON payload AES-128-CBC encrypted with a
@@ -75,7 +75,7 @@ public enum SignInCrypto {
             "chkDoNum": String(iterations),
             "svcEncParam": encrypted.base64EncodedString(),
             "svcEncKY": encryptedKey.base64EncodedString(),
-            "svcEncIV": iv.map { String(format: "%02x", $0) }.joined(),
+            "svcEncIV": iv.hexString,
         ]
         return try JSONSerialization.data(withJSONObject: envelope, options: [.sortedKeys]).base64EncodedString()
     }
@@ -84,7 +84,7 @@ public enum SignInCrypto {
     public static func installationIdentifier(_ text: String) throws -> String {
         let key = try KDF.Insecure.PBKDF2.deriveKey(from: Data(text.utf8), salt: Data("smcfcore".utf8), using: .insecureSHA1,
                                                      outputByteCount: 16, unsafeUncheckedRounds: 30)
-        return key.withUnsafeBytes { $0.map { String(format: "%02x", $0) }.joined() }
+        return key.withUnsafeBytes { $0.hexString }
     }
 
     static func hexBytes(_ hex: String) throws -> [UInt8] {
@@ -101,6 +101,11 @@ public enum SignInCrypto {
         }
         return out
     }
+}
+
+extension Sequence<UInt8> {
+    /// Lower-case hex, two digits a byte. The SDK handshake and the LAN record use `uppercased()`.
+    public var hexString: String { map { String(format: "%02x", $0) }.joined() }
 }
 
 /// PKCS#10 certificate request in the subject layout Samsung expects.
