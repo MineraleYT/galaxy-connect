@@ -7,6 +7,7 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var parser = SIPStream()
     private var sentMessages: [SIPMessage] = []
+    private var sentData: [Data] = []
     private var keepalives = 0
     private var closedFlag = false
     private let incoming: AsyncStream<SIPMessage>
@@ -20,6 +21,10 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
     }
 
     var sent: [SIPMessage] { lock.withLock { sentMessages } }
+    /// The lines of each write exactly as sent: `sent` holds parsed messages, whose header names are lowercased.
+    var sentLines: [[String]] {
+        lock.withLock { sentData.map { String(decoding: $0, as: UTF8.self).components(separatedBy: "\r\n") } }
+    }
     var keepaliveCount: Int { lock.withLock { keepalives } }
     var closed: Bool { lock.withLock { closedFlag } }
 
@@ -28,6 +33,7 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         var answers: [Data] = []
         lock.withLock {
             if data == Data("\r\n\r\n".utf8) { keepalives += 1 }
+            sentData.append(data)
             try? parser.append(data)
             while let message = try? parser.next() {
                 sentMessages.append(message)
@@ -136,6 +142,64 @@ final class ScriptedSIP: SIPTransport, @unchecked Sendable {
         #expect(subs.allSatisfy { $0.header("contact") == "<sip:gruu@samsungims.com>" })
         #expect(registrar.subscribeStatus["reg"] == 200 && registrar.subscribeStatus["dialog"] == 200)
         await registrar.stop()
+    }
+
+    /// The exact text of REGISTER and SUBSCRIBE (first and refresh): header names, their case, order and values.
+    @Test func registerAndSubscribeAreWrittenExactly() async throws {
+        let server = Self.friendlyServer()
+        var timing = Self.fast
+        timing.refreshFraction = 0.3 / 3600 // refresh the subscriptions every 0.3 s
+        let registrar = SIPRegistrar(context: Self.context(), wlanNodeID: "aa:bb:cc:dd:ee:ff", connector: { _ in server },
+                                     timing: timing, contextProvider: { Self.context() })
+        try await registrar.connectAndRegister()
+        await waitFor({ self.dialogSubscribes(server).count >= 2 }, seconds: 5)
+        let host = registrar.viaHost, plainContact = registrar.plainContact
+        await registrar.stop()
+
+        let register = try #require(server.sent.first { $0.method == "REGISTER" })
+        #expect(server.sentLines.first { $0[0].hasPrefix("REGISTER ") } == [
+            "REGISTER sip:samsungims.com SIP/2.0",
+            "Via: SIP/2.0/WS \(host);branch=\(try #require(register.branch))",
+            "Max-Forwards: 70",
+            "To: <sip:LINE1@samsungims.com>",
+            "From: <sip:LINE1@samsungims.com>;tag=\(try #require(register.tag(of: "from")))",
+            "Call-ID: \(try #require(register.callID))",
+            "CSeq: 1 REGISTER",
+            "Contact: <\(plainContact)>;reg-id=1;+sip.instance=\"urn:duid:\(Self.context().deviceID)\";pc-client=1;i-wlan-node-id=aabbccddeeff;cmc-version=2.0",
+            "Expires: 0",
+            "Supported: path, gruu, outbound",
+            "User-Agent: browserCall",
+            "Auth-Server-Url: https://eu-auth2.samsungosp.com",
+            "Access_Token: TOKEN",
+            "P-Access-Network-Info: IEEE-802.11;i-wlan-node-id=aabbccddeeff",
+            "Content-Length: 0", "", "",
+        ])
+
+        let subscribes = dialogSubscribes(server)
+        try #require(subscribes.count >= 2)
+        let written = server.sentLines.filter { $0[0].hasPrefix("SUBSCRIBE ") && $0.contains("Event: dialog") }
+        let from = try #require(subscribes[0].tag(of: "from")), callID = try #require(subscribes[0].callID)
+        // The refresh stays in the dialog of the first one: the server's To-tag, no Route, the next CSeq.
+        for (index, route, toTag) in [(0, ["Route: <sip:orig@scscf.example.invalid;lr>"], ""), (1, [], ";tag=srv")] {
+            #expect(written[index] == [
+                "SUBSCRIBE sip:LINE1@samsungims.com SIP/2.0",
+                "Via: SIP/2.0/WS \(host);branch=\(try #require(subscribes[index].branch))",
+                "Max-Forwards: 70",
+            ] + route + [
+                "To: <sip:LINE1@samsungims.com>\(toTag)",
+                "From: <sip:LINE1@samsungims.com>;tag=\(from)",
+                "Call-ID: \(callID)",
+                "CSeq: \(index + 1) SUBSCRIBE",
+                "Contact: <sip:gruu@samsungims.com>",
+                "Event: dialog",
+                "Expires: 600000",
+                "Accept: application/dialog-info+xml",
+                "User-Agent: browserCall",
+                "Auth-Server-Url: https://eu-auth2.samsungosp.com",
+                "Access_Token: TOKEN",
+                "Content-Length: 0", "", "",
+            ])
+        }
     }
 
     @Test func tokenRejectedIsReportedAndConnectionClosed() async throws {
