@@ -2271,16 +2271,6 @@
         }
       }
     },
-    "Handshake incompleto." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Incomplete handshake."
-          }
-        }
-      }
-    },
     "Hotspot" : {
       "localizations" : {
         "en" : {
