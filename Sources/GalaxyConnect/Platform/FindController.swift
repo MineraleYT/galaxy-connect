@@ -32,8 +32,6 @@ final class FindController: NSObject, CLLocationManagerDelegate {
 
     private let account: SamsungAccount
     private var loop: Task<Void, Never>?
-    /// Counts the loops: a stopped loop that is still finishing must not write `state`.
-    private var loopID: UInt64 = 0
     /// The last removal from Samsung Find, which a new loop waits for before it registers again.
     private var removal: Task<Void, Never>?
     private var location: CLLocationManager?
@@ -41,8 +39,6 @@ final class FindController: NSObject, CLLocationManagerDelegate {
     /// Counts the location requests: a timeout only ends the request it was started for.
     private var fixRequest: UInt64 = 0
     private var ringing: Task<Void, Never>?
-    /// Counts the rings: a ring that ends clears `ringing` only if no newer ring has started since.
-    private var ringID: UInt64 = 0
 
     init(account: SamsungAccount) {
         self.account = account
@@ -53,13 +49,11 @@ final class FindController: NSObject, CLLocationManagerDelegate {
     func start() {
         guard loop == nil else { return }
         state = .starting
-        loopID &+= 1
-        let id = loopID
         let removal = removal
         loop = Task { [weak self] in
             // Turned off and on again: the removal must not land after the registration below.
             await removal?.value
-            await self?.run(id)
+            await self?.run()
         }
     }
 
@@ -74,7 +68,6 @@ final class FindController: NSObject, CLLocationManagerDelegate {
     func stop() {
         loop?.cancel()
         loop = nil
-        loopID &+= 1
         stopRinging()
         state = .off
     }
@@ -93,14 +86,14 @@ final class FindController: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    private func run(_ id: UInt64) async {
+    private func run() async {
         askLocationPermission()
         await account.setFindTrace { Log.account.info("Find \($0, privacy: .public)") }
         var registered = false
         var busyUntil = Date.distantPast
-        // Stopped, or a newer loop runs: this one no longer reports.
-        var current: Bool { !Task.isCancelled && loopID == id }
-        while current {
+        // A stopped loop that is still finishing must not write `state`, which may already be a newer
+        // loop's. Being cancelled is enough to tell: a new loop starts only after `stop()` cancelled this one.
+        while !Task.isCancelled {
             do {
                 if !registered {
                     do { try await account.registerFindPush(channel: Self.pushChannel) } catch let error where !(error is CancellationError) {
@@ -112,15 +105,15 @@ final class FindController: NSObject, CLLocationManagerDelegate {
                 }
                 let operations = try await account.pendingFindOperations()
                 if !operations.isEmpty { busyUntil = Date().addingTimeInterval(Self.busyWindow) }
-                for operation in operations where current {
+                for operation in operations where !Task.isCancelled {
                     try await account.answerFind(operation, with: await reply(to: operation))
                 }
-                guard current else { return }
+                guard !Task.isCancelled else { return }
                 state = .active
             } catch {
                 // Stopping cancels the request in flight, which may fail with a network error
                 // rather than CancellationError: not a failure to show.
-                guard current, !(error is CancellationError) else { return }
+                guard !Task.isCancelled, !(error is CancellationError) else { return }
                 Log.account.error("Samsung Find: \(LoggableError.describe(error), privacy: .public)")
                 state = .failed(Self.message(for: error))
                 try? await Task.sleep(for: .seconds(30))
@@ -175,8 +168,6 @@ final class FindController: NSObject, CLLocationManagerDelegate {
         guard ringing == nil else { return }
         Notifier.post(title: String(localized: "Samsung Find sta cercando questo Mac"),
                       body: String(localized: "Il suono si ferma da solo dopo 30 secondi."))
-        ringID &+= 1
-        let id = ringID
         ringing = Task { [weak self] in
             let end = Date().addingTimeInterval(Self.ringDuration)
             while Date() < end, !Task.isCancelled {
@@ -184,8 +175,7 @@ final class FindController: NSObject, CLLocationManagerDelegate {
                 try? await Task.sleep(for: .milliseconds(1500))
             }
             // A stopped ring still gets here, maybe after a new one started: that one stays stoppable.
-            guard let self, self.ringID == id else { return }
-            self.ringing = nil
+            if !Task.isCancelled { self?.ringing = nil }
         }
     }
 

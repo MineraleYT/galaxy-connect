@@ -113,7 +113,7 @@ final class CommandLink {
     var onReady: (() -> Void)?
     var onCommand: ((CommandPacket, Command) -> Void)?
     var onClose: ((String) -> Void)?
-    private(set) var ready = false
+    var ready: Bool { session != nil }
     /// Whether the device opened this link to one of our listeners.
     var isInbound: Bool { if case .responder = role { true } else { false } }
     /// The account device that authenticated on this link.
@@ -171,7 +171,6 @@ final class CommandLink {
     private func closed(_ reason: String) {
         keepAlive?.invalidate()
         keepAlive = nil
-        ready = false
         session = nil
         onClose?(reason)
     }
@@ -208,7 +207,6 @@ final class CommandLink {
         session = CommandSession(result: result, revision: profile.revision)
         socket.authenticated()
         peer = result.peer.address
-        ready = true
         // The phone drops an idle link after ~25 s.
         keepAlive = .repeatingInMenus(every: 10) { [weak self] in
             self?.send(.communication, Command(id: 3, kind: .request, payload: Data([1])), context: Data())

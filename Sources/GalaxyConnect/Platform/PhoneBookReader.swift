@@ -26,9 +26,9 @@ final class PhoneBookReader: NSObject, IOBluetoothL2CAPChannelDelegate, IOBlueto
     private var search = PhoneBookSearch()
     private var channel: IOBluetoothRFCOMMChannel?
     private var session = PhoneBookSession()
+    /// Set for as long as the reading lasts: what the channels report after its end is ignored.
     private var waiting: CheckedContinuation<Data, Error>?
     private var timeout: Task<Void, Never>?
-    private var over = false
 
     init(address: String) throws {
         guard let device = IOBluetoothDevice(addressString: address), device.isPaired() else { throw Failure.notPaired }
@@ -71,7 +71,6 @@ final class PhoneBookReader: NSObject, IOBluetoothL2CAPChannelDelegate, IOBlueto
     func cancel() { end(.failure(CancellationError())) }
 
     private func end(_ result: Result<Data, Error>) {
-        over = true
         timeout?.cancel()
         waiting?.resume(with: result)
         waiting = nil
@@ -100,7 +99,7 @@ final class PhoneBookReader: NSObject, IOBluetoothL2CAPChannelDelegate, IOBlueto
 
     nonisolated func l2capChannelOpenComplete(_ l2capChannel: IOBluetoothL2CAPChannel!, status error: IOReturn) {
         MainActor.assumeIsolated {
-            guard !over, let searchChannel else { return }
+            guard waiting != nil, let searchChannel else { return }
             guard error == kIOReturnSuccess else { return failed("service search", error) }
             var bytes = [UInt8](PhoneBookSearch.request)
             let result = searchChannel.writeSync(&bytes, length: UInt16(bytes.count))
@@ -112,7 +111,7 @@ final class PhoneBookReader: NSObject, IOBluetoothL2CAPChannelDelegate, IOBlueto
         guard let dataPointer, dataLength > 0 else { return }
         let data = Data(bytes: dataPointer, count: dataLength)
         MainActor.assumeIsolated {
-            guard !over, channel == nil, let answer = search.receive(data) else { return }
+            guard waiting != nil, channel == nil, let answer = search.receive(data) else { return }
             guard case .channel(let number) = answer else { return end(.failure(Failure.unsupported)) }
             var newChannel: IOBluetoothRFCOMMChannel?
             let result = device.openRFCOMMChannelAsync(&newChannel, withChannelID: number, delegate: self)
@@ -124,7 +123,7 @@ final class PhoneBookReader: NSObject, IOBluetoothL2CAPChannelDelegate, IOBlueto
     nonisolated func l2capChannelClosed(_ l2capChannel: IOBluetoothL2CAPChannel!) {
         MainActor.assumeIsolated {
             searchChannel = nil
-            if !over, channel == nil { end(.failure(Failure.noAnswer)) }
+            if waiting != nil, channel == nil { end(.failure(Failure.noAnswer)) }
         }
     }
 
@@ -132,7 +131,7 @@ final class PhoneBookReader: NSObject, IOBluetoothL2CAPChannelDelegate, IOBlueto
 
     nonisolated func rfcommChannelOpenComplete(_ rfcommChannel: IOBluetoothRFCOMMChannel!, status error: IOReturn) {
         MainActor.assumeIsolated {
-            guard !over else { return }
+            guard waiting != nil else { return }
             guard error == kIOReturnSuccess else { return failed("channel", error) }
             closeSearch()
             waitForPhone()
@@ -144,7 +143,7 @@ final class PhoneBookReader: NSObject, IOBluetoothL2CAPChannelDelegate, IOBlueto
         guard let dataPointer, dataLength > 0 else { return }
         let data = Data(bytes: dataPointer, count: dataLength)
         MainActor.assumeIsolated {
-            guard !over else { return }
+            guard waiting != nil else { return }
             waitForPhone()
             for output in session.receive(data) {
                 switch output {
@@ -158,7 +157,7 @@ final class PhoneBookReader: NSObject, IOBluetoothL2CAPChannelDelegate, IOBlueto
 
     nonisolated func rfcommChannelClosed(_ rfcommChannel: IOBluetoothRFCOMMChannel!) {
         MainActor.assumeIsolated {
-            if !over { end(.failure(Failure.noAnswer)) }
+            if waiting != nil { end(.failure(Failure.noAnswer)) }
         }
     }
 }
