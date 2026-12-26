@@ -22,16 +22,10 @@ public struct CallerID: Equatable, Sendable {
 
     static func from(invite: SIPMessage) -> CallerID {
         let names = ["from", "p-asserted-identity"].compactMap { invite.header($0).flatMap(displayName(of:)) }
-        var number = names.lazy.compactMap(phoneNumber(from:)).first ?? ""
-        if number.isEmpty {
-            for header in ["p-asserted-identity", "from"] {
-                guard let uri = invite.header(header).flatMap(SIPMessage.uri(of:)) else { continue }
-                if uri.lowercased().hasPrefix("tel:"), let digits = phoneNumber(from: String(uri.dropFirst(4))) {
-                    number = digits
-                    break
-                }
-            }
-        }
+        // The other way round on purpose: a tel: address in P-Asserted-Identity comes before the one in From.
+        let uris = ["p-asserted-identity", "from"].compactMap { invite.header($0).flatMap(SIPMessage.uri(of:)) }
+        let telNumbers = uris.filter { $0.lowercased().hasPrefix("tel:") }.map { String($0.dropFirst(4)) }
+        let number = (names + telNumbers).lazy.compactMap(phoneNumber(from:)).first ?? ""
         let name = names.first { phoneNumber(from: $0) == nil && $0.lowercased() != "unknown" } ?? ""
         return CallerID(number: number, name: String(name.prefix(64)))
     }
