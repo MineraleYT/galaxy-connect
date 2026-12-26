@@ -251,6 +251,8 @@ public struct CallerID: Equatable, Sendable {
     }
 
     /// Declines a ringing leg (this leg only) or hangs up an answered call. Used when calls are turned off.
+    /// The connection is about to close, so the BYE doesn't wait for a missing ACK as in `hangUp()`: sent early
+    /// it may still end the call, never sent it can't.
     func shutDown() {
         switch state {
         case .ringing:
@@ -259,7 +261,11 @@ public struct CallerID: Equatable, Sendable {
         case .connecting, .active:
             sendInDialog("BYE")
             finish(.localHangup)
-        default:
+        case .ending where byeAwaitsAck:
+            byeAwaitsAck = false
+            sendInDialog("BYE")
+            finish(.localHangup)
+        case .ending, .ended: // the BYE is already out, or the call is over
             break
         }
     }
