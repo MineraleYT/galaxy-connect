@@ -213,16 +213,19 @@ public enum SDP {
         return lines.joined(separator: "\r\n") + "\r\n"
     }
 
-    private static func fmtp(modes: [Int]?, octetAligned: Bool) -> String {
-        (modes.map { "mode-set=" + $0.map(String.init).joined(separator: ",") + "; " } ?? "")
-            + (octetAligned ? "octet-align=1; " : "") + "mode-change-capability=2; max-red=0"
+    /// Our answer for `plan`. `modes` is the `mode-set` to write, nil to leave it out.
+    private static func answerBody(_ plan: CallMediaPlan, modes: [Int]?, ip: String, port: Int, id: String, version: Int) -> String {
+        var fmtp = "mode-change-capability=2; max-red=0"
+        if plan.octetAligned { fmtp = "octet-align=1; " + fmtp }
+        if let modes { fmtp = "mode-set=\(modes.map(\.description).joined(separator: ",")); " + fmtp }
+        return body(ip: ip, port: port, id: id, version: version, codecPT: plan.payloadType, dtmfPT: plan.dtmfPayloadType, fmtp: fmtp,
+                    cryptos: [SDPCrypto(tag: plan.cryptoTag, suite: plan.suite, key: plan.outboundKey)], direction: plan.direction)
     }
 
-    private static func mirrored(_ direction: String, keepInactive: Bool) -> String {
+    private static func mirrored(_ direction: String) -> String {
         switch direction {
         case "sendonly": return "recvonly"
         case "recvonly": return "sendonly"
-        case "inactive": return keepInactive ? "inactive" : "sendrecv"
         default: return direction
         }
     }
@@ -245,11 +248,7 @@ public enum SDP {
         guard let codec = answer.codecs.first(where: { $0.name.uppercased() == "AMR-WB" && $0.rate == 16000 }) else {
             throw GalaxyError.rejected("The call network chose an unsupported audio codec.")
         }
-        let dtmf = answer.codecs.first { $0.name.lowercased() == "telephone-event" && $0.rate == 16000 }?.payloadType
-        var plan = try finish(media: answer, codec: codec, dtmf: dtmf, outbound: local.key, inbound: remote.key,
-                              suite: remote.suite, direction: mirrored(answer.direction, keepInactive: true))
-        plan.cryptoTag = remote.tag
-        return plan
+        return try makePlan(media: answer, codec: codec, remote: remote, outboundKey: local.key)
     }
 
     /// Chooses codec, mode and crypto from an incoming offer and writes our answer.
@@ -264,16 +263,9 @@ public enum SDP {
         guard let remote = offer.cryptos.first else {
             throw GalaxyError.rejected("The incoming call offered no supported encryption.")
         }
-        let dtmf = offer.codecs.first { $0.name.lowercased() == "telephone-event" && $0.rate == 16000 }?.payloadType
-        let direction = mirrored(offer.direction, keepInactive: true)
-        let ours = SDPCrypto(tag: remote.tag, suite: remote.suite, key: randomKey())
-        var plan = try finish(media: offer, codec: codec, dtmf: dtmf, outbound: ours.key, inbound: remote.key,
-                              suite: remote.suite, direction: direction)
-        plan.cryptoTag = remote.tag
-        let modes = codec.parameter("mode-set") != nil ? codec.modeSet : nil
-        let text = body(ip: localIP, port: port, id: id, version: 1, codecPT: codec.payloadType, dtmfPT: dtmf,
-                        fmtp: fmtp(modes: modes, octetAligned: codec.octetAligned), cryptos: [ours], direction: direction)
-        return (text, plan)
+        let plan = try makePlan(media: offer, codec: codec, remote: remote, outboundKey: randomKey())
+        let modes = codec.parameter("mode-set") != nil ? plan.modeSet : nil
+        return (answerBody(plan, modes: modes, ip: localIP, port: port, id: id, version: 1), plan)
     }
 
     /// UPDATE is a new offer/answer exchange, including in an early dialog. Keeps the local send key
@@ -286,15 +278,8 @@ public enum SDP {
               let remote = offer.cryptos.first(where: { $0.suite == plan.suite }) else {
             throw GalaxyError.rejected("The network UPDATE offered unsupported call audio.")
         }
-        let direction = mirrored(offer.direction, keepInactive: true)
-        let dtmf = offer.codecs.first { $0.name.lowercased() == "telephone-event" && $0.rate == 16000 }?.payloadType
-        var updated = try finish(media: offer, codec: codec, dtmf: dtmf, outbound: plan.outboundKey,
-                                 inbound: remote.key, suite: remote.suite, direction: direction)
-        updated.cryptoTag = remote.tag
-        let local = SDPCrypto(tag: remote.tag, suite: remote.suite, key: plan.outboundKey)
-        let reply = body(ip: localIP, port: port, id: id, version: version, codecPT: codec.payloadType, dtmfPT: dtmf,
-                         fmtp: fmtp(modes: updated.modeSet, octetAligned: codec.octetAligned), cryptos: [local], direction: direction)
-        return (reply, updated)
+        let updated = try makePlan(media: offer, codec: codec, remote: remote, outboundKey: plan.outboundKey)
+        return (answerBody(updated, modes: updated.modeSet, ip: localIP, port: port, id: id, version: version), updated)
     }
 
     /// Answer to a re-INVITE (hold, resume, refresh): same codec, address and keys as the established call,
@@ -310,22 +295,22 @@ public enum SDP {
            !offer.cryptos.contains(where: { $0.tag == plan.cryptoTag && $0.suite == plan.suite && $0.key == plan.inboundKey }) {
             throw GalaxyError.rejected("The call network asked to change the audio keys.")
         }
-        let direction = mirrored(offer.direction, keepInactive: true)
-        let ours = SDPCrypto(tag: plan.cryptoTag, suite: plan.suite, key: plan.outboundKey)
-        return (body(ip: localIP, port: port, id: id, version: version, codecPT: plan.payloadType,
-                     dtmfPT: plan.dtmfPayloadType, fmtp: fmtp(modes: plan.modeSet, octetAligned: plan.octetAligned),
-                     cryptos: [ours], direction: direction), direction)
+        var current = plan
+        current.direction = mirrored(offer.direction)
+        return (answerBody(current, modes: plan.modeSet, ip: localIP, port: port, id: id, version: version), current.direction)
     }
 
-    private static func finish(media: SDPMedia, codec: SDPCodec, dtmf: Int?, outbound: Data, inbound: Data,
-                               suite: String, direction: String) throws -> CallMediaPlan {
+    /// The plan for the other side's `media`, once its codec and crypto line have been chosen.
+    private static func makePlan(media: SDPMedia, codec: SDPCodec, remote: SDPCrypto, outboundKey: Data) throws -> CallMediaPlan {
         let modes = codec.modeSet
         guard !modes.isEmpty else { throw GalaxyError.rejected("The call network allowed no AMR-WB mode.") }
         guard media.ptime == 20 else { throw GalaxyError.rejected("Only 20 ms audio packets are supported.") }
         guard isIPv4(media.ip), media.port > 0 else { throw GalaxyError.malformed("Invalid call media address.") }
+        let dtmf = media.codecs.first { $0.name.lowercased() == "telephone-event" && $0.rate == 16000 }?.payloadType
         return CallMediaPlan(remoteIP: media.ip, remotePort: media.port, payloadType: codec.payloadType,
                              dtmfPayloadType: dtmf, modeSet: modes, encoderMode: modes.contains(2) ? 2 : modes.min()!,
-                             octetAligned: codec.octetAligned, suite: suite, tagBytes: SDPCrypto.suites[suite] ?? 0,
-                             outboundKey: outbound, inboundKey: inbound, direction: direction)
+                             octetAligned: codec.octetAligned, suite: remote.suite, tagBytes: remote.tagBytes,
+                             outboundKey: outboundKey, inboundKey: remote.key, direction: mirrored(media.direction),
+                             cryptoTag: remote.tag)
     }
 }
