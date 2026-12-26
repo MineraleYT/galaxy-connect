@@ -4,7 +4,9 @@ import AVFoundation
 /// A window showing the phone's camera. Closing it stops the stream.
 @MainActor
 final class CameraPreviewWindow: NSObject, NSWindowDelegate {
+    /// Called when the user closes the window, not by `close()`.
     var onClose: (() -> Void)?
+    var isOpen: Bool { window != nil }
     private var window: NSWindow?
     private let display = AVSampleBufferDisplayLayer()
     private var sized = false

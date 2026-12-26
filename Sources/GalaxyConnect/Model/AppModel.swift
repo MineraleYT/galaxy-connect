@@ -198,7 +198,6 @@ final class AppModel {
     private(set) var cameraShareDeviceID: String?
     /// The system camera being fed (else only the preview window works).
     private(set) var webcam: VirtualCamera.Target?
-    private(set) var cameraPreviewOpen = false
     var cameraInstall: VirtualCamera.Install = .unknown
     /// The system camera Camera share can feed on this Mac, if any.
     private(set) var webcamAvailable: VirtualCamera.Target?
@@ -442,7 +441,6 @@ final class AppModel {
     @ObservationIgnored private let camera = CameraShareController()
     @ObservationIgnored private let cameraPreview = CameraPreviewWindow()
     @ObservationIgnored private let virtualCamera = VirtualCamera()
-    @ObservationIgnored private var cameraAppsUsing = false
     @ObservationIgnored private let secondScreenController = SecondScreenController()
     var secondScreen: SecondScreenController.State = .off
     /// Whether a Samsung device is plugged into this Mac with a USB cable (Second screen needs one).
@@ -478,25 +476,17 @@ final class AppModel {
         }
         camera.onState = { [weak self] state in self?.cameraShare = state }
         camera.onFrame = { [weak self] sample in
-            guard let self else { return }
-            self.virtualCamera.send(sample)
-            if self.cameraPreviewOpen { self.cameraPreview.enqueue(sample) }
+            self?.virtualCamera.send(sample)
+            self?.cameraPreview.enqueue(sample)
         }
-        cameraPreview.onClose = { [weak self] in
-            guard let self else { return }
-            self.cameraPreviewOpen = false
-            if self.webcam != nil { self.updateCameraStream() } else { self.camera.stopStreaming() }
-        }
+        cameraPreview.onClose = { [weak self] in self?.updateCameraStream() }
         webcamAvailable = virtualCamera.available
         virtualCamera.onInstall = { [weak self] state in
             guard let self else { return }
             self.cameraInstall = state
             if state == .installed { self.refreshWebcam() }
         }
-        virtualCamera.onInUse = { [weak self] inUse in
-            self?.cameraAppsUsing = inUse
-            self?.updateCameraStream()
-        }
+        virtualCamera.onInUse = { [weak self] in self?.updateCameraStream() }
         secondScreenController.onState = { [weak self] state in self?.secondScreen = state }
         secondScreenController.onStalled = { [weak self] in self?.restartStalledSecondScreen() ?? false }
         usbWatcher.onChange = { [weak self] attached in self?.usbCableAttached = attached }
@@ -720,7 +710,7 @@ final class AppModel {
         if !camera.isConnected { camera.connect(using: connection) }
         // With the system camera installed the phone's camera wakes only while an
         // app uses "Galaxy Camera"; without it, the preview window shows it.
-        webcam = virtualCamera.connect() ? virtualCamera.target : nil
+        webcam = virtualCamera.connect()
         refreshWebcam()
         if webcam != nil { updateCameraStream() } else { showCameraPreview() }
     }
@@ -729,7 +719,6 @@ final class AppModel {
     func showCameraPreview() {
         let name = devices.first { $0.id == cameraShareDeviceID }?.name ?? String(localized: "Telefono")
         cameraPreview.show(title: String(localized: "Fotocamera di \(name)"))
-        cameraPreviewOpen = true
         updateCameraStream()
     }
 
@@ -737,15 +726,13 @@ final class AppModel {
     private func updateCameraStream() {
         guard cameraShareDeviceID != nil else { return }
         // OBS cannot tell us when apps use its camera: with it, the switch alone decides.
-        if cameraAppsUsing || cameraPreviewOpen || webcam == .obs { camera.startStreaming() } else { camera.stopStreaming() }
+        if virtualCamera.inUse || cameraPreview.isOpen || webcam == .obs { camera.startStreaming() } else { camera.stopStreaming() }
     }
 
     func stopCameraShare() {
         cameraPreview.close()
-        cameraPreviewOpen = false
         virtualCamera.disconnect()
         webcam = nil
-        cameraAppsUsing = false
         camera.disconnect()
     }
 

@@ -17,18 +17,30 @@ import os
 @MainActor
 final class VirtualCamera: NSObject {
     static let extensionID = "io.github.mineraleyt.galaxyconnect.camera"
-    /// Same as CameraConfig.deviceID in the extension.
-    static let deviceUID = "6A1C3E52-7B2F-4D8E-9C41-0D5B2E7F9A13"
-    /// OBS Studio's camera extension device (plugins/mac-virtualcam).
-    static let obsDeviceUID = "7626645E-4425-469E-9D8B-97E0FA59AC75"
     /// Both extensions take 1920x1080 BGRA.
     static let width = 1920, height = 1080
 
-    enum Target: Equatable {
+    /// In the order they are tried: ours first.
+    enum Target: CaseIterable {
         case galaxy
         case obs
 
         var name: String { self == .galaxy ? "Galaxy Camera" : "OBS Virtual Camera" }
+
+        var deviceUID: String {
+            switch self {
+            case .galaxy: "6A1C3E52-7B2F-4D8E-9C41-0D5B2E7F9A13" // same as CameraConfig.deviceID in the extension
+            case .obs: "7626645E-4425-469E-9D8B-97E0FA59AC75" // OBS Studio's camera extension (plugins/mac-virtualcam)
+            }
+        }
+    }
+
+    /// The camera being fed, its sink started.
+    private struct Feed {
+        let target: Target
+        let device: CMIOObjectID
+        let sink: CMIOStreamID
+        let queue: CMSimpleQueue
     }
 
     enum Install: Equatable {
@@ -41,15 +53,13 @@ final class VirtualCamera: NSObject {
 
     var onInstall: ((Install) -> Void)?
     private(set) var install: Install = .unknown { didSet { onInstall?(install) } }
-    /// Called when video apps start (or, with our extension, stop) using the camera.
-    var onInUse: ((Bool) -> Void)?
+    /// Whether video apps use the camera; only our extension can tell.
+    private(set) var inUse = false
+    /// Called after `inUse` changed.
+    var onInUse: (() -> Void)?
 
-    private(set) var target: Target?
-    private var device: CMIOObjectID = 0
-    private var sink: CMIOStreamID = 0
-    private var queue: CMSimpleQueue?
+    private var feed: Feed?
     private var poll: Timer?
-    private var inUse = false
     private let fitter = FrameFitter(width: VirtualCamera.width, height: VirtualCamera.height)
     /// The last frame sent, repeated while the decoder holds the picture for a
     /// keyframe, so the camera shows a still instead of stalling or going black.
@@ -69,11 +79,7 @@ final class VirtualCamera: NSObject {
     }
 
     /// The camera we would feed, if any is present on this Mac.
-    var available: Target? {
-        if findDevice(uid: Self.deviceUID) != nil { return .galaxy }
-        if findDevice(uid: Self.obsDeviceUID) != nil { return .obs }
-        return nil
-    }
+    var available: Target? { Target.allCases.first { findDevice(uid: $0.deviceUID) != nil } }
 
     func activate() {
         guard Bundle.main.bundleURL.pathExtension == "app" else { install = .failed(String(localized: "Avvia Galaxy Connect come app.")); return }
@@ -84,44 +90,45 @@ final class VirtualCamera: NSObject {
     }
 
     /// Picks the camera, starts feeding it and watches whether apps use it.
-    /// False when there is none or its sink did not start; the next call tries again.
-    func connect() -> Bool {
-        if target != nil { return true }
-        let candidates: [(Target, String)] = [(.galaxy, Self.deviceUID), (.obs, Self.obsDeviceUID)]
-        // Ours excludes the sink from 'srun'; OBS streams as long as Camera share is on.
-        guard let target = candidates.first(where: { candidate, uid in
-            guard let device = findDevice(uid: uid), let sink = sinkStream(of: device) else { return false }
-            Log.camera.info("Virtual camera: \(candidate.name, privacy: .public)")
-            return startSink(sink, of: device)
-        })?.0 else { return false }
-        self.target = target
-        // Our own sink makes the camera "running" for CoreMediaIO, so OBS gives no usable signal.
-        guard target == .galaxy else { return true }
+    /// Nil when there is none or its sink did not start; the next call tries again.
+    func connect() -> Target? {
+        if let feed { return feed.target }
+        for target in Target.allCases where feed == nil { feed = startFeed(target) }
+        guard let target = feed?.target else { return nil }
+        repeater = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.repeatLastFrame() }
+        }
+        // Ours excludes the sink from 'srun'. With OBS our own sink makes the camera "running"
+        // for CoreMediaIO, which gives no usable signal: it streams as long as Camera share is on.
+        guard target == .galaxy else { return target }
         poll = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkInUse() }
         }
         checkInUse()
-        return true
+        return target
     }
 
     func disconnect() {
         poll?.invalidate()
         poll = nil
-        stopSink()
-        target = nil
-        if inUse { inUse = false; onInUse?(false) }
+        repeater?.invalidate()
+        repeater = nil
+        lastImage = nil
+        if let feed { CMIODeviceStopStream(feed.device, feed.sink) }
+        feed = nil
+        if inUse { inUse = false; onInUse?() }
     }
 
     /// Hands a decoded frame to the camera (scaled to 1920x1080 if needed); dropped when the queue is full.
     func send(_ sample: CMSampleBuffer) {
-        guard queue != nil, let fitted = fitter.fit(sample) else { return }
+        guard feed != nil, let fitted = fitter.fit(sample) else { return }
         lastImage = CMSampleBufferGetImageBuffer(fitted)
         lastFresh = Date()
         enqueue(fitted)
     }
 
     private func enqueue(_ sample: CMSampleBuffer) {
-        guard let queue, CMSimpleQueueGetCount(queue) < CMSimpleQueueGetCapacity(queue) else { return }
+        guard let queue = feed?.queue, CMSimpleQueueGetCount(queue) < CMSimpleQueueGetCapacity(queue) else { return }
         let element = Unmanaged.passRetained(sample).toOpaque()
         if CMSimpleQueueEnqueue(queue, element: element) != noErr {
             Unmanaged<CMSampleBuffer>.fromOpaque(element).release()
@@ -138,39 +145,22 @@ final class VirtualCamera: NSObject {
         if let sample = fitter.restamp(lastImage) { enqueue(sample) }
     }
 
-    /// Opens the sink's buffer queue and starts the stream. On success the
-    /// camera keeps `device` and `sink`; on failure nothing is kept.
-    private func startSink(_ sink: CMIOStreamID, of device: CMIOObjectID) -> Bool {
-        guard queue == nil else { return true }
+    /// Opens the camera's sink queue and starts its stream; nil when it is not there or did not start.
+    private func startFeed(_ target: Target) -> Feed? {
+        guard let device = findDevice(uid: target.deviceUID), let sink = sinkStream(of: device) else { return nil }
+        Log.camera.info("Virtual camera: \(target.name, privacy: .public)")
         var unmanaged: Unmanaged<CMSimpleQueue>?
         let status = CMIOStreamCopyBufferQueue(sink, { _, _, _ in }, nil, &unmanaged)
         guard status == noErr, let queue = unmanaged?.takeRetainedValue() else {
             Log.camera.error("Virtual camera: no sink queue (\(status, privacy: .public))")
-            return false
+            return nil
         }
         let started = CMIODeviceStartStream(device, sink)
         guard started == noErr else {
             Log.camera.error("Virtual camera: sink did not start (\(started, privacy: .public))")
-            return false
+            return nil
         }
-        self.device = device
-        self.sink = sink
-        self.queue = queue
-        repeater = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.repeatLastFrame() }
-        }
-        return true
-    }
-
-    private func stopSink() {
-        guard queue != nil else { return }
-        repeater?.invalidate()
-        repeater = nil
-        lastImage = nil
-        CMIODeviceStopStream(device, sink)
-        queue = nil
-        device = 0
-        sink = 0
+        return Feed(target: target, device: device, sink: sink, queue: queue)
     }
 
     private func checkInUse() {
@@ -178,7 +168,7 @@ final class VirtualCamera: NSObject {
         guard now != inUse else { return }
         inUse = now
         Log.camera.info("Virtual camera in use: \(now, privacy: .public)")
-        onInUse?(now)
+        onInUse?()
     }
 
     // MARK: CoreMediaIO lookups
@@ -202,7 +192,7 @@ final class VirtualCamera: NSObject {
     private func readRunning() -> Bool {
         let running = 0x7372_756E // 'srun'
         var address = CMIOObjectPropertyAddress(global: running)
-        guard device != 0, CMIOObjectHasProperty(device, &address) else { return false }
+        guard let device = feed?.device, CMIOObjectHasProperty(device, &address) else { return false }
         return string(running, of: device) == "1"
     }
 
