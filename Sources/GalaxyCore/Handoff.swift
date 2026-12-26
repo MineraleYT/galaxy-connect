@@ -52,20 +52,14 @@ public enum Handoff {
     /// `.some(nil)` when the device announces nothing.
     public static func announcement(in context: Data) -> Announcement?? {
         let raw = [UInt8](context)
-        guard raw.count >= 16, raw[13] & 0x0F == 1 else { return nil }
-        let start = Int(raw[14]), length = Int(raw[15])
-        guard start >= 16, start <= raw.count, length <= raw.count - start else { return nil }
-        var i = start
-        while i < start + length {
-            let count = Int(raw[i] >> 4), type = raw[i] & 0x0F
-            i += 1
-            guard count > 0, count <= start + length - i else { return nil }
-            if type == eventType, count == 4, UInt64(raw[i]) == handler, raw[i + 2] != 0 {
-                return .some(Announcement(sequence: raw[i + 1], app: raw[i + 2], version: raw[i + 3]))
+        guard let parsed = ContextItems.read(raw), raw[14] >= 16 else { return nil }
+        for (type, value) in parsed.items {
+            guard !value.isEmpty else { return nil }
+            if type == eventType, value.count == 4, UInt64(value[0]) == handler, value[2] != 0 {
+                return .some(Announcement(sequence: value[1], app: value[2], version: value[3]))
             }
-            i += count
         }
-        return .some(nil)
+        return parsed.complete ? .some(nil) : nil
     }
 
     public static func getData(app: UInt8) -> Command {

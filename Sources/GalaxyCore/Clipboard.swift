@@ -75,20 +75,11 @@ public enum ClipContext {
 
     /// Extracts the copy event, if any.
     public static func event(in data: Data) throws -> Event? {
-        let raw = [UInt8](data)
-        guard raw.count >= 16, raw[13] & 0x0F == 1 else { return nil }
-        let start = Int(raw[14]), length = Int(raw[15])
-        guard start <= raw.count, length <= raw.count - start else { throw GalaxyError.malformed("Invalid clipboard context.") }
-        var i = start
-        while i < start + length {
-            let count = Int(raw[i] >> 4), tag = raw[i] & 0x0F
-            i += 1
-            guard count <= start + length - i else { throw GalaxyError.malformed("Truncated clipboard context.") }
-            if tag == 2, count == 4, raw[i] == 2, (1...5).contains(raw[i + 2]) {
-                return Event(sequence: raw[i + 1], kind: raw[i + 2], flags: raw[i + 3])
-            }
-            i += count
+        guard let context = ContextItems.read([UInt8](data)) else { return nil }
+        for (type, value) in context.items where type == 2 && value.count == 4 && value[0] == 2 && (1...5).contains(value[2]) {
+            return Event(sequence: value[1], kind: value[2], flags: value[3])
         }
+        guard context.complete else { throw GalaxyError.malformed("Invalid clipboard context.") }
         return nil
     }
 }

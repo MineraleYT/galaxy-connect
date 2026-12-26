@@ -30,6 +30,19 @@ import Testing
         #expect(throws: GalaxyError.self) { try ClipContext.event(in: context.dropLast()) }
     }
 
+    @Test func contextToleratesWhatItCanRead() throws {
+        func context(_ ltv: [UInt8]) -> Data {
+            Data([2, 24, 0, 0, 0x65] + [UInt8](repeating: 0, count: 8) + [0x21, 16, UInt8(ltv.count)] + ltv)
+        }
+        let event = ClipContext.Event(sequence: 7, kind: 1, flags: 2)
+        // Empty items are skipped, and an event before a damaged item still counts.
+        #expect(try ClipContext.event(in: context([0x07, 0x42, 2, 7, 1, 2])) == event)
+        #expect(try ClipContext.event(in: context([0x42, 2, 7, 1, 2, 0x57, 1])) == event)
+        #expect(throws: GalaxyError.self) { try ClipContext.event(in: context([0x57, 1])) }
+        // The area may start inside the header.
+        #expect(try ClipContext.event(in: Data([2, 24, 0, 0, 0x65, 0, 0, 0, 0x42, 2, 7, 1, 2, 0x21, 8, 5])) == event)
+    }
+
     @Test func phoneCopyIsRequestedAndDelivered() throws {
         var engine = ClipboardEngine(local: mac)
         // Phone announces copy #7 in the context of any command.
