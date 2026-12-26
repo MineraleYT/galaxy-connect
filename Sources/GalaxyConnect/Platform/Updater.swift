@@ -193,6 +193,8 @@ final class Updater {
                 if isInUse() {
                     Self.log.notice("Not restarting by itself: something is in use")
                 } else {
+                    // Quitting ends the process before the defer above gets to run.
+                    try? FileManager.default.removeItem(at: work)
                     restart()
                 }
             } catch {
