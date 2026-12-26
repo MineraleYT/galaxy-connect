@@ -18,7 +18,7 @@ import os
 @MainActor @Observable
 final class Updater {
     static let shared = Updater()
-    private static let log = Logger(subsystem: DebugLog.subsystem, category: "update")
+    private nonisolated static let log = Logger(subsystem: DebugLog.subsystem, category: "update")
     static let bundleIdentifier = "io.github.mineraleyt.galaxyconnect"
 
     enum Status: Equatable {
@@ -272,13 +272,13 @@ final class Updater {
             // Extended attributes are not part of the signature, but Finder metadata the
             // disk image puts on the app (com.apple.FinderInfo) makes `codesign --strict`
             // fail, so copy without them and verify the copy that will be installed.
-            let copy = await Self.run("/usr/bin/ditto", ["--noextattr", "--noqtn", app.path, newBundleURL.path], timeout: 300)
+            let copy = await Self.run("/usr/bin/ditto", ["--noextattr", "--noqtn", app.path, newBundleURL.path], timeout: 300, canKill: true)
             guard copy.ok, FileManager.default.fileExists(atPath: newBundleURL.appendingPathComponent("Contents/Info.plist").path) else {
                 throw UpdateError(String(localized: "Impossibile copiare l'aggiornamento accanto all'app: \(copy.output)"))
             }
-            _ = await Self.run("/usr/bin/xattr", ["-cr", newBundleURL.path], timeout: 60)
+            _ = await Self.run("/usr/bin/xattr", ["-cr", newBundleURL.path], timeout: 60, canKill: true)
             let verify = await Self.run("/usr/bin/codesign",
-                                        ["--verify", "--deep", "--strict", "-R=identifier \"\(Self.bundleIdentifier)\"", newBundleURL.path], timeout: 120)
+                                        ["--verify", "--deep", "--strict", "-R=identifier \"\(Self.bundleIdentifier)\"", newBundleURL.path], timeout: 120, canKill: true)
             guard verify.ok else {
                 try? FileManager.default.removeItem(at: newBundleURL)
                 throw UpdateError(String(localized: "La firma del Galaxy Connect scaricato non è valida: \(verify.output)"))
@@ -354,7 +354,13 @@ final class Updater {
 
     // MARK: Helpers
 
-    private nonisolated static func run(_ tool: String, _ arguments: [String], timeout: TimeInterval) async -> (ok: Bool, output: String) {
+    /// Runs a tool and always returns: past `timeout` the tool gets SIGTERM, one `grace` later SIGKILL
+    /// if `canKill`, and after another `grace` the caller gets a failure even if the tool still runs.
+    /// `canKill` is for tools that only touch the copy a failed update deletes. Not for hdiutil: on
+    /// SIGTERM it cancels and cleans up by itself, and killed halfway it could leave the image attached.
+    /// Left alone it does no harm: the folder it would mount on is gone by the time it goes on.
+    nonisolated static func run(_ tool: String, _ arguments: [String], timeout: TimeInterval, canKill: Bool = false,
+                                grace: TimeInterval = 5) async -> (ok: Bool, output: String) {
         // The output goes to a file, not a pipe: a pipe read only after the tool ends would fill up
         // (64 KB) and block the tool until the timeout killed it.
         let log = FileManager.default.temporaryDirectory.appendingPathComponent("galaxy-update-\(UUID().uuidString).log")
@@ -377,7 +383,8 @@ final class Updater {
                 let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                 // hdiutil warns that its commands are deprecated: not the reason anything failed.
                 let firstLine = text.split(separator: "\n").first { !$0.contains("WARNING:") }.map(String.init) ?? ""
-                continuation.resume(returning: (process.terminationStatus == 0, firstLine))
+                // Still running: given up below, and there is no terminationStatus to read yet.
+                continuation.resume(returning: (!process.isRunning && process.terminationStatus == 0, firstLine))
             }
             do {
                 try process.run()
@@ -389,6 +396,16 @@ final class Updater {
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
                 if process.isRunning { process.terminate() }
+            }
+            if canKill {
+                DispatchQueue.global().asyncAfter(deadline: .now() + timeout + grace) {
+                    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                }
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout + 2 * grace) {
+                guard process.isRunning else { return }
+                Self.log.error("\(tool, privacy: .public) did not end after its timeout: going on without it")
+                process.terminationHandler?(process)
             }
         }
     }
