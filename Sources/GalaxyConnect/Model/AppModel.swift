@@ -759,23 +759,25 @@ final class AppModel {
     /// Asks the connected tablet to start Second screen over USB, then streams to it.
     /// (Wi-Fi needs Wi-Fi Direct, which macOS does not offer to apps.)
     func requestSecondScreen() {
+        secondScreenRetry?.cancel()
         secondScreenRestarted = false
         askForSecondScreen()
     }
 
     /// Set once a stalled start was retried, so a tablet that never answers fails instead of looping.
     @ObservationIgnored private var secondScreenRestarted = false
+    /// The wait before asking the tablet again; a stop made on this Mac or a new start cancels it.
+    @ObservationIgnored private var secondScreenRetry: Task<Void, Never>?
 
     /// After the app quit mid-session the tablet may still be closing the old
     /// session: it takes our SOURCE_READY, then drops it. Stop and ask again, once.
-    private func restartStalledSecondScreen() -> Bool {
+    func restartStalledSecondScreen() -> Bool {
         guard !secondScreenRestarted, tablet?.connected == true else { return false }
         secondScreenRestarted = true
         Log.link.notice("Second screen: tablet did not follow up, asking it again")
-        stopSecondScreen()
+        endSecondScreenSession()
         secondScreen = .starting(String(localized: "Aspetto il tablet…"))
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+        secondScreenRetry = .after(.seconds(2)) { [weak self] in
             guard let self, case .starting = self.secondScreen else { return }
             self.askForSecondScreen()
         }
@@ -797,7 +799,16 @@ final class AppModel {
         secondScreenController.start(tabletIP: connection.peerIP, model: tablet.model)
     }
 
+    /// The user stops it on this Mac.
     func stopSecondScreen() {
+        secondScreenRetry?.cancel()
+        endSecondScreenSession()
+        // While waiting to ask again the controller is already off, and reports nothing.
+        secondScreen = .off
+    }
+
+    /// Ends the session but not the wait before asking the tablet again.
+    func endSecondScreenSession() {
         secondScreenController.stop()
         tablet.flatMap { connections[$0.id] }?.requestSecondScreen(start: false)
     }
@@ -1185,7 +1196,9 @@ final class AppModel {
             return false
         }
         guard on else {
-            stopSecondScreen()
+            // Not `stopSecondScreen()`: while we wait to ask the tablet again, this may be
+            // its answer to the stop we just sent, and must not cancel the retry.
+            endSecondScreenSession()
             return true
         }
         switch secondScreen {
