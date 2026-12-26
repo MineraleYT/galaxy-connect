@@ -593,11 +593,9 @@ final class SecondScreenController {
                 self.fail(String(describing: error))
             }
         }
-        keepAlive = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.perform(self.source.keepAlive())
-            }
+        keepAlive = .repeatingInMenus(every: 20) { [weak self] in
+            guard let self else { return }
+            self.perform(self.source.keepAlive())
         }
     }
 
