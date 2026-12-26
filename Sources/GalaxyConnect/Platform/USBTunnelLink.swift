@@ -83,6 +83,8 @@ final class USBTunnelLink: @unchecked Sendable {
         defer { IOObjectRelease(interfaceService) }
         var parent: io_registry_entry_t = 0
         guard IORegistryEntryGetParentEntry(interfaceService, kIOServicePlane, &parent) == KERN_SUCCESS else { return false }
+        // IOUSBHost objects retain the service themselves and release only that reference.
+        defer { IOObjectRelease(parent) }
         do {
             let device = try IOUSBHostDevice(__ioService: parent, options: [.deviceSeize], queue: nil, interestHandler: nil)
             defer { device.destroy() }
@@ -90,7 +92,6 @@ final class USBTunnelLink: @unchecked Sendable {
             Log.link.notice("Second screen: USB device reset")
             return true
         } catch {
-            IOObjectRelease(parent)
             Log.link.error("Second screen: USB reset failed: \(error.localizedDescription, privacy: .public)")
             return false
         }
@@ -100,6 +101,7 @@ final class USBTunnelLink: @unchecked Sendable {
 
     func start() throws {
         guard let service = Self.interfaceService() else { throw GalaxyError.rejected(String(localized: "Canale USB non trovato.")) }
+        defer { IOObjectRelease(service) } // the interface object keeps its own reference
         let interface = try IOUSBHostInterface(__ioService: service, options: [], queue: queue) { [weak self] _, type, _ in
             guard type == Self.serviceTerminated else { return }
             self?.queue.async { self?.finish(String(localized: "il tablet è stato scollegato o ha cambiato modalità USB")) }
