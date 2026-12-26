@@ -12,8 +12,10 @@ import os
 /// write to installs an update when asked: it downloads the release's GalaxyConnect.dmg, checks
 /// its size and SHA-256 against what GitHub reports and its Ed25519 signature (UpdateSignature)
 /// against the key built into the app, opens it, checks the app's identifier and code signature,
-/// and copies it next to itself as ".Galaxy Connect.app.new". When Galaxy Connect quits
-/// a small script waits for it to end, puts the new bundle in place and, after "Riavvia", opens it.
+/// and copies it next to itself as ".Galaxy Connect.app.new". Then it quits by itself, unless
+/// something is in use (isInUse): in that case it waits for "Riavvia ora" or for the user to quit.
+/// When Galaxy Connect quits a small script waits for it to end, puts the new bundle in place and,
+/// unless the user quit, opens it with its window.
 /// Anything else (a build from source) only says that an update exists, with a link to it.
 @MainActor @Observable
 final class Updater {
@@ -76,6 +78,10 @@ final class Updater {
     private var timer: Timer?
     private var checkTask: Task<Void, Never>?
     private var restartAfterQuit = false
+    /// Whether a restart would interrupt something, like a call. Set by AppModel.
+    @ObservationIgnored var isInUse: () -> Bool = { false }
+    /// Set when the app quits to open the new version, which then shows its window.
+    private static let updatedKey = "update.restarted"
     private static let firstCheckDelay: TimeInterval = 60
     private static let checkInterval: TimeInterval = 6 * 60 * 60
 
@@ -184,6 +190,11 @@ final class Updater {
                 try await put(dmg, mountingIn: work.appendingPathComponent("mount"))
                 Self.log.notice("Update \(offer.version.description, privacy: .public) ready; it takes over when the app quits")
                 status = .ready(offer)
+                if isInUse() {
+                    Self.log.notice("Not restarting by itself: something is in use")
+                } else {
+                    restart()
+                }
             } catch {
                 let message = (error as? UpdateError)?.message ?? error.localizedDescription
                 Self.log.error("Update failed: \(message, privacy: .public)")
@@ -303,6 +314,16 @@ final class Updater {
         NSApp.terminate(nil)
     }
 
+    /// True once, at the first start after restart().
+    static func takeRestarted(from defaults: UserDefaults = .standard) -> Bool {
+        defer { defaults.removeObject(forKey: updatedKey) }
+        return defaults.bool(forKey: updatedKey)
+    }
+
+    static func markRestarted(in defaults: UserDefaults = .standard) {
+        defaults.set(true, forKey: updatedKey)
+    }
+
     /// Quits and opens the app again, e.g. for a new language. With an update ready, the new version opens.
     func relaunch() {
         if case .ready = status { return restart() }
@@ -329,7 +350,10 @@ final class Updater {
     /// quit the items stay in the Keychain, and macOS asks for the password once at the next start.
     func finishOnQuit() {
         guard case .ready = status, FileManager.default.fileExists(atPath: newBundleURL.path) else { return }
-        if restartAfterQuit { KeychainHandoffSupport.handOver() }
+        if restartAfterQuit {
+            KeychainHandoffSupport.handOver()
+            Self.markRestarted()
+        }
         let script = """
         pid="$1"; app="$2"; new="$3"; relaunch="$4"
         while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
