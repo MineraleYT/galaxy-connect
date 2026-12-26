@@ -272,6 +272,17 @@ final class FakeSamsung: HTTPClient, @unchecked Sendable {
         #expect(throws: GalaxyError.self) { try SignInCrypto.decryptCallback(hex, key: "sbagliata") }
     }
 
+    @Test func hexBytesReadsBothCases() throws {
+        #expect(try SignInCrypto.hexBytes("") == [])
+        #expect(try SignInCrypto.hexBytes("000f7F80abCDeFff") == [0x00, 0x0F, 0x7F, 0x80, 0xAB, 0xCD, 0xEF, 0xFF])
+    }
+
+    /// `UInt8(_:radix:)` alone takes a sign ("+f" is 15), `isHexDigit` alone takes full-width digits.
+    @Test(arguments: ["+f", "-0", "+0", "00+f", "-000", "f", "0ff", "0g", "f+", " f", "0x", "\r\n0", "\u{FF11}\u{FF26}", "0\u{FF11}"])
+    func hexBytesRejectsAnythingButHexDigits(_ text: String) {
+        #expect(throws: GalaxyError.self) { try SignInCrypto.hexBytes(text) }
+    }
+
     @Test func pkceMatchesRFC7636Example() {
         #expect(SignInCrypto.pkceChallenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
     }
