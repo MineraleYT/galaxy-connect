@@ -25,7 +25,7 @@ public enum MultiControlWire {
     /// `M` (move) or `W` (wheel) + Int16 dx + Int16 dy + elapsed ms.
     public static func motion(dx: Int, dy: Int, wheel: Bool = false, elapsed: UInt8 = 0) -> Data {
         let x = UInt16(bitPattern: Int16(clamping: dx)), y = UInt16(bitPattern: Int16(clamping: dy))
-        return Data([wheel ? 0x57 : 0x4D]) + be16(x, y) + [elapsed]
+        return Data([wheel ? 0x57 : 0x4D]) + be16(x, y) + Data([elapsed])
     }
 
     /// (-100, -100) is a reserved "focus returned" marker on the phone; split it.

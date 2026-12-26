@@ -641,7 +641,7 @@ public enum RTCPReport {
 
     /// Full Intra Request (RFC 5104, PT 206 FMT 4), for senders that ignore PLI.
     public static func fullIntraRequest(ssrc: UInt32, source: UInt32, sequence: UInt8) -> Data {
-        Data([0x84, 206, 0, 4]) + be32(ssrc, 0, source) + [sequence, 0, 0, 0]
+        Data([0x84, 206, 0, 4]) + be32(ssrc, 0, source) + Data([sequence, 0, 0, 0])
     }
 }
 

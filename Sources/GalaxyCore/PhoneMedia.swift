@@ -72,7 +72,7 @@ public enum AVRCP {
         var body: [UInt8]
 
         var bytes: Data {
-            Data([label << 4 | (isResponse ? 0x02 : 0)]) + be16(AVRCP.profileID) + body
+            Data([label << 4 | (isResponse ? 0x02 : 0)]) + be16(AVRCP.profileID) + Data(body)
         }
 
         init(label: UInt8, isResponse: Bool, body: [UInt8]) {
