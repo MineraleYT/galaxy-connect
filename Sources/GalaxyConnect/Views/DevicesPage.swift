@@ -11,20 +11,15 @@ struct DevicesPage: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
-        if model.devices.isEmpty {
-            NoDeviceView()
-        } else {
-            // Fills the whole page, edge to edge, like the full-screen One UI hub.
-            DeviceHub()
-                .sheet(item: Binding(
-                    get: { model.devices.first { $0.id == model.presentedDeviceID } },
-                    set: { model.presentedDeviceID = $0?.id }
-                )) { device in
-                    DeviceSheet(deviceID: device.id)
-                        .environment(model)
-                }
-        }
+        // Fills the whole page, edge to edge, like the full-screen One UI hub.
+        DeviceHub()
+            .sheet(item: Binding(
+                get: { model.devices.first { $0.id == model.presentedDeviceID } },
+                set: { model.presentedDeviceID = $0?.id }
+            )) { device in
+                DeviceSheet(deviceID: device.id)
+                    .environment(model)
+            }
     }
 }
 
