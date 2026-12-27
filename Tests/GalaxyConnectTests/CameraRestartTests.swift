@@ -77,7 +77,8 @@ extension SteadyRowTests {
 }
 
 @MainActor private func holds(_ condition: () -> Bool) async -> Bool {
-    let deadline = Date.now.addingTimeInterval(5)
+    // Longer than the RTSP client's own 10 s timeout, so a slow CI runner does not hide a real failure.
+    let deadline = Date.now.addingTimeInterval(15)
     while !condition(), Date.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
     return condition()
 }
@@ -143,22 +144,35 @@ extension SteadyRowTests {
         session.start()
     }
 
-    /// The Mac sends one request at a time, each in one small write.
-    private func answer(_ connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, _, _ in
+    /// The Mac sends one request at a time, but TCP may still split or join them.
+    private func answer(_ connection: NWConnection, buffer: Data = Data()) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, done, error in
             MainActor.assumeIsolated {
-                guard let self, let data else { return }
-                let request = String(decoding: data, as: UTF8.self)
-                if let range = request.range(of: "client_port=") {
-                    self.videoPort = UInt16(request[range.upperBound...].prefix { $0.isNumber }) ?? 0
+                guard let self else { return }
+                var buffer = buffer
+                if let data { buffer.append(data) }
+                let requests: [RTSPMessage]
+                do {
+                    requests = try RTSPMessage.parse(&buffer)
+                } catch {
+                    connection.cancel()
+                    return
                 }
-                if request.hasPrefix("PLAY") { self.plays += 1 }
-                let body = request.hasPrefix("DESCRIBE") ? "v=0\r\nm=video 0 RTP/AVP 96\r\n" : ""
-                let response = "RTSP/1.0 200 OK\r\nSession: 1\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)"
-                connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in })
-                self.answer(connection)
+                for request in requests { self.answer(request, on: connection) }
+                if done || error != nil { return }
+                self.answer(connection, buffer: buffer)
             }
         }
+    }
+
+    private func answer(_ request: RTSPMessage, on connection: NWConnection) {
+        if let transport = request.header("Transport"), let range = transport.range(of: "client_port=") {
+            videoPort = UInt16(transport[range.upperBound...].prefix { $0.isNumber }) ?? 0
+        }
+        if request.method == "PLAY" { plays += 1 }
+        let body = request.method == "DESCRIBE" ? "v=0\r\nm=video 0 RTP/AVP 96\r\n" : ""
+        let response = "RTSP/1.0 200 OK\r\nCSeq: \(request.cseq)\r\nSession: 1\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)"
+        connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in })
     }
 
     /// A whole picture: parameter sets and keyframe, one RTP packet each.
